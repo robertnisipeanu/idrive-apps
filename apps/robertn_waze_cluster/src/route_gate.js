@@ -53,7 +53,9 @@ const SOURCES = [
 ];
 const POLL_MS = 5000;
 const READ_MS = 3000;
-const END_HOLD_MS = 10000;
+/* CarPlay says no route for a few seconds now and then during one (2-20 s
+ * on the car): the map stays through such a gap */
+const END_HOLD_MS = 30000;
 const CHECK_MS = 30000;
 const SETUP_RETRY_MS = 10000;
 const SETUP_RETRY_MAX_MS = 300000;
@@ -99,6 +101,7 @@ class RouteSource {
         this._starting = null;
         this._retryAt = 0;
         this._subscribed = false;
+        this._heard = false;    /* an event came: events decide from then on */
     }
 
     _setUp() {
@@ -148,14 +151,20 @@ class RouteSource {
         }
         this._subscribed = true;
         Promise.resolve()
-            .then(() => f.subscribe((v) => this._take(guiding(v))))
+            .then(() => f.subscribe((v) => {
+                this._heard = true;
+                this._take(guiding(v), 'event');
+            }))
             .catch((e) => {
                 this._subscribed = false;
                 this._log.info(`route: ${this.name} not subscribed (${e && e.message}); read every ${POLL_MS / 1000} s`);
             });
     }
 
-    /* Reads the field once; a read that fails leaves the value as it was. */
+    /* Reads the field once; a read that fails leaves the value as it was.
+     * Once an event has come, a read changes nothing: on the car a read
+     * kept returning false while CarPlay guided a route, which the events
+     * said (a route ended 4-6 s after it began, at the next read). */
     read() {
         return this._setUp().then((p) => {
             if (!p) {
@@ -164,17 +173,19 @@ class RouteSource {
             return within(Promise.resolve().then(() => p[FIELD].getValue()), this._readMs, `${this.name} read`)
                 .then((v) => {
                     this._subscribe(p);
-                    this._take(guiding(v));
+                    if (!this._heard) {
+                        this._take(guiding(v), 'read');
+                    }
                 }, () => {});
         });
     }
 
-    _take(v) {
+    _take(v, how) {
         if (v === null || v === this.value) {
             return;
         }
         this.value = v;
-        this._log.info(`route: ${this.name} ${v ? 'guides a route' : 'guides no route'}`);
+        this._log.info(`route: ${this.name} ${v ? 'guides a route' : 'guides no route'} (${how})`);
         this._onValue(v);
     }
 }

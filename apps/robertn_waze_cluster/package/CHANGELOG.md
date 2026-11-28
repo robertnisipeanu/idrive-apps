@@ -2,14 +2,18 @@
 
 ## Unreleased
 
+New **Only during a route** checkbox under Show on. Ticked, the map shows
+only while your phone guides a route (CarPlay or Android Auto, in any
+navigation app) and for 30 s after it ends. Otherwise the cluster and the
+HUD show BMW's own content. The change is immediate; unticked (the default),
+the map shows as before.
+
+The app now starts with the head unit and keeps running with its page
+closed, so the checkbox works without opening the app.
+
 ## 0.6.20
 
 The app opens faster and uses less background CPU and memory by preparing the Logs QR code only when Logs is opened and backing off driver-profile checks when no user is signed in.
-New **Only during a route** checkbox under Show on. Ticked, the map shows
-only while your phone guides a route (CarPlay or Android Auto, in any
-navigation app) and for 10 s after it ends. Otherwise the cluster and the
-HUD show BMW's own content. The change is immediate; unticked (the default),
-the map shows as before.
 
 ## 0.6.19
 

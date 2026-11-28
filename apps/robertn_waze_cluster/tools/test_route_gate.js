@@ -139,6 +139,24 @@ test('ticked, no route: the map held back; a route starts: shown as Show on says
     g.stop();
 });
 
+test('an event says a route, a read says none (the head unit\'s stale read): the event holds', async (render) => {
+    tick(true);
+    const b = builders();
+    const g = gate(b);
+    g.start();
+    await until('held back', () => render.cluster === 0);
+    b.fields.carplay.v = false;              /* what a read keeps returning */
+    b.fields.carplay.subs.forEach((cb) => cb(true));
+    await until('shown for the route', () => render.cluster === 1);
+    await sleep(END_HOLD * 2 + 100);         /* several reads, past the end hold */
+    assert(b.fields.carplay.reads > 2, 'read meanwhile');
+    assert.strictEqual(g.route(), true, 'still a route');
+    assert.strictEqual(render.cluster, 1, 'still shown');
+    b.fields.carplay.subs.forEach((cb) => cb(false));
+    await until('held back after the route and its end hold', () => render.cluster === 0);
+    g.stop();
+});
+
 test('Android Auto guiding alone: shown; read by polling when no event comes', async (render) => {
     tick(true);
     const b = builders();
@@ -224,6 +242,26 @@ test('with the page open: through its connection; Show on as chosen, "Waiting fo
     await until('both shown for the route', () => render.cluster === 1 && render.hud === 1);
     await until('the page\'s map line', () => c.mapText() !== 'Cluster map: Waiting for a route');
     c.close();
+    g.stop();
+});
+
+test('the page opened, then closed: a route afterwards still reaches the render (through its own connection)', async (render, patch) => {
+    tick(true);
+    const b = builders();
+    const g = gate(b);
+    const c = new WazeClusterControl({ renderPath: RSOCK, patchPath: PSOCK, pendingPath: PENDING, retryMs: 100 });
+    c.setGate(g);
+    c.setWriteTarget(() => ({}));
+    g.start();
+    await until('held back', () => render.cluster === 0);
+    c.open();
+    await until('connected', () => c.connectedRender() && c.connectedPatch());
+    c.close();                                /* the page hidden */
+    await sleep(50);
+    b.fields.carplay.set(true);
+    await until('shown for the route with the page closed', () => render.cluster === 1);
+    b.fields.carplay.set(false);
+    await until('held back after the end hold', () => render.cluster === 0);
     g.stop();
 });
 

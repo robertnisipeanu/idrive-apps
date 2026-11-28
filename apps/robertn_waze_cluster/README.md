@@ -61,12 +61,14 @@ The app is in the head unit's display language.
   change is immediate. **Off** shows BMW's own content on both.
 - **Only during a route:** ticked, the map shows only while your phone
   guides a route, in any navigation app (Waze, Apple Maps, Google Maps), and
-  for 10 s after the route ends, so a re-route doesn't take it away. The rest
+  for 30 s after the route ends, so a re-route doesn't take it away. The rest
   of the time the cluster and the HUD show BMW's own content, and the page
   says `Cluster map: Waiting for a route`. Show on still says where the map
   goes. Unticked (the default), the map shows whenever the phone sends it.
   The change is immediate and the same for every driver. Greyed when the
-  head unit tells neither CarPlay's nor Android Auto's route.
+  head unit tells neither CarPlay's nor Android Auto's route. The app starts
+  with the head unit and keeps running with its page closed, so this works
+  without opening the app.
 - **Own settings for this driver:** ticked, the current driver profile
   keeps its own Show on, HUD size and HUD position.
   Show on and the HUD settings are greyed for a moment while the page loads

@@ -198,6 +198,7 @@ rhmi.getResourceBundle = () => ({
 
 const logs = [];
 let inactiveReports = 0;
+let activeReports = 0;
 const tileCalls = [];                   // the app's calls on its tile
 const logger = {};
 ['error', 'warn', 'info', 'verbose', 'debug'].forEach((level) => {
@@ -228,7 +229,7 @@ class OnlineApp extends EventEmitter {
     getEntryPoints() { return this._entryPoints; }
     getLastExecutedEntryPointUuid() { return null; }
     initialized() { this._initialized = true; this._appStatusService = {}; return Promise.resolve(); }
-    registerActive() { return Promise.resolve(); }
+    registerActive() { activeReports++; return Promise.resolve(); }
     registerInactive() { inactiveReports++; return Promise.resolve(); }
     registerHmiVisible() { return Promise.resolve(); }
     unregisterHmiVisible() { return Promise.resolve(); }
@@ -691,6 +692,11 @@ async function main() {
         patch.own[B] = { cluster: 0, hud: 1, hud_width_pct: 0, hud_offset_x: 0, hud_offset_y: 0, hud_keep_shown: 0 };
         byName.ST_OnlineApps_WazeCluster.emit('visible', { visible: false });
         await until('hidden', () => render._clients.size === 0 && patch._clients.size === 0);
+        await sleep(900);
+        assert.strictEqual(inactiveReports, 0, 'hidden, the app stays ACTIVE: the route checkbox works with the page closed');
+        assert.strictEqual(activeReports > 0, true, 'reported ACTIVE at start');
+        assert.strictEqual(JSON.parse(fs.readFileSync(path.join(PKG, 'package.json'), 'utf8')).mguAppStartType, 'autostart',
+            'started with the head unit');
         sync._pollMs = 600000;
         await until('no read on its way', () => !sync._polling);
         clearTimeout(sync._timer);

@@ -558,6 +558,12 @@ class WazeClusterControl extends EventEmitter {
         this._clearAskedHud();
         this.render.close();
         this.patch.close();
+        /* closed on purpose, the socket sends no 'close': the gate is told
+         * here, or it would go on sending into the closed connection (on the
+         * car: every route's commands lost once the page had been open) */
+        if (this._gate) {
+            this._gate.setPageRender(null);
+        }
         this.renderStatus = null;
         this._forget();
         clearTimeout(this._wakeTimer);
