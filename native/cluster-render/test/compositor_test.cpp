@@ -333,7 +333,7 @@ static void video_basics()
     ok("its first frame publishes and requests the target, written whole in the first flush",
        r.port.requests == 1 && g && g->flushes == 1 && v.atlas && v.atlas->px == rounded(a) &&
            g->shown.quads[v.atlas_quad].visible && g->shown.quads[v.atlas_quad].uniforms["u_opacity"][0] == 1.0f);
-    ok("the packed quad is hidden", v.block_quad && !g->shown.quads[v.block_quad].visible);
+    ok("the packed quad is not allocated until packed motion is used", !v.block_quad);
     r.slots.on_shown(0x010004f0, r.now);
     r.step(10);
     std::string why;
@@ -362,10 +362,9 @@ static void video_basics()
     r.comp->changed(vlp);
     r.step(10);
     v = video_view(g);
-    const Turn &ta = g->shown.quads[v.atlas_quad].turn, &tb = g->shown.quads[v.block_quad].turn;
-    ok("a turn reaches both of the video's quads, about the rect's centre",
-       ta.rotate == 90 && tb.rotate == 90 && ta.sx == 0.5f && tb.sx == 0.5f && ta.px == W / 2.0f &&
-           ta.py == H / 2.0f && v.atlas->px == rounded(b));
+    const Turn &ta = g->shown.quads[v.atlas_quad].turn;
+    ok("a turn reaches the video's quad, about the rect's centre",
+       ta.rotate == 90 && ta.sx == 0.5f && ta.px == W / 2.0f && ta.py == H / 2.0f && v.atlas->px == rounded(b));
     r.run(8100);
     ok("frames stopping for stall_ms: stalled, the target lingers, then is released, its scene kept",
        r.comp->state(id, &why) == LayerState::Stalled && r.port.releases == 1 && r.g("map") == g);
@@ -445,6 +444,18 @@ static void packed_motion()
     crk::pack_blocks(rounded(b).data(), W, H, expect.data(), 1);
     const int bank = g->shown.quads[v.block_quad].textures["u_image"];
     ok("the packed bank holds the frame's packing", g->shown.buffers[bank].px == expect);
+    vl->params.rotate = 90;
+    vl->params.sx = 0.5f;
+    r.comp->changed(vl);
+    r.step(10);
+    v = video_view(g);
+    const Turn &ta = g->shown.quads[v.atlas_quad].turn, &tb = g->shown.quads[v.block_quad].turn;
+    ok("a turn reaches both of the video's quads, about the rect's centre",
+       ta.rotate == 90 && tb.rotate == 90 && ta.sx == 0.5f && tb.sx == 0.5f && ta.px == W / 2.0f &&
+           ta.py == H / 2.0f);
+    vl->params.rotate = 0;
+    vl->params.sx = 1.0f;
+    r.comp->changed(vl);
     r.run(1500);
     v = video_view(g);
     ok("with no newer frame, the exact atlas comes back once the budget allows, in one flush",
@@ -1037,7 +1048,7 @@ static void warm_scene_charged()
     vl->offer(a.data(), r.now);
     r.step(10);
     FakeGraph *g = r.g("map");
-    const size_t atlas = (size_t)W * AH, banks = 2 * crk::block_bytes(W, H);
+    const size_t atlas = (size_t)W * AH;
     ok("a new scene: its first frame written whole at once", g && g->flushed_bytes == atlas);
     r.slots.on_shown(0x010004f0, r.now);
     a[0] += 40;
@@ -1055,14 +1066,15 @@ static void warm_scene_charged()
     r.step(10);
     ok("a warm scene asked for again: its newest frame flushed at once, nothing charged until the display takes it",
        g->flushed_bytes > b1);
-    /* Taken with nearly a full burst: the resend of atlas and banks
-     * (1,305,600 B) leaves about 800,000 B of debt, about 390 ms. */
+    /* Taken with nearly a full burst: the resend of the atlas (783,360 B;
+     * packed banks are allocated on first packed write) leaves about 271,360 B
+     * of debt, about 133 ms. */
     r.slots.on_shown(0x010004f0, r.now);
     a[W * 100] += 40;
     vl->offer(a.data(), r.now);
     const int64_t warm = until_written(r, g);
-    ok("taken: its resend charged, the next write after 380-400 ms",
-       atlas + banks == 1305600 && warm >= 380 && warm <= 400);
+    ok("taken: its resend charged, the next write after 120-150 ms",
+       atlas == 783360 && warm >= 120 && warm <= 150);
 }
 
 static void stack_and_lifecycle()
@@ -2073,8 +2085,10 @@ static std::string repeats_are_frames(uint64_t budget, const char *name)
         const bool same = va->stats() == vb->stats() && ga->flushes == gb->flushes && a.atlas && b.atlas &&
                           a.atlas->px == b.atlas->px &&
                           ga->shown.quads[a.atlas_quad].visible == gb->shown.quads[b.atlas_quad].visible &&
-                          ga->shown.quads[a.block_quad].visible == gb->shown.quads[b.block_quad].visible &&
-                          ga->shown.quads[a.block_quad].textures == gb->shown.quads[b.block_quad].textures;
+                          (a.block_quad != 0) == (b.block_quad != 0) &&
+                          (!a.block_quad ||
+                           (ga->shown.quads[a.block_quad].visible == gb->shown.quads[b.block_quad].visible &&
+                            ga->shown.quads[a.block_quad].textures == gb->shown.quads[b.block_quad].textures));
         if (!same && alike)
             std::printf("     %s\n     %s\n", va->stats().c_str(), vb->stats().c_str());
         alike = alike && same;

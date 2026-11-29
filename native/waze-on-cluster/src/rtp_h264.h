@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Robert Nisipeanu
 /* RTP H.264 depacketiser: one RTP datagram (RFC 3550) carrying an H.264
- * payload (RFC 6184) in, Annex-B NAL units out, for nal_reader.h / the
+ * payload (RFC 6184) in, raw NAL units out, for nal_reader.h / the
  * decoder.
  *
  * CarPlay's projection bridge muxes the 2nd stream as AVC_RTP: one RTP packet
@@ -39,7 +39,9 @@ namespace woc {
 
 class RtpH264 {
 public:
-    /* Called with one whole NAL unit behind a 00 00 00 01 start code
+    static const size_t kMaxFuBytes = 4u << 20;
+
+    /* Called with one whole raw NAL unit starting at its header byte
      * (end_of_au false), or with len 0 and end_of_au true at the end of an
      * access unit. `data` is valid only during the call. */
     using Sink = std::function<void(const uint8_t *data, size_t len, bool end_of_au)>;
@@ -82,13 +84,11 @@ public:
     std::function<void(const Gap &)> on_gap;
 
 private:
-    void deliver(const uint8_t *annexb, size_t len, const Sink &sink);
-    void single(const uint8_t *nal, size_t len, const Sink &sink);
+    void deliver(const uint8_t *nal, size_t len, const Sink &sink);
     void drop_fu();
     void end_au(const Sink &sink, bool by_marker);
 
-    std::vector<uint8_t> nal_;   /* start code + a single NAL unit or STAP-A entry, being delivered */
-    std::vector<uint8_t> fu_;    /* start code + the FU-A NAL unit being reassembled */
+    std::vector<uint8_t> fu_;    /* the FU-A NAL unit being reassembled */
     bool in_fu_ = false;
     bool have_seq_ = false, have_ts_ = false;
     uint16_t seq_ = 0;

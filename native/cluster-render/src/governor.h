@@ -99,6 +99,7 @@ public:
     /* The lowest cap a removal stepped down from or held at the floor in
      * this run; 0: none. */
     uint64_t removal_level() const { return removal_level_; }
+    uint64_t generation() const { return gen_; }
 
 private:
     struct Event {
@@ -123,6 +124,7 @@ private:
     int64_t recover_ms_ = kRecoverMs;
     int64_t hold_until_ms_ = -1;   /* no step up before this: the last removal's hold */
     uint64_t removal_level_ = 0;
+    uint64_t gen_ = 0;
     void note_removal(uint64_t level);
 };
 

@@ -151,7 +151,7 @@ function targets(o) {
                 var cpp = require('./carplay_patch.js'), h = sha256(cur);
                 return Object.keys(cpp.SHIPPED).some(function (id) { return cpp.SHIPPED[id].sha256 === h; });
             },
-            backups: [o.carplay + '.woc-orig'], state: o.state, mark: path.join(dir, 'shutdown'), restart: restart, restartInfo: restartInfo,
+            backups: [o.carplay + '.woc-orig'], state: o.state, stateLock: path.join(shm, path.basename(o.state) + '.lock'), mark: path.join(dir, 'shutdown'), restart: restart, restartInfo: restartInfo,
             pending: path.join(shm, 'activation-pending'), killed: path.join(shm, 'carplay-killed'), running: o.carplay + '.woc-running',
             killedRun: function (i) { return i.state === 'inactive' && i.result === 'success' && i.code === CLD_KILLED && i.status === '9'; },
         },
@@ -174,7 +174,7 @@ function targets(o) {
                     : require('./aapd_patch.js').binOther(cur, b.buf), orig: b.meta || null };
             },
             stock: function (i, cur) { return aapdStock(i).indexOf(sha256(cur)) >= 0; },
-            backups: [o.aapd + '.woc-orig', o.aapdConf + '.woc-orig'], state: path.join(dir, 'aa-boot-recovery.json'),
+            backups: [o.aapd + '.woc-orig', o.aapdConf + '.woc-orig'], state: path.join(dir, 'aa-boot-recovery.json'), stateLock: path.join(shm, 'aa-boot-recovery.json.lock'),
             mark: path.join(dir, 'shutdown-aapd'), restart: restart, restartInfo: restartInfo,
             pending: path.join(shm, 'aa-pending'), killed: path.join(shm, 'aapd-killed'), running: o.aapd + '.woc-running',
             killedRun: function (i) { return (i.state === 'failed' || i.state === 'inactive') && i.result === 'signal' && i.code === CLD_KILLED && i.status === '9'; },
@@ -350,12 +350,13 @@ function log(line) { process.stdout.write('[' + new Date().toISOString() + '] re
  * 'none' (no backup of ours), 'original', our patch of a 'proven' or
  * 'unproven' build, or 'unknown' (a backup of ours beside a target the
  * record does not describe). */
-function patchKind(t) {
-    var k = inmemKind(t);
-    if (k) return k;
+function diskPatchKind(t) {
     if (!t.backups.some(exists)) return 'none';
     var rec = record.current(t.target);
     return !rec ? 'unknown' : !rec.patched ? 'original' : rec.proven ? 'proven' : 'unproven';
+}
+function patchKind(t) {
+    return inmemKind(t) || diskPatchKind(t);
 }
 
 /* The kind of t's in-memory patch ('proven' or 'unproven'), or null when
@@ -717,28 +718,27 @@ function proveInmem(t, runsTarget, cb) {
 
 /* ---- the service's run ---- */
 
+var SHOW_PROPS = ['-p', 'InvocationID', '-p', 'ExecMainStartTimestampMonotonic',
+    '-p', 'MainPID', '-p', 'ActiveState', '-p', 'Result', '-p', 'ExecMainCode', '-p', 'ExecMainStatus'];
+var parseShow = inmem.parseShow;
+
 /* t.unit's current run: its id (InvocationID, else the main process's start
  * time), main PID, ActiveState, Result, and how its main process ended
  * (ExecMainCode, a CLD_* code, and ExecMainStatus). */
 function probeTarget(t, cb) {
-    cp.execFile(SYSTEMCTL, ['show', t.unit, '-p', 'InvocationID', '-p', 'ExecMainStartTimestampMonotonic',
-        '-p', 'MainPID', '-p', 'ActiveState', '-p', 'Result', '-p', 'ExecMainCode', '-p', 'ExecMainStatus'], { timeout: STEP_MS }, function (err, out) {
+    cp.execFile(SYSTEMCTL, ['show', t.unit].concat(SHOW_PROPS), { timeout: STEP_MS }, function (err, out) {
         cb(parseShow((out || '') + ''));
     });
 }
 
-function parseShow(text) {
-    function get(k) { var m = new RegExp('^' + k + '=(.*)$', 'm').exec(text); return m ? m[1].trim() : ''; }
-    var start = get('ExecMainStartTimestampMonotonic');
-    return {
-        run: get('InvocationID') || (start && start !== '0' ? 't' + start : ''),
-        pid: parseInt(get('MainPID'), 10) || 0,
-        state: get('ActiveState'),
-        result: get('Result'),
-        code: get('ExecMainCode'),
-        status: get('ExecMainStatus'),
-        started: !!start && start !== '0',
-    };
+/* Queries several units in one systemctl show invocation (blocks separated by
+ * a blank line in the units' order). */
+function probeTargets(list, cb) {
+    if (list.length === 1) { probeTarget(list[0], function (info) { cb([info]); }); return; }
+    cp.execFile(SYSTEMCTL, ['show'].concat(list.map(function (t) { return t.unit; }), SHOW_PROPS), { timeout: STEP_MS }, function (err, out) {
+        var blocks = ((out || '') + '').trim().split(/\n\n+/);
+        cb(list.map(function (t, i) { return parseShow(blocks[i] || ''); }));
+    });
 }
 
 /* 'stopping' while a shutdown, reboot or poweroff is under way
@@ -803,6 +803,7 @@ function Recovery(opts) {
     opts = opts || {};
     var t = this.target = opts.target || TARGETS.carplay;
     this.statePath = t.state;
+    this.lockPath = t.stateLock || (this.statePath + '.lock');
     this.healthyMs = opts.healthyMs || HEALTHY_MS;
     this.bootId = opts.bootId || boot.bootId();
     this._restore = opts.restore || function (fails, cb, why) { restoreTarget(t, false, fails, cb, 0, why); };
@@ -815,14 +816,16 @@ function Recovery(opts) {
      * the record describes, not of one a change replaced. */
     var self = this;
     var runsTarget = this._runsTarget = opts.runsTarget || function () {
-        if (!inmemKind(t)) return lock.inUse(t.target);
-        var r = inmem.result(t.name), rec = inmem.current(t.name);
+        var rec = t.inmem ? inmem.current(t.name) : null;
+        if (!rec) return lock.inUse(t.target);
+        var r = inmem.result(t.name);
         /* A program reading copies (aapd's aapd.conf): started with this
          * record's ones. */
         return !!r && r.applied === true && r.pid === self._pid && inmem.memState(t.name, self._pid) === 'patched' &&
-            (!inmem.TARGETS[t.name].copies.length || (!!rec && inmem.runningId(self._pid) === inmem.patchId(rec)));
+            (!inmem.TARGETS[t.name].copies.length || inmem.runningId(self._pid) === inmem.patchId(rec));
     };
     this._prove = opts.prove || function (cb) { proveInmem(t, runsTarget, cb); };
+    this._defaultProbe = !opts.probe;
     this._probe = opts.probe || function (cb) { probeTarget(t, cb); };
     this._systemState = opts.systemState || realSystemState;
     this._start = opts.start || function (cb) { startTarget(t, cb); };
@@ -839,6 +842,7 @@ function Recovery(opts) {
     this._restored = [];        /* callbacks waiting for the restore to end */
     this._busy = false;         /* a probe, crash or start is in flight */
     this._pid = 0;              /* the main PID of the active run */
+    this._downProbes = 0;       /* consecutive probes while the service is down */
     this._run = '';             /* the active run, for the healthy timer */
     this._lastProbe = -Infinity;
     this._activeSince = null;   /* start of the current continuous-active run */
@@ -877,7 +881,7 @@ function alive(pid) {
 }
 Recovery.prototype._stateLock = function () {
     if (this._stateLocked) return;
-    var file = this.statePath + '.lock', deadline = monoMs() + LOCK_WAIT_MS, self = this;
+    var file = this.lockPath, deadline = monoMs() + LOCK_WAIT_MS, self = this;
     var blankIno = null, blankSince = 0;
     for (;;) {
         try {
@@ -887,7 +891,8 @@ Recovery.prototype._stateLock = function () {
             break;
         } catch (e) {
             if (e.code === 'ENOENT') {
-                try { fs.mkdirSync(path.dirname(file), 0o755); } catch (e2) { if (e2.code !== 'EEXIST') return; }
+                var dir = path.dirname(file);
+                try { fs.mkdirSync(dir, 0o755); try { fs.chmodSync(dir, 0o755); } catch (e6) {} } catch (e2) { if (e2.code !== 'EEXIST') return; }
                 continue;
             }
             if (e.code !== 'EEXIST') return;   /* no lock to be had (a read-only folder): the save says why */
@@ -924,7 +929,7 @@ Recovery.prototype._stateLock = function () {
 Recovery.prototype._stateUnlock = function () {
     if (!this._stateLocked) return;
     this._stateLocked = false;
-    var file = this.statePath + '.lock';
+    var file = this.lockPath;
     if (readText(file) === String(process.pid)) { try { fs.unlinkSync(file); } catch (e) {} }
 };
 
@@ -1035,7 +1040,7 @@ Recovery.prototype._decide = function (cb) {
         this._log(t.name + ': failed patched boots and crashes ' + st.fails + ' (was ' + was + '): the last patched boot ' + r.why +
             (st.unknown ? '; 1 boot with no record' : ''));
     }
-    var kind = patchKind(t), inMem = !!inmemKind(t);
+    var imKind = inmemKind(t), inMem = !!imKind, kind = imKind || diskPatchKind(t);
     if (!inMem && t.inmem) inmem.disarm(t.name);
     /* The patches are applied in memory only: a patch of ours found in the
      * service's files at the boot step (an install whose activate did not
@@ -1048,7 +1053,7 @@ Recovery.prototype._decide = function (cb) {
      * change are left as they are (a conflict). Only the boot step: at an
      * install the deploy tool starts the watcher before activate, which
      * moves such a patch into memory itself. */
-    var prior = t.inmem ? inmem.readRecord(t.name) : null;
+    var prior = !inMem && t.inmem ? inmem.readRecord(t.name) : null;
     var cutShort = kind === 'original' && !!prior && prior.enabled === true && prior.needsPlan === true;
     if (t.inmem && this._bootStep && !inMem && (kind === 'proven' || kind === 'unproven' || kind === 'unknown' || cutShort) && t.foreignIn() !== true) {
         if (tallied) this._save(st);
@@ -1069,13 +1074,15 @@ Recovery.prototype._decide = function (cb) {
         cb({ action: 'idle' });
         return;
     }
+    var dirty = tallied;
     if (!st.arm) {
         st.arm = newArm(this.bootId, kind, inMem, this._wall());
         st.arm.lastAt = st.prev ? Math.max(st.prev.seen, st.prev.at) : 0;
         st.arm.crashKey = this._crashKey();
+        dirty = true;
     }
-    else if (inMem && !st.arm.inmem) st.arm.inmem = true;
-    var saved = this._save(st);
+    else if (inMem && !st.arm.inmem) { st.arm.inmem = true; dirty = true; }
+    var saved = dirty ? this._save(st) : st.read;
     /* A service with a crash threshold of its own (aapd) is restored at it
      * when the last patched boot counted saw the service itself crash (also
      * when the watcher retries a restore the boot step did not finish). */
@@ -1169,46 +1176,63 @@ Recovery.prototype.whenRestored = function (cb) {
  * boot, and every SEEN_MS after records when it was last seen (_healthy).
  * cb(result) for tests; result.action is 'skip' | 'watch' | 'confirmed' |
  * 'crash' | 'killed' | 'exited' | 'started' | 'start-skipped'. */
+Recovery.prototype._probeInterval = function () {
+    if (this._pid) return ALIVE_PROBE_MS;
+    return Math.min(ALIVE_PROBE_MS, PROBE_MS * Math.pow(2, Math.max(0, this._downProbes - 3)));
+};
+
+Recovery.prototype._needsProbe = function (now) {
+    if (this._busy || this.restoring) return false;
+    if (this._startAt !== null && now >= this._startAt) return false;
+    var fresh = now - this._lastProbe < this._probeInterval();
+    return !(fresh && (!this._pid || this._alive(this._pid)));
+};
+
+Recovery.prototype._onProbe = function (info, now, cb) {
+    var self = this;
+    self._lastProbe = now;
+    /* patchd writes its pending marker only while a run is up, which
+     * keeps the file it replaced: the run of the first probe that sees
+     * the marker. */
+    if (self.target.restartOnExit) {
+        if (!exists(self.target.pending)) self._pendingRun = null;
+        else if (self._pendingRun === null) self._pendingRun = info.run || '-';
+    }
+    if (info.state === 'active') {
+        if (info.run !== self._run) { self._run = info.run; self._activeSince = now; self._seenAt = -Infinity; self._ran(); }
+        self._pid = info.pid;
+        self._downProbes = 0;
+    } else {
+        self._run = '';
+        self._pid = 0;
+        self._activeSince = null;
+        self._downProbes++;
+    }
+    var killed = self.target.killedRun(info);
+    var ended = !killed && (info.state === 'failed' || (info.state === 'inactive' && !!info.result && info.result !== 'success'));
+    var exited = !killed && !ended && !!self.target.restartOnExit && info.state === 'inactive' && info.result === 'success' && info.started;
+    if (!(ended || killed || exited) || !info.run || self._handled(info.run)) { self._busy = false; cb({ action: self._healthy(now) }); return; }
+    self._markHandled(info.run);
+    if (info.run === readText(self.target.killed).trim()) { self._busy = false; cb({ action: 'watch' }); return; }
+    self._systemState(function (sys) {
+        /* An end while the head unit shuts down, its mark already written, is no crash. */
+        if (sys === 'stopping' || markOf(self.target, self.bootId)) { self._busy = false; cb({ action: 'watch' }); return; }
+        if (killed) { self._onKill(info, cb); return; }
+        if (exited) { self._onExit(info, cb); return; }
+        self._onCrash(info, cb);
+    });
+};
+
 Recovery.prototype.tick = function (cb) {
     cb = cb || function () {};
     var self = this;
     if (this._busy || this.restoring) { cb({ action: 'skip' }); return; }
     var now = this._now();
     if (this._startAt !== null && now >= this._startAt) { this._startDue(cb); return; }
-    var fresh = now - this._lastProbe < (this._pid ? ALIVE_PROBE_MS : PROBE_MS);
+    var fresh = now - this._lastProbe < this._probeInterval();
     if (fresh && (!this._pid || this._alive(this._pid))) { cb({ action: this._healthy(now) }); return; }
     this._busy = true;
-    this._probe(function (info) {
-        self._lastProbe = now;
-        /* patchd writes its pending marker only while a run is up, which
-         * keeps the file it replaced: the run of the first probe that sees
-         * the marker. */
-        if (self.target.restartOnExit) {
-            if (!exists(self.target.pending)) self._pendingRun = null;
-            else if (self._pendingRun === null) self._pendingRun = info.run || '-';
-        }
-        if (info.state === 'active') {
-            if (info.run !== self._run) { self._run = info.run; self._activeSince = now; self._seenAt = -Infinity; self._ran(); }
-            self._pid = info.pid;
-        } else {
-            self._run = '';
-            self._pid = 0;
-            self._activeSince = null;
-        }
-        var killed = self.target.killedRun(info);
-        var ended = !killed && (info.state === 'failed' || (info.state === 'inactive' && !!info.result && info.result !== 'success'));
-        var exited = !killed && !ended && !!self.target.restartOnExit && info.state === 'inactive' && info.result === 'success' && info.started;
-        if (!(ended || killed || exited) || !info.run || self._handled(info.run)) { self._busy = false; cb({ action: self._healthy(now) }); return; }
-        self._markHandled(info.run);
-        if (info.run === readText(self.target.killed).trim()) { self._busy = false; cb({ action: 'watch' }); return; }
-        self._systemState(function (sys) {
-            /* An end while the head unit shuts down, its mark already written, is no crash. */
-            if (sys === 'stopping' || markOf(self.target, self.bootId)) { self._busy = false; cb({ action: 'watch' }); return; }
-            if (killed) { self._onKill(info, cb); return; }
-            if (exited) { self._onExit(info, cb); return; }
-            self._onCrash(info, cb);
-        });
-    });
+    this._probe(function (info) { self._onProbe(info, now, cb); });
 };
 
 Recovery.prototype._handled = function (run) {
@@ -1292,7 +1316,7 @@ Recovery.prototype._healthy = function (now) {
 Recovery.prototype._trial = function (now, st) {
     /* Only a patch in memory is ever on trial: a patch in a file is never
      * kept (_decide). */
-    var self = this, t = this.target, im = inmemKind(t) ? inmem.current(t.name) : null;
+    var self = this, t = this.target, im = t.inmem ? inmem.current(t.name) : null;
     if (!im || !im.trial) return false;
     if (!this._armed(st) || st.fails || st.arm.crashes || this._crashes) {
         this._log(t.name + ' ran its patch healthy, but this boot is not clean (' + (!this._armed(st) ? 'not armed' : 'failed starts and crashes ' +
@@ -1425,6 +1449,7 @@ Recovery.prototype._startDue = function (cb) {
                 self._lock.release();
                 if (err) self._log('starting ' + self.target.name + ' failed: ' + err.message);
                 if (err && self.target.startDelays) self._scheduleStart();
+                self._downProbes = 0;
                 self._lastProbe = -Infinity;   /* probe the new run at the next tick */
                 done('started');
             });
@@ -1449,7 +1474,7 @@ Recovery.prototype.onShutdown = function (cb) {
 };
 
 module.exports = {
-    Recovery: Recovery, tally: tally, parseShow: parseShow, targets: targets, TARGETS: TARGETS, THRESHOLD: THRESHOLD,
+    Recovery: Recovery, tally: tally, parseShow: parseShow, probeTargets: probeTargets, targets: targets, TARGETS: TARGETS, THRESHOLD: THRESHOLD,
     RESTORE_BOUND_MS: RESTORE_BOUND_MS, BOOT_BOUND_MS: BOOT_BOUND_MS, BOOT_EXIT_MS: BOOT_EXIT_MS, restoreTarget: restoreTarget, repairModes: repairModes,
     PROVE_RETRY_MS: PROVE_RETRY_MS,
     realSystemState: realSystemState, recmgrCrashKey: recmgrCrashKey, retryPlan: retryPlan, codingMoved: codingMoved, keepRestartRecords: keepRestartRecords, RECORD_MAX: RECORD_MAX, RECORD_BOOTS: RECORD_BOOTS,
@@ -1520,37 +1545,36 @@ function runBoot(name) {
 function retryPlan(name, cb, waitMs, planMs, anyCoding, counter) {
     var rec = inmem.readRecord(name);
     if (!rec || !rec.needsPlan || rec.enabled !== true) { cb(false); return; }
-    /* A car software update replaced the service's binary since, or the
-     * record cannot tell (an earlier release's, with no build-id): it runs
-     * as it ships until the next install or the Patch button plans it. */
-    var now = inmem.buildOf(TARGETS[name].target);
-    if (!rec.build || now !== rec.build) {
-        log(name + ': ' + (rec.build ? 'another build than the patch was to be planned for (a car software update)' : 'the plan to make names no build') + ': ' + name + ' runs as it ships until the next install or its Patch button');
-        try { inmem.remove(name); } catch (e) {}
-        cb(false);
-        return;
-    }
     var until = monoMs() + (waitMs || 0);
     (function wait() {
         var cd = require('./coding.js').readCoding(CODING);
         if (cd.err && monoMs() < until) { setTimeout(wait, 1000); return; }
         if (cd.err && !anyCoding) { log(name + ': the cluster coding cannot be read yet (' + cd.err + '); the watcher plans the patch'); cb(false); return; }
-        plan();
-    })();
-    function plan() {
-        log(name + ': planning the patch in memory again (it was: ' + rec.error + ')');
-        inmem.makePlan(name, rec.args || [], planMs || 60000, function (err, r) {
+        var cur = inmem.readRecord(name);
+        if (!cur || !cur.needsPlan || cur.enabled !== true) { cb(false); return; }
+        /* A car software update replaced the service's binary since, or the
+         * record cannot tell (an earlier release's, with no build-id): it runs
+         * as it ships until the next install or the Patch button plans it. */
+        var now = inmem.buildOf(TARGETS[name].target);
+        if (!cur.build || now !== cur.build) {
+            log(name + ': ' + (cur.build ? 'another build than the patch was to be planned for (a car software update)' : 'the plan to make names no build') + ': ' + name + ' runs as it ships until the next install or its Patch button');
+            try { inmem.remove(name); } catch (e) {}
+            cb(false);
+            return;
+        }
+        log(name + ': planning the patch in memory again (it was: ' + cur.error + ')');
+        inmem.makePlan(name, cur.args || [], planMs || 60000, function (err, r) {
             if (err) {
                 log(name + ': planning failed again: ' + err.message + '; ' + name + ' runs as it ships');
                 if (err.refused) { try { inmem.remove(name); } catch (e) {} }
-                else { try { inmem.planFailed(name, rec.args || [], err.message); } catch (e) {} }
+                else { try { inmem.planFailed(name, cur.args || [], err.message); } catch (e) {} }
             } else {
                 log(name + ': in-memory patch planned (' + r.edits.join(', ') + ')');
                 (counter || new Recovery({ target: TARGETS[name] })).resetCount();
             }
             cb(!err);
         });
-    }
+    })();
 }
 
 /* A plan made for another cluster coding than the car reads (one made
@@ -1598,9 +1622,7 @@ function runWatcher() {
             if (rec && rec.needsPlan && rec.enabled === true) retryPlan(n, function () { go(); }, 120000, 60000, true, r);
             else go();
         };
-        r.after = function () {
-            whenCoding(120000, function () { if (codingMoved(n)) retryPlan(n, function () {}, 0, 60000, true, r); });
-        };
+        r.after = function () { whenCoding(120000, function () { if (codingMoved(n)) retryPlan(n, function () {}, 0, 60000, true, r); }); };
         return r;
     }));
 }
@@ -1633,8 +1655,22 @@ function watch(recs) {
     });
     /* Polled even with no patch to watch: the service stays up, since
      * Restart=always would otherwise start it again every few seconds and
-     * the deploy tool's health check takes that for a crash loop. */
-    timer = setInterval(function () { recs.forEach(function (x) { if (x.watching) x.tick(); }); }, TICK_MS);
+     * the deploy tool's health check takes that for a crash loop. When more
+     * than one watched unit is due for a default probe on the same tick, one
+     * systemctl show queries all of them together. */
+    timer = setInterval(function () {
+        var now = monoMs();
+        var due = recs.filter(function (x) { return x.watching && x._defaultProbe && x._needsProbe(now); });
+        if (due.length > 1) {
+            due.forEach(function (x) { x._busy = true; });
+            probeTargets(due.map(function (x) { return x.target; }), function (infos) {
+                due.forEach(function (x, i) { x._onProbe(infos[i], now, function () {}); });
+            });
+            recs.forEach(function (x) { if (x.watching && due.indexOf(x) < 0) x.tick(); });
+        } else {
+            recs.forEach(function (x) { if (x.watching) x.tick(); });
+        }
+    }, TICK_MS);
     function stop() { if (stopping) return; stopping = true; if (!booting) finish(); }   /* else finish() runs when startBoot returns */
     process.on('SIGTERM', stop);
     process.on('SIGINT', stop);

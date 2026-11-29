@@ -71,7 +71,6 @@
 var fs = require('fs');
 var crypto = require('crypto');
 var path = require('path');
-var cp = require('child_process');
 var conf = require('./aapd_conf.js');
 var locator = require('./aapd_locate.js');
 var cpLocate = require('./carplay_locate.js'), buildId = cpLocate.buildId;
@@ -236,12 +235,18 @@ function oursIn(c) { return EDITS.some(function (e) { return c.loc[e[0]].ok && (
  * shipped aapd.conf holding a geometry of ours, is rebuilt from its own content
  * (the shipped file is its own original); anything else of it is left as
  * it is. */
-function undos(t, bin) {
+function undos(t, bin, preC) {
     return [[t.target, true], [t.conf, false]].map(function (f) {
         var cur = f[1] && bin ? bin : readOr(f[0]), b = trusted(f[0]), p = restorePlan(b, cur, f[1]);
         if ((!p || p.err) && cur) {
-            var so = f[1] ? cpLocate.stockOriginal(SHIPPED, cur) : conf.stockOriginal(cur.toString('utf8'));
-            if (so && f[1] && !so.equals(cur) && !oursIn(classify(cur))) so = null;
+            var so;
+            if (f[1]) {
+                var id = preC ? preC.loc.buildId : buildId(cur), ship = id && SHIPPED[id];
+                so = ship && (preC ? preC.sha256 : sha256(cur)) === ship.sha256 ? cur : cpLocate.stockOriginal(SHIPPED, cur);
+            } else {
+                so = conf.stockOriginal(cur.toString('utf8'));
+            }
+            if (so && f[1] && so !== cur && !so.equals(cur) && !oursIn(classify(cur))) so = null;
             if (so) p = { out: f[1] ? so : Buffer.from(so, 'utf8'), other: null, stock: true };
         }
         var floor = f[1] ? fileMode.EXEC : fileMode.READ, orig = p && !p.err && !p.other && !p.stock ? b.buf : null;
@@ -322,7 +327,7 @@ function line(k, v) { process.stdout.write((k + ':                ').slice(0, 17
 function cmdStatus(t) {
     var buf = readOr(t.target);
     if (!buf) die('cannot read ' + t.target);
-    var c = classify(buf), cd = readCoding(t.coding), us = undos(t, buf), bak = us[0].b;
+    var c = classify(buf), cd = readCoding(t.coding), us = undos(t, buf, c), bak = us[0].b;
     line('target', t.target);
     line('size', buf.length);
     line('sha256', c.sha256);

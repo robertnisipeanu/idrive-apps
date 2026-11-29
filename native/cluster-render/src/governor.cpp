@@ -133,6 +133,7 @@ bool Governor::tick(int64_t now_ms)
         if (cap_ <= cfg_.floor_bps) {
             note_removal(cap_);
             reason_ = "at the floor; in " + std::to_string(kWindowMs / 1000) + " s: " + summary() + hold(now_ms);
+            gen_++;
             events_.clear();
             cooldown_until_ms_ = now_ms + kCooldownMs;
             return false;
@@ -151,6 +152,7 @@ bool Governor::tick(int64_t now_ms)
             log_warn("upload: %s barred for this run (the display removed a shown scene at it); ceiling %s",
                      kb(was).c_str(), kb(ceiling_).c_str());
         }
+        gen_++;
         events_.clear();
         cooldown_until_ms_ = now_ms + kCooldownMs;
         last_down_ms_ = now_ms;
@@ -168,6 +170,7 @@ bool Governor::tick(int64_t now_ms)
         const uint64_t was = cap_;
         cap_ = std::min(cap_ + cfg_.step_bps, ceiling_);
         reason_ = "raised from " + kb(was) + " after " + std::to_string(recover_ms_ / 1000) + " s healthy";
+        gen_++;
         log_info("upload: cap %s, %s", kb(cap_).c_str(), reason_.c_str());
         last_up_ms_ = now_ms;
         healthy_ms_ = 0;

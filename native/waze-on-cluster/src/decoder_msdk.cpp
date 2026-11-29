@@ -19,6 +19,9 @@
 #include <fstream>
 #include <memory>
 #include <vector>
+#if defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 
 /* libva, from va/va.h and va/va_drm.h; the unit has libva.so.1 and
  * libva-drm.so.1 (1.9900.0). */
@@ -127,17 +130,61 @@ int64_t now_us()
     return (int64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
 }
 
-/* Whether two NV12 surfaces of the same layout hold the same w x h picture. */
-bool same_picture(const mfxFrameSurface1 &a, const mfxFrameSurface1 &b, uint32_t w, uint32_t h)
+bool same_plane_rounded(const uint8_t *pa, const uint8_t *pb, size_t pitch, uint32_t w, uint32_t h, unsigned bits)
+{
+    const unsigned half = 1u << (bits - 1);
+    const unsigned keep = ~((1u << bits) - 1u);
+#if defined(__SSE2__)
+    const __m128i vhalf = _mm_set1_epi8((char)half);
+    const __m128i vkeep = _mm_set1_epi8((char)keep);
+    const __m128i vtop = _mm_set1_epi8((char)(256u - half));
+    auto round16 = [&](__m128i v) {
+        const __m128i over = _mm_cmpeq_epi8(_mm_max_epu8(v, vtop), v);
+        return _mm_or_si128(_mm_and_si128(_mm_add_epi8(v, vhalf), vkeep), over);
+    };
+#endif
+    for (uint32_t r = 0; r < h; r++) {
+        const uint8_t *ra = pa + r * pitch;
+        const uint8_t *rb = pb + r * pitch;
+        uint32_t x = 0;
+#if defined(__SSE2__)
+        for (; x + 16 <= w; x += 16) {
+            const __m128i va = _mm_loadu_si128(reinterpret_cast<const __m128i *>(ra + x));
+            const __m128i vb = _mm_loadu_si128(reinterpret_cast<const __m128i *>(rb + x));
+            if (_mm_movemask_epi8(_mm_cmpeq_epi8(va, vb)) == 0xffff)
+                continue;
+            if (_mm_movemask_epi8(_mm_cmpeq_epi8(round16(va), round16(vb))) != 0xffff)
+                return false;
+        }
+#endif
+        for (; x < w; x++) {
+            if (ra[x] == rb[x])
+                continue;
+            const unsigned a = (ra[x] + half) & keep;
+            const unsigned b = (rb[x] + half) & keep;
+            if ((a > 255 ? 255u : a) != (b > 255 ? 255u : b))
+                return false;
+        }
+    }
+    return true;
+}
+
+/* Whether two NV12 surfaces of the same layout hold the same w x h picture
+ * after level_bits rounding (matching crk::round_levels). */
+bool same_picture(const mfxFrameSurface1 &a, const mfxFrameSurface1 &b, uint32_t w, uint32_t h, unsigned level_bits)
 {
     const size_t pitch = a.Data.Pitch;
-    for (uint32_t r = 0; r < h; r++)
-        if (memcmp(a.Data.Y + r * pitch, b.Data.Y + r * pitch, w) != 0)
-            return false;
-    for (uint32_t r = 0; r < h / 2; r++)
-        if (memcmp(a.Data.UV + r * pitch, b.Data.UV + r * pitch, w) != 0)
-            return false;
-    return true;
+    if (level_bits == 0) {
+        for (uint32_t r = 0; r < h; r++)
+            if (memcmp(a.Data.Y + r * pitch, b.Data.Y + r * pitch, w) != 0)
+                return false;
+        for (uint32_t r = 0; r < h / 2; r++)
+            if (memcmp(a.Data.UV + r * pitch, b.Data.UV + r * pitch, w) != 0)
+                return false;
+        return true;
+    }
+    return same_plane_rounded(a.Data.Y, b.Data.Y, pitch, w, h, level_bits) &&
+           same_plane_rounded(a.Data.UV, b.Data.UV, pitch, w, h / 2, level_bits);
 }
 
 void wrap(mfxBitstream *bs, const AccessUnit &au)
@@ -802,15 +849,15 @@ bool Decoder::State::run_vpp(mfxFrameSurface1 *in, const FrameSink &cb)
     }
 
     const int64_t t0 = now_us();
-    const bool same = have_last && same_picture(out, vout[last], w, h);
+    const bool same = have_last && same_picture(out, vout[last], w, h, level_bits);
     if (!same) {
         const size_t n = (size_t)w * atlas_height(h);
         if (pixels.size() != n)
             pixels.assign(n, 0);
         pack_nv12_atlas(out.Data.Y, out.Data.Pitch, out.Data.UV, out.Data.Pitch, w, h, pixels.data(), level_bits);
+        last = 1 - last;
     }
     pack_us.add(now_us() - t0);
-    last = 1 - last;
     have_last = true;
     /* The decode task finished before the VPP task that read its surface,
      * so its flags are set. */
@@ -865,7 +912,7 @@ bool Decoder::State::reset_vpp(const OutputPart &p, std::string *why)
         out.CropH = (mfxU16)p.dh;
     }
     mfxStatus sts = MFXVideoVPP_Reset(session, &par);
-    if (p.set() && sts != MFX_ERR_NONE) {
+    if (p.set() && sts < MFX_ERR_NONE) {
         *why = mfx_error("MFXVideoVPP_Reset", sts);
         return false;
     }

@@ -47,7 +47,7 @@ SERVICES.forEach(function (name) {
     ['ExecStartPre', 'ExecStart', 'ExecStopPost'].forEach(function (k) {
         (u[k] || []).forEach(function (cmd) {
             assert(!/ulimit/.test(cmd), cmd);
-            if (/^-?\+/.test(cmd)) assert(/^-?\+\/usr\/bin\/node \S+\.js \w+$/.test(cmd), 'a root command runs node: ' + cmd);
+            if (/^-?\+/.test(cmd)) assert(/^-?\+(\/usr\/bin\/node \S+\.js \w+|\/bin\/sh -c '.*')$/.test(cmd), 'a root command runs node or a shell helper: ' + cmd);
         });
     });
 });
@@ -71,10 +71,12 @@ assert(!(logs.ExecStartPre || []).length && !(logs.ExecStopPost || []).length, '
 var timer = unit('waze-on-cluster-journal.timer');
 assert(/^\d+$/.test(timer.OnBootSec[0]) && Number(timer.OnBootSec[0]) >= 5 && Number(timer.OnBootSec[0]) <= 15, 'OnBootSec=' + timer.OnBootSec);
 assert.deepStrictEqual(timer.AccuracySec, ['1s']);
-/* The firewall unit (root) takes the snapshot of what only root reads before
- * the logs service starts; a failure of it is no failure of the unit. */
-assert.deepStrictEqual(fw.ExecStartPre, ['-/usr/bin/node /var/opt/waze-on-cluster/current/logs_fw.js prepare',
-    '-/usr/bin/node /var/opt/waze-on-cluster/current/logs_extra.js snapshot']);
+/* The firewall unit (root) prepares the saved-logs directory and takes the
+ * snapshot of what only root reads before the logs service starts; a failure
+ * of either is no failure of the unit. */
+assert.strictEqual(fw.ExecStartPre.length, 2, 'fw ExecStartPre count');
+assert(/^-\/bin\/sh -c '.*\/var\/opt\/waze-on-cluster\/saved.*chown 0:systemd-journal.*chmod 2770/.test(fw.ExecStartPre[0]), fw.ExecStartPre[0]);
+assert.strictEqual(fw.ExecStartPre[1], '-/usr/bin/node /var/opt/waze-on-cluster/current/logs_extra.js snapshot');
 assert(c.files.some(function (f) { return f.path === 'logs_extra.js' && f.from === 'patch/logs_extra.js'; }), 'logs_extra.js installed');
 assert(c.enable.some(function (e) { return e.unit === 'waze-on-cluster-journal.timer' && e.target === 'timers.target'; }));
 assert(c.enable.some(function (e) { return e.unit === 'waze-on-cluster-logs.socket' && e.target === 'sockets.target'; }));

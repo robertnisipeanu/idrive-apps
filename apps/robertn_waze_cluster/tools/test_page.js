@@ -362,6 +362,8 @@ async function main() {
             'wocRestart'],
             'bound buttons and checkbox');
         assert.strictEqual(byName.wocRestart.visible, false, 'restart button hidden while the map shows');
+        assert.strictEqual(rhmi.handles.size, 0, 'no QR PNG generated before the Logs page opens');
+        assert(!Object.keys(require.cache).some((k) => /\/src\/qr\.js$/.test(k)), 'qr.js not loaded before the Logs page opens');
         console.log('ok   a page opened while the map is up shows it');
         assert.deepStrictEqual(tileCalls, ['init', 'availability ENABLED'],
             'the tile: enabled, its name and icon left to the app manager');

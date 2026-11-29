@@ -31,24 +31,33 @@ uniform vec4 u_edge;
 uniform vec2 u_look;
 uniform float u_opacity;
 varying vec2 v_uv;
-vec3 rgb_at(float px) {
-    vec2 l = vec2(clamp(px, 0.5, u_size.x - 0.5), u_edge.x);
-    float th = u_size.y * 1.5;
-    vec2 c = clamp(vec2(l.x * 0.5 + 0.25, l.y * 0.5), vec2(0.5), u_size * 0.5 - 0.5);
-    float y = texture2D(u_image, vec2(l.x / u_size.x, l.y / th)).r;
-    float u = texture2D(u_image, vec2(c.x / u_size.x, (u_size.y + c.y) / th)).r - 128.0 / 255.0;
-    float v = texture2D(u_image, vec2((u_size.x * 0.5 + c.x) / u_size.x, (u_size.y + c.y) / th)).r - 128.0 / 255.0;
+vec3 rgb_at(float px, float inv_x, float ly_uv, float cy_uv, float xmax, float cmax) {
+    float lx = clamp(px, 0.5, xmax);
+    float cx = clamp(lx * 0.5 + 0.25, 0.5, cmax) * inv_x;
+    float y = texture2D(u_image, vec2(lx * inv_x, ly_uv)).r;
+    float u = texture2D(u_image, vec2(cx, cy_uv)).r - 128.0 / 255.0;
+    float v = texture2D(u_image, vec2(0.5 + cx, cy_uv)).r - 128.0 / 255.0;
     return clamp(vec3(y + 1.402 * v, y - 0.344136 * u - 0.714136 * v, y + 1.772 * u), 0.0, 1.0);
 }
 void main() {
     float d = mix(u_edge.y, u_edge.z, v_uv.y);
     float x = v_uv.x * u_size.x;
     float s = u_look.y;
-    vec3 c = 0.20416369 * rgb_at(x)
-           + 0.18017382 * (rgb_at(x - 0.5 * s) + rgb_at(x + 0.5 * s))
-           + 0.12383154 * (rgb_at(x - 1.0 * s) + rgb_at(x + 1.0 * s))
-           + 0.06628225 * (rgb_at(x - 1.5 * s) + rgb_at(x + 1.5 * s))
-           + 0.02763055 * (rgb_at(x - 2.0 * s) + rgb_at(x + 2.0 * s));
+    vec2 inv = 1.0 / vec2(u_size.x, u_size.y * 1.5);
+    float ly_uv = u_edge.x * inv.y;
+    float cy_uv = (u_size.y + clamp(u_edge.x * 0.5, 0.5, u_size.y * 0.5 - 0.5)) * inv.y;
+    float xmax = u_size.x - 0.5;
+    float cmax = u_size.x * 0.5 - 0.5;
+    vec3 c;
+    if (s <= 0.0) {
+        c = rgb_at(x, inv.x, ly_uv, cy_uv, xmax, cmax);
+    } else {
+        c = 0.20416369 * rgb_at(x, inv.x, ly_uv, cy_uv, xmax, cmax)
+          + 0.18017382 * (rgb_at(x - 0.5 * s, inv.x, ly_uv, cy_uv, xmax, cmax) + rgb_at(x + 0.5 * s, inv.x, ly_uv, cy_uv, xmax, cmax))
+          + 0.12383154 * (rgb_at(x - 1.0 * s, inv.x, ly_uv, cy_uv, xmax, cmax) + rgb_at(x + 1.0 * s, inv.x, ly_uv, cy_uv, xmax, cmax))
+          + 0.06628225 * (rgb_at(x - 1.5 * s, inv.x, ly_uv, cy_uv, xmax, cmax) + rgb_at(x + 1.5 * s, inv.x, ly_uv, cy_uv, xmax, cmax))
+          + 0.02763055 * (rgb_at(x - 2.0 * s, inv.x, ly_uv, cy_uv, xmax, cmax) + rgb_at(x + 2.0 * s, inv.x, ly_uv, cy_uv, xmax, cmax));
+    }
     float dim = u_look.x > 0.0 ? max(0.25, 1.0 - max(d, 0.0) / u_look.x) : 1.0;
     float a = d >= 0.0 ? 1.0 : clamp(1.0 + d / max(u_edge.w, 1.0), 0.0, 1.0);
     gl_FragColor = vec4(c * dim, a * u_opacity);
@@ -65,35 +74,48 @@ uniform float u_opacity;
 varying vec2 v_uv;
 float byte_of(float s) { return floor(s * 255.0 + 0.5); }
 vec3 rgb565(float lo, float hi) {
-    float v = hi * 256.0 + lo;
-    float r = floor(v / 2048.0);
-    float g = floor(mod(v, 2048.0) / 32.0);
-    float b = mod(v, 32.0);
-    return vec3(r / 31.0, g / 63.0, b / 31.0);
+    float r = floor(hi * 0.125);
+    float g_hi = hi - r * 8.0;
+    float g_lo = floor(lo * 0.03125);
+    float b = lo - g_lo * 32.0;
+    float g = g_hi * 8.0 + g_lo;
+    return vec3(r * (1.0 / 31.0), g * (1.0 / 63.0), b * (1.0 / 31.0));
 }
-vec3 rgb_at(float px) {
-    vec2 p = clamp(floor(vec2(px, u_edge.x)), vec2(0.0), u_size - 1.0);
-    vec2 blk = floor(p / 4.0);
-    vec2 q = p - blk * 4.0;
-    vec2 tex = vec2(u_size.x * 0.5, u_size.y * 0.25);
-    vec4 e = texture2D(u_image, vec2(blk.x * 2.0 + 0.5, blk.y + 0.5) / tex);
-    vec4 s = texture2D(u_image, vec2(blk.x * 2.0 + 1.5, blk.y + 0.5) / tex);
+vec3 rgb_at(float px, float inv_tx, float ty, float qy, float xmax) {
+    float x = clamp(floor(px), 0.0, xmax);
+    float blkx = floor(x * 0.25);
+    float qx = x - blkx * 4.0;
+    vec4 e = texture2D(u_image, vec2((blkx * 2.0 + 0.5) * inv_tx, ty));
+    vec4 s = texture2D(u_image, vec2((blkx * 2.0 + 1.5) * inv_tx, ty));
     vec3 c0 = rgb565(byte_of(e.r), byte_of(e.g));
     vec3 c1 = rgb565(byte_of(e.b), byte_of(e.a));
-    float row = byte_of(q.y < 1.0 ? s.r : q.y < 2.0 ? s.g : q.y < 3.0 ? s.b : s.a);
-    float div = q.x < 1.0 ? 1.0 : q.x < 2.0 ? 4.0 : q.x < 3.0 ? 16.0 : 64.0;
-    float sel = mod(floor(row / div), 4.0);
-    return sel < 0.5 ? c0 : sel < 1.5 ? c1 : sel < 2.5 ? (2.0 * c0 + c1) / 3.0 : (c0 + 2.0 * c1) / 3.0;
+    float row = byte_of(qy < 1.0 ? s.r : qy < 2.0 ? s.g : qy < 3.0 ? s.b : s.a);
+    float mul = qx < 1.0 ? 1.0 : qx < 2.0 ? 0.25 : qx < 3.0 ? 0.0625 : 0.015625;
+    float shifted = floor(row * mul);
+    float sel = shifted - floor(shifted * 0.25) * 4.0;
+    float w = sel < 0.5 ? 0.0 : sel < 1.5 ? 1.0 : sel < 2.5 ? (1.0 / 3.0) : (2.0 / 3.0);
+    return mix(c0, c1, w);
 }
 void main() {
     float d = mix(u_edge.y, u_edge.z, v_uv.y);
     float x = v_uv.x * u_size.x;
     float s = u_look.y;
-    vec3 c = 0.20416369 * rgb_at(x)
-           + 0.18017382 * (rgb_at(x - 0.5 * s) + rgb_at(x + 0.5 * s))
-           + 0.12383154 * (rgb_at(x - 1.0 * s) + rgb_at(x + 1.0 * s))
-           + 0.06628225 * (rgb_at(x - 1.5 * s) + rgb_at(x + 1.5 * s))
-           + 0.02763055 * (rgb_at(x - 2.0 * s) + rgb_at(x + 2.0 * s));
+    float py = clamp(floor(u_edge.x), 0.0, u_size.y - 1.0);
+    float blky = floor(py * 0.25);
+    float qy = py - blky * 4.0;
+    vec2 inv_tex = vec2(2.0, 4.0) / u_size;
+    float ty = (blky + 0.5) * inv_tex.y;
+    float xmax = u_size.x - 1.0;
+    vec3 c;
+    if (s <= 0.0) {
+        c = rgb_at(x, inv_tex.x, ty, qy, xmax);
+    } else {
+        c = 0.20416369 * rgb_at(x, inv_tex.x, ty, qy, xmax)
+          + 0.18017382 * (rgb_at(x - 0.5 * s, inv_tex.x, ty, qy, xmax) + rgb_at(x + 0.5 * s, inv_tex.x, ty, qy, xmax))
+          + 0.12383154 * (rgb_at(x - 1.0 * s, inv_tex.x, ty, qy, xmax) + rgb_at(x + 1.0 * s, inv_tex.x, ty, qy, xmax))
+          + 0.06628225 * (rgb_at(x - 1.5 * s, inv_tex.x, ty, qy, xmax) + rgb_at(x + 1.5 * s, inv_tex.x, ty, qy, xmax))
+          + 0.02763055 * (rgb_at(x - 2.0 * s, inv_tex.x, ty, qy, xmax) + rgb_at(x + 2.0 * s, inv_tex.x, ty, qy, xmax));
+    }
     float dim = u_look.x > 0.0 ? max(0.25, 1.0 - max(d, 0.0) / u_look.x) : 1.0;
     float a = d >= 0.0 ? 1.0 : clamp(1.0 + d / max(u_edge.w, 1.0), 0.0, 1.0);
     gl_FragColor = vec4(c * dim, a * u_opacity);
@@ -110,7 +132,7 @@ VideoLayer::VideoLayer(uint32_t id, int target, uint64_t seq, crk::UploadPacer &
         p_.pan_blocks = false;
     if (!p_.pan_blocks)
         p_.always_packed = false;
-    if (p_.pan_blocks)
+    if (p_.always_packed)
         packed_.resize(crk::block_bytes(p_.w, p_.h));
     clock_.configure(p_.fps);
     clock_.reset(now_ms);
@@ -339,22 +361,52 @@ bool VideoLayer::attach(Graph *g, int64_t now_ms, std::string *err)
     if (!p_.always_packed) {
         atlas_buf_ = g->buffer(TexFormat::R8, p_.w, atlas_h_, Sampling::Bilinear);
         good = atlas_buf_ && make_atlas_quads(g);
-    }
-    if (good && p_.pan_blocks) {
+    } else {
         const uint32_t bw = crk::block_texels_w(p_.w), bh = crk::block_texels_h(p_.h);
-        const int banks = p_.always_packed ? 1 : 2;
-        for (int k = 0; k < banks && good; k++)
-            good = (block_buf_[k] = g->buffer(TexFormat::RGBA8, bw, bh, Sampling::Nearest)) != 0;
+        good = (block_buf_[0] = g->buffer(TexFormat::RGBA8, bw, bh, Sampling::Nearest)) != 0;
         good = good && make_block_quads(g);
         block_bank_ = 0;
     }
     if (!good) {
-        *err = p_.pan_blocks ? "video buffers, samplers or quads refused" : "video buffer, sampler or quad refused";
+        *err = p_.always_packed ? "video buffers, samplers or quads refused" : "video buffer, sampler or quad refused";
         detach(true);
         return false;
     }
     make_edge_quads();
     clock_.reset(now_ms);
+    return true;
+}
+
+bool VideoLayer::ensure_block_resources()
+{
+    if (packed_.empty())
+        packed_.resize(crk::block_bytes(p_.w, p_.h));
+    if (block_buf_[0])
+        return true;
+    const uint32_t bw = crk::block_texels_w(p_.w), bh = crk::block_texels_h(p_.h);
+    const int banks = p_.always_packed ? 1 : 2;
+    bool good = true;
+    for (int k = 0; k < banks && good; k++)
+        good = (block_buf_[k] = g_->buffer(TexFormat::RGBA8, bw, bh, Sampling::Nearest)) != 0;
+    good = good && make_block_quads(g_);
+    if (!good) {
+        if (block_quad_) {
+            g_->drop_quad(block_quad_);
+            block_quad_ = 0;
+        }
+        for (int k = 0; k < 2; k++)
+            if (block_buf_[k]) {
+                g_->drop_buffer(block_buf_[k]);
+                block_buf_[k] = 0;
+            }
+        return false;
+    }
+    block_bank_ = 0;
+    if (edge_.on()) {
+        drop_edge_quads();
+        make_edge_quads();
+    }
+    set_opacity();
     return true;
 }
 
@@ -408,7 +460,7 @@ void VideoLayer::make_edge_quads()
     const float size[2] = {(float)p_.w, (float)p_.h}, zero = 0.0f;
     const float look[2] = {(float)edge_.dim, r.w ? (float)edge_.blur * p_.w / r.w : 0.0f};
     const uint32_t in = std::min(kEdgeInset, p_.h - 1);
-    for (int k = p_.always_packed ? 1 : 0; k < (p_.pan_blocks ? 2 : 1); k++)
+    for (int k = p_.always_packed ? 1 : 0; k < (p_.pan_blocks && block_buf_[0] ? 2 : 1); k++)
         for (int side = 0; side < 2; side++) {
             const uint32_t past = side ? edge_.bottom : edge_.top;
             if (!past || !edge_fx_[k])
@@ -636,8 +688,8 @@ size_t VideoLayer::write_packed(const std::vector<PixelRect> &rects, bool whole,
     /* Each row's runs of marked blocks, a run under one of the same columns
      * in the row above extending its rect; past kPackedRects every cell of
      * 2, then 4, 8 ... blocks a side with a mark is marked whole. */
-    std::vector<PixelRect> out;
-    std::vector<size_t> open, next;
+    std::vector<PixelRect> &out = packed_out_;
+    std::vector<size_t> &open = packed_open_, &next = packed_next_;
     for (uint32_t s = 2;; s *= 2) {
         out.clear();
         open.clear();
@@ -741,19 +793,26 @@ Stage VideoLayer::stage_exact(int64_t now_ms, bool fresh)
         return Stage::Idle;
     }
     repeated_ = false;
+    const bool refine = transient;
+    const uint8_t *hidden = hiding_ ? hidden_.data() : nullptr;
+    const size_t blk_bytes = crk::block_bytes(p_.w, p_.h);
     if (transient && fresh) {
-        const UploadPlan m = motion_.plan(block_src_.data(), front_.data(), now_ms);
+        const UploadPlan m = motion_.plan(block_src_.data(), front_.data(), now_ms, nullptr, nullptr, false);
         if (m.rects.empty()) {
             (m.quiet_tiles ? quiet_ : same_)++;
             front_pending_ = false;
             return Stage::Idle;
         }
     }
-    const bool refine = transient;
-    const uint8_t *hidden = hiding_ ? hidden_.data() : nullptr;
+    if (fresh && !first_ && p_.pan_blocks && !p_.always_packed && buffer_stale_ && !hidden &&
+        front_.size() > blk_bytes && pacer_.allowance() < (int64_t)front_.size()) {
+        planner_.reset();
+        return stage_blocks(now_ms, fresh);
+    }
     if (hidden)
         held_plan_.assign(planner_.tiles(), 0);
-    const UploadPlan p = planner_.plan(shown_.data(), front_.data(), now_ms, hidden, hidden ? held_plan_.data() : nullptr);
+    const UploadPlan p =
+        planner_.plan(shown_.data(), front_.data(), now_ms, hidden, hidden ? held_plan_.data() : nullptr, false);
     hidden_tiles_ += p.hidden_tiles;
     if (p.rects.empty() && opaque_ && !refine && !buffer_stale_) {
         planned_hidden(false);
@@ -769,7 +828,7 @@ Stage VideoLayer::stage_exact(int64_t now_ms, bool fresh)
      * scene) left unlike shown_. */
     const bool whole = p.whole || buffer_stale_;
     const size_t raw = whole ? front_.size() : p.bytes;
-    if (fresh && !first_ && p_.pan_blocks && !p_.always_packed && raw > packed_.size() &&
+    if (fresh && !first_ && p_.pan_blocks && !p_.always_packed && raw > blk_bytes &&
         pacer_.allowance() < (int64_t)raw) {
         planner_.reset();   /* the atlas is not written: no tile of it is left quiet */
         /* Nor are the held ones written: they stay held, with the hidden
@@ -824,6 +883,10 @@ Stage VideoLayer::stage_exact(int64_t now_ms, bool fresh)
  * failed write or flush leaves the shown bank and quad as they were. */
 Stage VideoLayer::stage_blocks(int64_t, bool fresh)
 {
+    if (!ensure_block_resources()) {
+        refused_++;
+        return Stage::Failed;
+    }
     crk::pack_blocks(front_.data(), p_.w, p_.h, packed_.data(), kPackThreads);
     staged_.kind = Kind::Blocks;
     staged_.fresh = fresh;
@@ -973,6 +1036,16 @@ WriteStats VideoLayer::write_stats() const
     w.failed = failed_;
     w.holds = held_budget_;
     return w;
+}
+
+size_t VideoLayer::buffer_bytes() const
+{
+    if (!g_)
+        return 0;
+    const size_t b = crk::block_bytes(p_.w, p_.h);
+    if (p_.always_packed)
+        return block_buf_[0] ? b : 0;
+    return atlas_bytes_ + (block_buf_[0] ? b : 0) + (block_buf_[1] ? b : 0);
 }
 
 std::string VideoLayer::stats() const

@@ -331,6 +331,41 @@ static void rtp_idle_flush()
     ok("rtp idle flush: each frame counted once", decoded(p) == 2);
 }
 
+/* Frames whose size differs from tex_width x tex_height (!sized) must neither
+ * leave ready_fd() permanently readable nor emit spurious repeats. */
+static void unsized()
+{
+    VideoConfig c = config(0);
+    c.tex_width = 0;
+    c.tex_height = 0;
+    c.udp_port = free_udp_port();
+    VideoProducer p(c);
+    Rtp rtp(c.udp_port);
+
+    auto wait_decoded = [&](unsigned long long want) {
+        const int64_t end = now_ms() + 2000;
+        while (now_ms() < end && decoded(p) < want)
+            sleep_ms(10);
+        return decoded(p) == want;
+    };
+
+    rtp.send("1088x480", true, 50);
+    ok("unsized: first !sized atlas frame decoded", wait_decoded(1));
+    struct pollfd pfd = {p.ready_fd(), POLLIN, 0};
+    std::vector<uint8_t> frame;
+    uint64_t id = 0;
+    bool same = false;
+    ok("unsized: !sized atlas does not wake ready_fd or publish",
+       poll(&pfd, 1, 50) == 0 && !p.take(&frame, &id, &same));
+
+    /* Identical second frame triggers Decoder's f.same while still !sized. */
+    rtp.send(nullptr, false, 50);
+    ok("unsized: second !sized same frame decoded", wait_decoded(2));
+    pfd.revents = 0;
+    ok("unsized: !sized same does not wake ready_fd or set repeat",
+       poll(&pfd, 1, 50) == 0 && !p.take(&frame, &id, &same));
+}
+
 int main()
 {
     off();
@@ -339,5 +374,6 @@ int main()
     over_fifo();
     unseen();
     rtp_idle_flush();
+    unsized();
     return failures ? 1 : 0;
 }

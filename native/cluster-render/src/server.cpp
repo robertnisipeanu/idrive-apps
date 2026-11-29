@@ -484,8 +484,13 @@ Server::Server(Compositor *comp, SlotManager *slots, const std::string &backend)
 
 Server::~Server()
 {
-    for (Client &c : clients_)
+    for (Client &c : clients_) {
+        for (auto &kv : c.shm)
+            unmap(&kv.second);
+        for (int fd : c.fds)
+            close(fd);
         close(c.fd);
+    }
     if (listen_fd_ >= 0)
         close(listen_fd_);
     if (own_path_)
@@ -538,7 +543,7 @@ void Server::poll_fds(std::vector<pollfd> *fds) const
 {
     fds->push_back(pollfd{listen_fd_, POLLIN, 0});
     for (const Client &c : clients_)
-        fds->push_back(pollfd{c.fd, (short)(POLLIN | (c.out.empty() ? 0 : POLLOUT)), 0});
+        fds->push_back(pollfd{c.fd, (short)(POLLIN | (c.out_off < c.out.size() ? POLLOUT : 0)), 0});
 }
 
 void Server::handle(const std::vector<pollfd> &fds, size_t first, int64_t now_ms)
@@ -578,6 +583,7 @@ void Server::accept_client(int64_t)
         c.fd = fd;
         c.id = next_client_++;
         clients_.push_back(std::move(c));
+        status_gen_++;
     }
 }
 
@@ -594,6 +600,7 @@ void Server::drop_client(size_t i)
         close(fd);
     close(c.fd);
     clients_.erase(clients_.begin() + i);
+    status_gen_++;
 }
 
 void Server::read_client(Client &c, int64_t now_ms)
@@ -631,6 +638,8 @@ void Server::read_client(Client &c, int64_t now_ms)
                 on_frame(c, body, body_len, now_ms);
             else if (type == cr::kMesh)
                 on_mesh(c, body, body_len, now_ms);
+            else if (type == cr::kSlot)
+                on_slot(c, body, body_len, now_ms);
             if (c.closing)
                 break;
         }
@@ -643,14 +652,21 @@ void Server::read_client(Client &c, int64_t now_ms)
 
 void Server::write_client(Client &c)
 {
-    while (!c.out.empty()) {
-        ssize_t w = ::send(c.fd, c.out.data(), c.out.size(), kSendFlags);
+    while (c.out_off < c.out.size()) {
+        ssize_t w = ::send(c.fd, c.out.data() + c.out_off, c.out.size() - c.out_off, kSendFlags);
         if (w < 0) {
             if (errno != EAGAIN && errno != EINTR)
                 c.closing = true;
-            return;
+            break;
         }
-        c.out.erase(0, (size_t)w);
+        c.out_off += (size_t)w;
+    }
+    if (c.out_off >= c.out.size()) {
+        c.out.clear();
+        c.out_off = 0;
+    } else if (c.out_off >= c.out.size() / 2 && c.out_off >= 4096) {
+        c.out.erase(0, c.out_off);
+        c.out_off = 0;
     }
 }
 
@@ -659,7 +675,7 @@ void Server::send(Client &c, const std::string &json)
     if (c.closing)
         return;
     c.out += cr::encode(cr::kJson, json);
-    if (c.out.size() > kMaxOutput) {
+    if (c.out.size() - c.out_off > kMaxOutput) {
         log_warn("client %llu (%s) does not read its events, disconnected", (unsigned long long)c.id, c.app.c_str());
         c.closing = true;
         return;
@@ -899,6 +915,8 @@ void Server::on_json(Client &c, const std::string &body, int64_t now_ms)
         return;
     }
     const std::string op = str(j, "op");
+    if (op != "status")
+        status_gen_++;
     if (op == "hello") {
         c.app = str(j, "app", "?").substr(0, 64);
         std::string targets;
@@ -932,6 +950,7 @@ void Server::on_json(Client &c, const std::string &body, int64_t now_ms)
                                  {"over_order", "1"},
 #ifdef __linux__
                                  {"shm_frames", "1"},
+                                 {"bin_slot", "1"},
 #endif
                              }));
         c.target_sent.clear();
@@ -1139,10 +1158,9 @@ void Server::op_shm(Client &c, uint32_t ref, Layer *l, const cr::Json &j)
                              {"ok", why.empty() ? "1" : "0"}, {"reason", cr::json_quote(why)}}));
 }
 
-void Server::op_slot(Client &c, uint32_t ref, Layer *l, const cr::Json &j, int64_t now_ms)
+void Server::handle_slot(Client &c, uint32_t ref, Layer *l, unsigned k, int64_t now_ms)
 {
     auto m = c.shm.find(ref);
-    const unsigned k = (unsigned)std::strtoul(str(j, "slot").c_str(), nullptr, 10);
     std::string why;
     if (m == c.shm.end() || !l || l->layer_kind() != LayerKind::Video)
         why = "no shared frames for this layer";
@@ -1155,11 +1173,30 @@ void Server::op_slot(Client &c, uint32_t ref, Layer *l, const cr::Json &j, int64
         /* Copied out: the client may fill the slot again. */
         __atomic_store_n(reinterpret_cast<uint32_t *>(m->second.map) + k, 0u, __ATOMIC_RELEASE);
         m->second.frames++;
+        status_gen_++;
     }
     std::string &last = c.frame_error[l ? ref : 0];
     if (!why.empty() && why != last)
         error(c, "slot", ref, why);
     last = why;
+}
+
+void Server::op_slot(Client &c, uint32_t ref, Layer *l, const cr::Json &j, int64_t now_ms)
+{
+    const unsigned k = (unsigned)std::strtoul(str(j, "slot").c_str(), nullptr, 10);
+    handle_slot(c, ref, l, k, now_ms);
+}
+
+void Server::on_slot(Client &c, const char *body, size_t n, int64_t now_ms)
+{
+    uint32_t ref = 0, k = 0;
+    if (!cr::parse_slot(body, n, &ref, &k)) {
+        error(c, "slot", 0, "malformed slot");
+        return;
+    }
+    auto it = c.refs.find(ref);
+    Layer *l = it == c.refs.end() ? nullptr : comp_->layer(c.id, it->second);
+    handle_slot(c, ref, l, k, now_ms);
 }
 
 bool Server::stencil_ok(const LayerParams &p) const
@@ -1778,6 +1815,7 @@ void Server::on_frame(Client &c, const char *body, size_t n, int64_t now_ms)
     } else {
         err = std::string(l->kind()) + " layers take no frames";
     }
+    status_gen_++;
     /* One error line per layer until it changes, so a producer sending bad
      * frames at 30 a second does not flood its own socket; frames for refs
      * it does not have share one line. */
@@ -1792,11 +1830,16 @@ namespace {
 void floats_le(const uint8_t *src, size_t n, std::vector<float> *out)
 {
     out->resize(n);
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    if (n)
+        std::memcpy(out->data(), src, n * sizeof(float));
+#else
     for (size_t i = 0; i < n; i++) {
         const uint8_t *b = src + i * 4;
         const uint32_t u = b[0] | b[1] << 8 | b[2] << 16 | (uint32_t)b[3] << 24;
         std::memcpy(&(*out)[i], &u, 4);
     }
+#endif
 }
 
 }  // namespace
@@ -1825,8 +1868,14 @@ void Server::on_mesh(Client &c, const char *body, size_t n, int64_t now_ms)
     if (h.color)
         floats_le(h.color, (size_t)h.vertices * 4, &d.color);
     d.index.resize(h.indices);
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    if (h.indices)
+        std::memcpy(d.index.data(), h.index, (size_t)h.indices * sizeof(uint16_t));
+#else
     for (uint32_t i = 0; i < h.indices; i++)
         d.index[i] = (uint16_t)(h.index[i * 2] | h.index[i * 2 + 1] << 8);
+#endif
+    status_gen_++;
     if (!comp_->geometry(c.id, it->second, h.part, std::move(d), now_ms, &err))
         error(c, "mesh", h.ref, err);
 }
@@ -1880,6 +1929,7 @@ void Server::report(int64_t now_ms)
                 log_info("others_fps: shown with it: %s; the other clients' videos at most that a second",
                          requests.c_str());
             fps_requests_ = std::move(requests);
+            status_gen_++;
         }
     }
     const size_t ntargets = slots_->targets().size();

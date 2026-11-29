@@ -229,6 +229,7 @@ void Asset::detach(bool drop)
     for (auto &d : mip_dirty_)
         d.clear();
     staged_ = 0;
+    std::vector<uint8_t>().swap(scratch_);
 }
 
 Stage Asset::stage(int64_t now_ms)
@@ -317,6 +318,7 @@ void Asset::committed(bool ok)
     for (auto &d : mip_dirty_)
         d.clear();
     staged_ = 0;
+    std::vector<uint8_t>().swap(scratch_);
 }
 
 std::string Asset::stats() const

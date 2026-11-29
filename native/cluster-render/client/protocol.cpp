@@ -151,6 +151,27 @@ std::string frame_head(uint32_t ref, uint64_t id, const std::vector<FrameRect> &
     return m;
 }
 
+std::string slot_message(uint32_t ref, uint32_t slot)
+{
+    std::string m;
+    m.reserve(13);
+    put32(&m, 9);
+    m.push_back((char)kSlot);
+    put32(&m, ref);
+    put32(&m, slot);
+    return m;
+}
+
+bool parse_slot(const char *body, size_t n, uint32_t *ref, uint32_t *slot)
+{
+    if (n != 8)
+        return false;
+    const unsigned char *p = reinterpret_cast<const unsigned char *>(body);
+    *ref = get32(p);
+    *slot = get32(p + 4);
+    return true;
+}
+
 bool next_message(const char *buf, size_t n, size_t *consumed, uint8_t *type, const char **body,
                   size_t *body_len, bool *bad)
 {
@@ -195,11 +216,16 @@ namespace {
 
 void put_floats(std::string *s, const float *v, size_t n)
 {
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    if (n)
+        s->append(reinterpret_cast<const char *>(v), n * sizeof(float));
+#else
     for (size_t i = 0; i < n; i++) {
         uint32_t u;
         std::memcpy(&u, &v[i], 4);
         put32(s, u);
     }
+#endif
 }
 
 uint32_t mesh_floats(uint8_t mask)
@@ -228,8 +254,13 @@ std::string mesh_message(uint32_t ref, uint32_t part, uint32_t vertices, const f
         put_floats(&body, texcoord, (size_t)vertices * 2);
     if (color)
         put_floats(&body, color, (size_t)vertices * 4);
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    if (indices)
+        body.append(reinterpret_cast<const char *>(index), (size_t)indices * sizeof(uint16_t));
+#else
     for (uint32_t i = 0; i < indices; i++)
         put16(&body, index[i]);
+#endif
     return encode(kMesh, body);
 }
 
@@ -268,20 +299,31 @@ bool parse_mesh(const char *body, size_t n, MeshHeader *out, std::string *err)
     }
     const unsigned char *f = p + 17;
     for (size_t i = 0; i < floats; i++) {
-        const uint32_t u = get32(f + i * 4);
         float v;
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+        std::memcpy(&v, f + i * 4, 4);
+#else
+        const uint32_t u = get32(f + i * 4);
         std::memcpy(&v, &u, 4);
+#endif
         if (!std::isfinite(v)) {
             *err = "mesh values must be finite";
             return false;
         }
     }
     const unsigned char *idx = f + floats * 4;
-    for (uint32_t i = 0; i < m.indices; i++)
-        if (get16(idx + (size_t)i * 2) >= m.vertices) {
+    for (uint32_t i = 0; i < m.indices; i++) {
+        uint16_t v;
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+        std::memcpy(&v, idx + (size_t)i * 2, 2);
+#else
+        v = get16(idx + (size_t)i * 2);
+#endif
+        if (v >= m.vertices) {
             *err = "a mesh index is past its vertices";
             return false;
         }
+    }
     const unsigned char *a = f;
     m.position = a;
     a += (size_t)m.vertices * 12;

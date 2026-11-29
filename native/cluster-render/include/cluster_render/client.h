@@ -629,11 +629,12 @@ private:
     uint64_t edits_ = 0;   /* edit lines taken */
     std::string in_;
     struct Frame {
-        std::string head;
+        uint64_t id = 0;
         std::vector<uint8_t> px;
     };
     /* A buffer of n bytes into *v: a spare one, else a new one. */
     void take_spare(std::vector<uint8_t> *v, size_t n);
+    void recycle_spare(std::vector<uint8_t> *px);
     /* *px, a frame of the video layer ref, becomes its last; the one it
      * replaces (or *px, for a layer gone) becomes a spare. */
     void keep_last(uint32_t ref, std::vector<uint8_t> *px);
@@ -671,12 +672,14 @@ private:
     bool cube_ = false;             /* and cube maps */
     bool values_ = false;           /* and shared values */
     bool shm_frames_ = false;       /* and video frames in shared memory (PROTOCOL.md "Shared frames") */
+    bool bin_slot_ = false;         /* and binary S slot notifications */
     /* A video layer's shared frames on this connection: its buffer, sent
      * with its "shm" message, taken once the service says ok. */
     struct Shm {
         uint8_t *map = nullptr;
         size_t size = 0, slot_bytes = 0;
         unsigned slots = 0;
+        int last_slot = -1;
         enum State { Asked, Ok, Refused } state = Asked;
     };
     static const unsigned kShmSlots = 2;

@@ -276,6 +276,16 @@ int main()
         r.feed(nullptr, false, 5);
         expect(r.frames.size() == 12 && r.frames[10] == 4 && r.frames[11] == 0,
                "after forget_last the last picture again is packed, then the same");
+        /* Pictures differing only within level_bits rounding (4 vs 5, 254 vs 255)
+         * come out as same without repacking; crossing a rounding boundary packs. */
+        r.feed(nullptr, false, 4);
+        r.feed(nullptr, false, 5);
+        r.feed(nullptr, false, 254);
+        r.feed(nullptr, false, 255);
+        r.feed(nullptr, false, 253);
+        expect(r.frames.size() == 17 && r.frames[12] == 0 && r.frames[13] == 0 && r.frames[14] == 255 &&
+                   r.frames[15] == 0 && r.frames[16] == 252,
+               "rounded-level same_picture absorbs sub-rounding LSB noise");
     }
     {
         Run r("", 0, true);
@@ -481,6 +491,23 @@ int main()
                "part with src_crop: VPP set up for the crop, then reset for its part");
         expect(count("vpp 28,0,1224,564") == 2 && r.pictures == std::vector<uint8_t>({10, 11}),
                "part with src_crop: each picture in the part's rect of its crop");
+    }
+    {
+        /* A part VPP's reset returns a positive warning for (e.g.
+         * MFX_WRN_INCOMPATIBLE_VIDEO_PARAM = 5): accepted, not refused. */
+        Run rw("");
+        fake_msdk::reset_status = 5;
+        fake_msdk::reset_faults = 1;
+        rw.dec.set_part(host);
+        rw.part = host;
+        rw.ow = 936;
+        rw.oh = 432;
+        rw.sequence(kCarPlay, 2, 1);
+        expect(count("vpp-reset 24,0,1040,480 936x432") == 1 && count("vpp 24,0,1040,480") == 2 &&
+                   rw.pictures == std::vector<uint8_t>({1, 2}),
+               "reset warning (sts > 0): part accepted, not refused");
+        fake_msdk::reset_status = 0;
+        fake_msdk::reset_faults = 0;
     }
     {
         /* A part VPP's reset refuses: logged, VPP reset whole, the pictures

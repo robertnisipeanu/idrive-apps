@@ -105,7 +105,7 @@ public:
      * between (its statistics come every 2 s at INFO). */
     static const int64_t kQuietMs = 5000;
 
-    explicit RamsesConsole(const std::vector<uint64_t> &scenes) : scenes_(scenes) {}
+    explicit RamsesConsole(const std::vector<uint64_t> &scenes);
     ~RamsesConsole();
     RamsesConsole(const RamsesConsole &) = delete;
     RamsesConsole &operator=(const RamsesConsole &) = delete;
@@ -130,13 +130,17 @@ public:
 
 private:
     void run();
+    bool restore_stdout();
 
     std::vector<uint64_t> scenes_;
+    std::vector<std::string> scene_tokens_;
     int in_ = -1;    /* the pipe's read end */
     int out_ = -1;   /* the original stdout; -1 in tests: other lines are dropped */
     int wake_[2] = {-1, -1};
     int stop_pipe_[2] = {-1, -1};
     std::atomic<bool> stopping_{false};
+    std::mutex stdout_mutex_;
+    bool stdout_restored_ = false;
     std::thread thread_;
     mutable std::mutex mutex_;
     std::vector<ConsoleEvent> events_;

@@ -535,6 +535,8 @@ public:
         auto it = quads_.find(quad);
         if (it == quads_.end())
             return false;
+        if (it->second.has_layout && r == it->second.r)
+            return true;
         it->second.r = r;
         return lay_out(it->second);
     }
@@ -544,6 +546,9 @@ public:
         auto it = quads_.find(quad);
         if (it == quads_.end())
             return false;
+        if (it->second.has_layout && t.rotate == it->second.t.rotate && t.sx == it->second.t.sx &&
+            t.sy == it->second.t.sy && t.px == it->second.t.px && t.py == it->second.t.py)
+            return true;
         it->second.t = t;
         return lay_out(it->second);
     }
@@ -649,6 +654,25 @@ public:
         quads_.erase(q);
     }
 
+    ramses::ArrayBuffer *make_glyph_idx(uint32_t capacity)
+    {
+        ramses::ArrayBuffer *buf = scene_->createArrayBuffer(ramses::EDataType::UInt16, capacity * 6);
+        if (!buf)
+            return nullptr;
+        std::vector<uint16_t> idx(capacity * 6);
+        for (uint32_t i = 0; i < capacity; i++) {
+            const uint16_t b = (uint16_t)(i * 4);
+            const uint16_t six[6] = {b, (uint16_t)(b + 1), (uint16_t)(b + 2), (uint16_t)(b + 2), (uint16_t)(b + 1),
+                                     (uint16_t)(b + 3)};
+            std::copy(six, six + 6, idx.begin() + i * 6);
+        }
+        if (!ok(buf->updateData(0, capacity * 6, idx.data()))) {
+            scene_->destroy(*buf);
+            return nullptr;
+        }
+        return buf;
+    }
+
     bool glyph_buffer(int quad, uint32_t capacity) override
     {
         auto it = quads_.find(quad);
@@ -657,25 +681,28 @@ public:
         Quad &q = it->second;
         q.glyph_pos = scene_->createArrayBuffer(ramses::EDataType::Vector2F, capacity * 4);
         q.glyph_uv = scene_->createArrayBuffer(ramses::EDataType::Vector2F, capacity * 4);
-        q.glyph_idx = scene_->createArrayBuffer(ramses::EDataType::UInt16, capacity * 6);
-        std::vector<uint16_t> idx(capacity * 6);
-        for (uint32_t i = 0; i < capacity; i++) {
-            const uint16_t b = (uint16_t)(i * 4);
-            const uint16_t six[6] = {b, (uint16_t)(b + 1), (uint16_t)(b + 2), (uint16_t)(b + 2), (uint16_t)(b + 1),
-                                     (uint16_t)(b + 3)};
-            std::copy(six, six + 6, idx.begin() + i * 6);
+        ramses::ArrayBuffer *idx_buf = nullptr;
+        if (!glyph_idx_ && capacity <= 256) {
+            glyph_idx_ = make_glyph_idx(256);
+            if (glyph_idx_)
+                glyph_idx_cap_ = 256;
+        }
+        if (glyph_idx_ && capacity <= glyph_idx_cap_) {
+            idx_buf = glyph_idx_;
+        } else {
+            q.glyph_idx = make_glyph_idx(capacity);
+            idx_buf = q.glyph_idx;
         }
         const float zero[8] = {0, 0, 0, 0, 0, 0, 0, 0};
         ramses::AttributeInput pos, uv;
         /* a binding of its own, made with the buffers, in place of the unit quad's */
         ramses::GeometryBinding *geo = scene_->createGeometryBinding(*q.effect);
-        const bool good = geo && q.glyph_pos && q.glyph_uv && q.glyph_idx &&
-                          ok(q.glyph_idx->updateData(0, capacity * 6, idx.data())) &&
+        const bool good = geo && q.glyph_pos && q.glyph_uv && idx_buf &&
                           ok(q.glyph_pos->updateData(0, 4, zero)) && ok(q.glyph_uv->updateData(0, 4, zero)) &&
                           ok(q.effect->findAttributeInput("a_position", pos)) &&
                           ok(q.effect->findAttributeInput("a_texcoord", uv)) &&
                           ok(geo->setInputBuffer(pos, *q.glyph_pos)) && ok(geo->setInputBuffer(uv, *q.glyph_uv)) &&
-                          ok(geo->setIndices(*q.glyph_idx)) && ok(q.mesh->setGeometryBinding(*geo)) &&
+                          ok(geo->setIndices(*idx_buf)) && ok(q.mesh->setGeometryBinding(*geo)) &&
                           ok(q.mesh->setIndexCount(6));
         if (good) {
             scene_->destroy(*q.geo);
@@ -699,15 +726,17 @@ public:
         Quad &q = it->second;
         /* nothing to draw: one glyph of no area */
         const uint32_t drawn = std::max<uint32_t>(n, 1);
-        std::vector<float> pos(drawn * 8, 0.0f), uv(pos.size(), 0.0f);
+        glyph_pos_scratch_.assign(drawn * 8, 0.0f);
+        glyph_uv_scratch_.assign(drawn * 8, 0.0f);
         for (uint32_t i = 0; i < n * 4; i++) {
-            pos[i * 2] = v[i * 4];
-            pos[i * 2 + 1] = v[i * 4 + 1];
-            uv[i * 2] = v[i * 4 + 2];
-            uv[i * 2 + 1] = v[i * 4 + 3];
+            glyph_pos_scratch_[i * 2] = v[i * 4];
+            glyph_pos_scratch_[i * 2 + 1] = v[i * 4 + 1];
+            glyph_uv_scratch_[i * 2] = v[i * 4 + 2];
+            glyph_uv_scratch_[i * 2 + 1] = v[i * 4 + 3];
         }
-        return ok(q.glyph_pos->updateData(0, drawn * 4, pos.data())) &&
-               ok(q.glyph_uv->updateData(0, drawn * 4, uv.data())) && ok(q.mesh->setIndexCount(drawn * 6));
+        return ok(q.glyph_pos->updateData(0, drawn * 4, glyph_pos_scratch_.data())) &&
+               ok(q.glyph_uv->updateData(0, drawn * 4, glyph_uv_scratch_.data())) &&
+               ok(q.mesh->setIndexCount(drawn * 6));
     }
 
     void drop_buffer(int buf) override
@@ -921,9 +950,17 @@ public:
         auto it = parts_.find(part);
         if (it == parts_.end())
             return false;
+        if (it->second.has_pose && std::memcmp(&it->second.last_pose, &p, sizeof(Pose)) == 0)
+            return true;
         ramses::Node &m = node_of(it->second);
-        return ok(m.setTranslation(p.t[0], p.t[1], p.t[2])) && ok(m.setRotation(-p.r[0], -p.r[1], -p.r[2])) &&
-               ok(m.setScaling(p.s[0], p.s[1], p.s[2]));
+        const bool good = ok(m.setTranslation(p.t[0], p.t[1], p.t[2])) &&
+                          ok(m.setRotation(-p.r[0], -p.r[1], -p.r[2])) &&
+                          ok(m.setScaling(p.s[0], p.s[1], p.s[2]));
+        if (good) {
+            it->second.last_pose = p;
+            it->second.has_pose = true;
+        }
+        return good;
     }
 
     void drop_part(int part) override
@@ -956,11 +993,23 @@ public:
             clear_depth(v->second, view);
     }
 
+    void invalidate_transform(int node)
+    {
+        auto q = quads_.find(node);
+        if (q != quads_.end())
+            q->second.has_layout = false;
+        auto p = parts_.find(node);
+        if (p != parts_.end())
+            p->second.has_pose = false;
+    }
+
     /* Made at a flush within the key allowance (settle_animations()). */
     int animate(int node, const Animation &a) override
     {
         if (a.t.empty() || a.v.size() != a.t.size() * a.width || !resolve(node, a))
             return 0;
+        if (a.property != Animated::Uniform)
+            invalidate_transform(node);
         table().add(next_, node, a);
         return next_++;
     }
@@ -975,6 +1024,8 @@ public:
             stop(anim);
             return 0;
         }
+        if (a.property != Animated::Uniform)
+            invalidate_transform(node);
         table().replace(anim, node, a, std::move(restore));
         return anim;
     }
@@ -1265,6 +1316,7 @@ private:
         int surface = 0;             /* its canvas; 0: the target */
         Rect r;
         Turn t;
+        bool has_layout = false;
     };
     /* A glyph run's buffers go with its quad. */
     void drop_glyph_buffers(Quad &q)
@@ -1385,6 +1437,8 @@ private:
         bool depth = false, grouped = false;
         std::vector<ramses::ArrayResource *> res;
         ramses::Node *pivot = nullptr;   /* a node(): draws nothing */
+        Pose last_pose;
+        bool has_pose = false;
     };
     ramses::Node &node_of(Part &p) { return p.mesh ? *(ramses::Node *)p.mesh : *p.pivot; }
     /* Its state (AnimTable) and the objects of the one playing. */
@@ -1477,11 +1531,15 @@ private:
     {
         const Rect &r = q.r;
         const Turn &t = q.t;
-        return ok(q.placed->setTranslation((float)r.x + t.px, (float)surf(q.surface).h - (float)r.y - t.py, 0.0f)) &&
-               ok(q.turned->setTranslation(0.0f, 0.0f, 0.0f)) && ok(q.turned->setRotation(0.0f, 0.0f, t.rotate)) &&
-               ok(q.turned->setScaling(t.sx, t.sy, 1.0f)) &&
-               ok(q.mesh->setTranslation(-t.px, t.py - (float)r.h, -1.0f)) &&
-               ok(q.mesh->setScaling((float)r.w, (float)r.h, 1.0f));
+        const bool good =
+            ok(q.placed->setTranslation((float)r.x + t.px, (float)surf(q.surface).h - (float)r.y - t.py, 0.0f)) &&
+            ok(q.turned->setTranslation(0.0f, 0.0f, 0.0f)) && ok(q.turned->setRotation(0.0f, 0.0f, t.rotate)) &&
+            ok(q.turned->setScaling(t.sx, t.sy, 1.0f)) &&
+            ok(q.mesh->setTranslation(-t.px, t.py - (float)r.h, -1.0f)) &&
+            ok(q.mesh->setScaling((float)r.w, (float)r.h, 1.0f));
+        if (good)
+            q.has_layout = true;
+        return good;
     }
 
     /* The view's viewport is the part of its rect inside the target, and
@@ -1610,6 +1668,8 @@ private:
     /* What plays stopped and taken away. */
     void unplay(Anim &an)
     {
+        if (an.a.property != Animated::Uniform)
+            invalidate_transform(an.node);
         if (an.seq)
             an.seq->stop();
         destroy_objects(an);
@@ -1856,6 +1916,9 @@ private:
     std::map<int, View> views_;
     std::map<int, Part> parts_;
     std::map<int, Anim> anims_;
+    ramses::ArrayBuffer *glyph_idx_ = nullptr;
+    uint32_t glyph_idx_cap_ = 0;
+    std::vector<float> glyph_pos_scratch_, glyph_uv_scratch_;
     int next_ = 1;
 };
 

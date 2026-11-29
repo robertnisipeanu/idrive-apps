@@ -123,6 +123,7 @@ public:
     bool slot_table() const override { return true; }
     std::string status_text(int64_t now_ms) const override;
     std::string status_state() const override;
+    uint64_t status_generation() const override { return status_gen_; }
 
     /* What the KOMBI says, in the order it said it (render thread). */
     void on_availability(bool up, int64_t now_ms);
@@ -213,6 +214,7 @@ private:
         uint32_t dropped = 0;   /* not logged since */
     };
     std::map<uint16_t, Undecoded> undecoded_;   /* by event id */
+    uint64_t status_gen_ = 0;
 };
 
 }  // namespace crs

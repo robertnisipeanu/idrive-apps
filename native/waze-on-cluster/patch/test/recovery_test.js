@@ -2601,6 +2601,58 @@ test('boot step unlocks state lock cleanly before exiting and does not load aapd
         'if (loaded) process.exit(1);'
     ], { encoding: 'utf8' });
     assert.strictEqual(check.status, 0, 'recovery.js did not eagerly load aapd_patch.js: ' + check.stderr);
+    /* Verify inmem.parsePlan does not load carplay_patch.js. */
+    const checkCp = cp.spawnSync(process.execPath, ['-e',
+        'var im = require(' + JSON.stringify(path.join(PATCH, 'inmem.js')) + '); ' +
+        'im.parsePlan("wocplan 1\\nbuild-id aa\\nedit v 10 00 01\\nend 1\\n"); ' +
+        'if (Object.keys(require.cache).some(function (k) { return /carplay_patch\\.js$/.test(k); })) process.exit(1);'
+    ], { encoding: 'utf8' });
+    assert.strictEqual(checkCp.status, 0, 'inmem.parsePlan did not load carplay_patch.js: ' + checkCp.stderr);
+});
+
+test('watcher _decide skips redundant state write when boot step already armed this boot', async () => {
+    const w = makeWorld();
+    w.install('carplay', 'proven');
+    await bootUp(w, 'A');
+    const watcher = w.recovery('carplay', 'A');
+    let saves = 0;
+    const origSave = watcher._save;
+    watcher._save = function () { saves++; return origSave.apply(this, arguments); };
+    const r = await startBoot(watcher);
+    assert.strictEqual(r.action, 'armed');
+    assert.strictEqual(saves, 0, 'no redundant state write when already armed for this boot');
+});
+
+test('probe interval backs off up to 60 s while a service stays down and resets on active', async () => {
+    const w = makeWorld();
+    w.install('aapd', 'none');
+    let probes = 0;
+    const watcher = w.recovery('aapd', 'A', { probe: (cb) => { probes++; cb(Object.assign({}, w.svc.aapd)); } });
+    await startBoot(watcher);
+    /* First 3 down probes stay at 5 s, then back off 10 s -> 20 s -> 40 s -> 60 s. */
+    for (let i = 0; i < 300; i++) { await tick(watcher); w.now.advance(1000); }
+    assert(probes >= 6 && probes <= 12, 'backed off from 60 probes to ' + probes);
+    w.svc.aapd.starts();
+    for (let i = 0; i < 65; i++) { await tick(watcher); w.now.advance(1000); }
+    assert.strictEqual(watcher._downProbes, 0, 'active run resets down probe backoff');
+});
+
+test('probeTargets queries multiple units in one systemctl show invocation', async () => {
+    const w = makeWorld();
+    const calls = path.join(w.dir, 'batch-calls'), sc = path.join(w.dir, 'batch-sc');
+    fs.writeFileSync(sc, '#!/bin/sh\necho "$*" >> "' + calls + '"\n' +
+        'printf "InvocationID=run-cp\\nMainPID=101\\nActiveState=active\\nResult=success\\n\\n' +
+        'InvocationID=run-aa\\nMainPID=202\\nActiveState=inactive\\nResult=success\\n"\n', { mode: 0o755 });
+    const out = cp.execFileSync(process.execPath, ['-e',
+        'var r = require(process.argv[1]); ' +
+        'r.probeTargets([r.TARGETS.carplay, r.TARGETS.aapd], function (infos) { console.log(JSON.stringify(infos)); });',
+        RECOVERY_PATH
+    ], { env: Object.assign({}, process.env, { WOC_SYSTEMCTL: sc }), encoding: 'utf8' });
+    const infos = JSON.parse(out.trim());
+    assert.strictEqual(fs.readFileSync(calls, 'utf8').trim().split('\n').length, 1, 'one systemctl invocation');
+    assert.strictEqual(infos[0].pid, 101);
+    assert.strictEqual(infos[1].pid, 202);
+    assert.strictEqual(infos[1].state, 'inactive');
 });
 
 test('the watcher service stays up without a patch to watch, and stops on SIGTERM', async () => {

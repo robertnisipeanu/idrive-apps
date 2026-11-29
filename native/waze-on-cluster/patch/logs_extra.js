@@ -527,11 +527,15 @@ Scrubber.prototype.json = function (text) {
     return JSON.stringify(walk(v, ''), null, /\n/.test(text.trim()) ? 1 : 0) + '\n';
 };
 
-/* Every file in from, scrubbed, into to (see the top). */
+function monoMs() { var t = process.hrtime(); return t[0] * 1000 + t[1] / 1e6; }
+
+/* Every file in from, scrubbed, into to (see the top). Streams one file at
+ * a time across two passes (pass 1 learns VINs, pass 2 scrubs and writes)
+ * so peak memory stays bounded to a single file. */
 function scrubDir(from, to, budgetMs) {
-    var t0 = Date.now(), left = [], s = new Scrubber(), names = [];
+    var t0 = monoMs(), left = [], s = new Scrubber(), names = [];
     try { names = fs.readdirSync(from).sort(); } catch (e) { /* nothing */ }
-    var texts = {};
+    var status = {};
     try { s.learn(fs.readFileSync(r(CODING), 'latin1')); } catch (e) { /* no coding image */ }
     function read(n) {
         var st = fs.lstatSync(path.join(from, n));
@@ -544,25 +548,33 @@ function scrubDir(from, to, budgetMs) {
             return { text: b.toString('utf8'), more: st.size > got };
         } finally { fs.closeSync(fd); }
     }
-    names.forEach(function (n) {
-        if (Date.now() - t0 > budgetMs) return;
-        try { texts[n] = read(n); if (texts[n]) s.learn(texts[n].text); } catch (e) { texts[n] = { error: e.code || e.message }; }
-    });
-    names.forEach(function (n) {
-        var src = texts[n];
-        if (src === null) return;
-        if (!src) { left.push(n + ': not scrubbed within ' + budgetMs / 1000 + ' s'); return; }
-        if (src.error) { left.push(n + ': ' + src.error); return; }
-        if (Date.now() - t0 > budgetMs) { left.push(n + ': not scrubbed within ' + budgetMs / 1000 + ' s'); return; }
+    for (var i = 0; i < names.length; i++) {
+        var n = names[i];
+        if (monoMs() - t0 > budgetMs) break;
+        if (s.vins.length >= 16) { status[n] = 'pending'; continue; }
         try {
-            var out = /\.json$/.test(n) && !src.more ? s.json(src.text) : null;
-            if (out === null) out = s.text(src.text) + (src.more ? '\n... (cut at ' + SCRUB_FILE_MAX + ' bytes)\n' : '');
-            fs.writeFileSync(path.join(to, n), out, { mode: 0o640 });
+            var src = read(n);
+            if (src) { s.learn(src.text); status[n] = 'ok'; }
+            else status[n] = null;
+        } catch (e) { status[n] = { error: e.code || e.message }; }
+    }
+    for (var j = 0; j < names.length; j++) {
+        var name = names[j], st = status[name];
+        if (st === null) continue;
+        if (!st) { left.push(name + ': not scrubbed within ' + budgetMs / 1000 + ' s'); continue; }
+        if (st.error) { left.push(name + ': ' + st.error); continue; }
+        if (monoMs() - t0 > budgetMs) { left.push(name + ': not scrubbed within ' + budgetMs / 1000 + ' s'); continue; }
+        try {
+            var src2 = read(name);
+            if (!src2) continue;
+            var out = /\.json$/.test(name) && !src2.more ? s.json(src2.text) : null;
+            if (out === null) out = s.text(src2.text) + (src2.more ? '\n... (cut at ' + SCRUB_FILE_MAX + ' bytes)\n' : '');
+            fs.writeFileSync(path.join(to, name), out, { mode: 0o640 });
         } catch (e) {
-            try { fs.unlinkSync(path.join(to, n)); } catch (e2) { /* none */ }
-            left.push(n + ': ' + (e.code || e.message));
+            try { fs.unlinkSync(path.join(to, name)); } catch (e2) { /* none */ }
+            left.push(name + ': ' + (e.code || e.message));
         }
-    });
+    }
     if (left.length) fs.writeFileSync(path.join(to, 'left-out.txt'), '-- left out of the archive, not scrubbed\n' + left.join('\n') + '\n', { mode: 0o640 });
 }
 

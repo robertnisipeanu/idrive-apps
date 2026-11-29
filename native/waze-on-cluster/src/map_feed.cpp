@@ -344,9 +344,10 @@ void MapFeed::set_guide_hold(bool hold)
     }
 }
 
-void MapFeed::poll(int64_t now_ms)
+void MapFeed::poll(int64_t now_ms, short revents)
 {
-    client_.poll(now_ms);
+    if (client_.fd() < 0 || (revents & (POLLIN | POLLOUT | POLLHUP | POLLERR)))
+        client_.poll(now_ms);
     if (remake_) {
         remake_ = false;
         log_warn("render: the hosted layer refused: the map on %s instead, until the host changes", cfg_.target.c_str());
@@ -462,7 +463,15 @@ void MapFeed::send_pending(int64_t now_ms)
         unsigned fps = cfg_.video.fps;
         if (fps_cap() && (!fps || fps_cap() < fps))
             fps = fps_cap();
-        next_send_ms_ = now_ms + (fps ? 1000 / (int64_t)fps : 0);
+        if (!fps) {
+            next_send_ms_ = 0;
+        } else {
+            const int64_t step = 1000 / (int64_t)fps;
+            if (next_send_ms_ <= 0 || now_ms - next_send_ms_ >= step)
+                next_send_ms_ = now_ms + step;
+            else
+                next_send_ms_ += step;
+        }
     }
 }
 

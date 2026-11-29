@@ -26,10 +26,10 @@
 namespace crs {
 
 /* The text layers' shaders (GLSL ES 1.00): a_position in the quad's unit
- * square, as the unit quad's; a_texcoord in the atlas; u_color straight
- * alpha, drawn premultiplied; u_sdf 0 for a coverage atlas, else the
- * factor sdf_factor() gives for the layer's size and largest scale, which
- * makes a distance atlas's edge a pixel wide on screen. */
+ * square, as the unit quad's; a_texcoord in the atlas; u_color premultiplied
+ * RGBA; u_sdf 0 for a coverage atlas, else the factor sdf_factor() gives for
+ * the layer's size and largest scale, which makes a distance atlas's edge a
+ * pixel wide on screen. */
 extern const char *const kTextVertexShader;
 extern const char *const kTextFragmentShader;
 /* A distance atlas's in GLSL ES 3.00, for a cluster that draws it: the
@@ -55,6 +55,17 @@ struct Font {
     uint32_t sdf = 0;
     std::map<uint32_t, FontGlyph> glyphs;
     std::map<uint64_t, int16_t> kerning;
+    FontGlyph ascii[128] = {};
+    uint8_t has_ascii[128] = {};
+    bool ascii_built = false;
+
+    const FontGlyph *find_glyph(uint32_t cp) const
+    {
+        if (cp < 128 && ascii_built)
+            return has_ascii[cp] ? &ascii[cp] : nullptr;
+        auto it = glyphs.find(cp);
+        return it == glyphs.end() ? nullptr : &it->second;
+    }
 
     /* Its table's bytes in the service's memory. */
     size_t bytes() const { return glyphs.size() * 40 + kerning.size() * 48 + 64; }
@@ -146,6 +157,7 @@ public:
     int64_t wake_in_ms(int64_t now_ms) const override;
     std::string stats() const override;
     WriteStats write_stats() const override;
+    uint64_t budget_holds() const override { return holds_; }
     /* The renderer refused a glyph write: the layer is hidden, in error,
      * until the client changes it (a text message, which set_style() takes)
      * or its scene goes; then hidden until its glyphs are written whole. */
@@ -173,6 +185,8 @@ private:
     std::string refusal_;
     bool stale_ = false;   /* the buffers may hold a refused write's glyphs: hidden */
     uint64_t writes_ = 0, bytes_ = 0, failed_ = 0, holds_ = 0;
+    std::vector<GlyphQuad> raw_quads_, laid_quads_;
+    std::vector<float> verts_scratch_;
 };
 
 }  // namespace crs

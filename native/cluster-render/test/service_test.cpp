@@ -691,16 +691,27 @@ static void repeats()
         r.pump(50);
         const uint32_t map = a.video(lo, vo);
         r.pump(100);
+        std::vector<uint8_t> last;
         for (int i = 0; i < 6; i++) {
-            const std::vector<uint8_t> f = atlas(10 + i * 40);
-            a.frame(map, f.data(), f.size(), (uint64_t)i + 1);
+            last = atlas(10 + i * 40);
+            a.frame(map, last.data(), last.size(), (uint64_t)i + 1);
             r.pump(50);
         }
+        std::vector<uint8_t> got;
         const std::string st = r.svc->server().status_text(r.now);
         const std::vector<const Layer *> v = r.svc->compositor().layers();
         ok("shared frames: each frame through the layer's buffer, shown and written",
            has(st, "6 frames through its shared buffer of 2 slots") && ea.layer[map] == "shown" && v.size() == 1 &&
-               v[0]->write_stats().frames >= 1);
+               v[0]->write_stats().frames >= 1 && a.latest(map, &got) && got == last);
+        /* Legacy JSON "slot" notification stays accepted for older clients. */
+        {
+            Raw raw(r.path);
+            raw.send("{\"op\":\"hello\",\"app\":\"legacy\",\"proto\":1}");
+            r.pump(20);
+            raw.send("{\"op\":\"slot\",\"ref\":99,\"slot\":0}");
+            r.pump(20);
+            ok("shared frames: legacy JSON slot op remains accepted", has(raw.events(), "no shared frames for this layer"));
+        }
     }
 #endif
     {
@@ -1696,9 +1707,8 @@ static void preload()
     ok("preload: preload 0: released", e.target["panel"] == "idle" && r.port.releases == 1);
 
     /* Wanted while loaded, its slot held by another app's content: its
-     * writes the budget holds tick the loop at the frame rate until they
-     * go. */
-    Rig b(64 * 1024);
+     * writes the budget holds wait at the pacer's deadline until they go. */
+    Rig b(100 * 1024);
     cr::Client d("preload", b.path);
     Events f;
     f.wire(d);
@@ -1721,9 +1731,11 @@ static void preload()
     whole.assign(whole.size(), 91);
     d.pixels(pic, {}, whole.data(), whole.size());
     b.pump(10);
-    const bool held = b.svc->compositor().pending(1), fast = b.svc->timeout_ms(b.now) < 250;
-    ok("preload: wanted while loaded, the slot another app's: a write held by the budget ticks the loop fast",
-       waits && held && fast);
+    const bool held = b.svc->compositor().pending(1), paced = b.svc->timeout_ms(b.now) == 250;
+    b.pump(700);
+    const bool soon = b.svc->compositor().pending(1) && b.svc->timeout_ms(b.now) < 250;
+    ok("preload: wanted while loaded, the slot another app's: a write held by the budget wakes at its pacer deadline",
+       waits && held && paced && soon);
     b.pump(5000);
     ok("preload: once it has gone, idle again", !b.svc->compositor().pending(1) && b.svc->timeout_ms(b.now) == 250);
 }
@@ -3432,7 +3444,7 @@ static void text_helper()
     label.color(red);
     r.pump(100);
     ok("text: its colour a uniform, the glyphs not written again",
-       q && q->uniforms.at("u_color") == std::vector<float>({1, 0, 0, 0.5f}) && q->glyph_writes == settled);
+       q && q->uniforms.at("u_color") == std::vector<float>({0.5f, 0, 0, 0.5f}) && q->glyph_writes == settled);
 
     /* A string the service would refuse is refused here, the last one
      * kept, and after the service restarts the layer comes back with it. */

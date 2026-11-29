@@ -174,7 +174,9 @@ Picture draw(const crs::Font &f, const std::vector<uint8_t> &atlas, const std::v
     const float mvp[16] = {2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1, 0, -1, -1, 0, 1};
     gl<void (*)(int, int, unsigned char, const float *)>("glUniformMatrix4fv")(loc("u_mvp"), 1, 0, mvp);
     gl<void (*)(int, int)>("glUniform1i")(loc("u_atlas"), 0);
-    gl<void (*)(int, int, const float *)>("glUniform4fv")(loc("u_color"), 1, st.color);
+    const float a = st.color[3];
+    const float premul[4] = {st.color[0] * a, st.color[1] * a, st.color[2] * a, a};
+    gl<void (*)(int, int, const float *)>("glUniform4fv")(loc("u_color"), 1, premul);
     const float size = st.size > 0 ? st.size : (float)lh;
     gl<void (*)(int, float)>("glUniform1f")(loc("u_sdf"),
                                            crs::sdf_factor(f, size, sdf_scale > 0 ? sdf_scale : (float)scale));

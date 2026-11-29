@@ -28,26 +28,29 @@ uniform float u_opacity;
 varying vec2 v_uv;
 float byte_of(float s) { return floor(s * 255.0 + 0.5); }
 vec3 rgb565(float lo, float hi) {
-    float v = hi * 256.0 + lo;
-    float r = floor(v / 2048.0);
-    float g = floor(mod(v, 2048.0) / 32.0);
-    float b = mod(v, 32.0);
-    return vec3(r / 31.0, g / 63.0, b / 31.0);
+    float r = floor(hi * 0.125);
+    float g_hi = hi - r * 8.0;
+    float g_lo = floor(lo * 0.03125);
+    float b = lo - g_lo * 32.0;
+    float g = g_hi * 8.0 + g_lo;
+    return vec3(r * (1.0 / 31.0), g * (1.0 / 63.0), b * (1.0 / 31.0));
 }
 void main() {
     vec2 p = clamp(floor(v_uv * u_size), vec2(0.0), u_size - 1.0);
-    vec2 blk = floor(p / 4.0);
+    vec2 blk = floor(p * 0.25);
     vec2 q = p - blk * 4.0;
-    vec2 tex = vec2(u_size.x * 0.5, u_size.y * 0.25);
-    vec4 e = texture2D(u_image, vec2(blk.x * 2.0 + 0.5, blk.y + 0.5) / tex);
-    vec4 s = texture2D(u_image, vec2(blk.x * 2.0 + 1.5, blk.y + 0.5) / tex);
+    vec2 inv_tex = vec2(2.0, 4.0) / u_size;
+    float ty = (blk.y + 0.5) * inv_tex.y;
+    vec4 e = texture2D(u_image, vec2((blk.x * 2.0 + 0.5) * inv_tex.x, ty));
+    vec4 s = texture2D(u_image, vec2((blk.x * 2.0 + 1.5) * inv_tex.x, ty));
     vec3 c0 = rgb565(byte_of(e.r), byte_of(e.g));
     vec3 c1 = rgb565(byte_of(e.b), byte_of(e.a));
     float row = byte_of(q.y < 1.0 ? s.r : q.y < 2.0 ? s.g : q.y < 3.0 ? s.b : s.a);
-    float div = q.x < 1.0 ? 1.0 : q.x < 2.0 ? 4.0 : q.x < 3.0 ? 16.0 : 64.0;
-    float sel = mod(floor(row / div), 4.0);
-    vec3 c = sel < 0.5 ? c0 : sel < 1.5 ? c1 : sel < 2.5 ? (2.0 * c0 + c1) / 3.0 : (c0 + 2.0 * c1) / 3.0;
-    gl_FragColor = vec4(c, u_opacity);
+    float mul = q.x < 1.0 ? 1.0 : q.x < 2.0 ? 0.25 : q.x < 3.0 ? 0.0625 : 0.015625;
+    float shifted = floor(row * mul);
+    float sel = shifted - floor(shifted * 0.25) * 4.0;
+    float w = sel < 0.5 ? 0.0 : sel < 1.5 ? 1.0 : sel < 2.5 ? (1.0 / 3.0) : (2.0 / 3.0);
+    gl_FragColor = vec4(mix(c0, c1, w), u_opacity);
 })";
 
 namespace {
@@ -273,37 +276,116 @@ void counts(const Block &p, uint16_t q0, uint16_t q1, int16_t cnt[16], bool simd
 
 void fit_block(const Block &p, uint8_t *out, bool simd)
 {
-    int lo = 0, hi = 0, llo = 1 << 30, lhi = -1, sum[3] = {0, 0, 0};
-    for (int i = 0; i < 16; i++) {
-        const int l = 77 * p.c[0][i] + 150 * p.c[1][i] + 29 * p.c[2][i];
-        if (l < llo) { llo = l; lo = i; }
-        if (l > lhi) { lhi = l; hi = i; }
-        for (int c = 0; c < 3; c++)
-            sum[c] += p.c[c][i];
+    int lo = 0, hi = 0, sum[3] = {0, 0, 0};
+#if defined(__SSE2__)
+    __m128i r_lo, r_hi, g_lo, g_hi, b_lo, b_hi;
+    const __m128i zero = _mm_setzero_si128();
+    auto sum16_u8 = [zero](__m128i v) {
+        const __m128i s = _mm_sad_epu8(v, zero);
+        return _mm_cvtsi128_si32(_mm_add_epi32(s, _mm_srli_si128(s, 8)));
+    };
+    auto sum4_i32 = [](__m128i v) {
+        v = _mm_add_epi32(v, _mm_srli_si128(v, 8));
+        v = _mm_add_epi32(v, _mm_srli_si128(v, 4));
+        return _mm_cvtsi128_si32(v);
+    };
+    if (simd) {
+        const __m128i vr = _mm_loadu_si128(reinterpret_cast<const __m128i *>(p.c[0]));
+        const __m128i vg = _mm_loadu_si128(reinterpret_cast<const __m128i *>(p.c[1]));
+        const __m128i vb = _mm_loadu_si128(reinterpret_cast<const __m128i *>(p.c[2]));
+        sum[0] = sum16_u8(vr);
+        sum[1] = sum16_u8(vg);
+        sum[2] = sum16_u8(vb);
+        r_lo = _mm_unpacklo_epi8(vr, zero);
+        r_hi = _mm_unpackhi_epi8(vr, zero);
+        g_lo = _mm_unpacklo_epi8(vg, zero);
+        g_hi = _mm_unpackhi_epi8(vg, zero);
+        b_lo = _mm_unpacklo_epi8(vb, zero);
+        b_hi = _mm_unpackhi_epi8(vb, zero);
+        const __m128i w77 = _mm_set1_epi16(77), w150 = _mm_set1_epi16(150), w29 = _mm_set1_epi16(29);
+        const __m128i sign_bit = _mm_set1_epi16((short)-32768);
+        const __m128i l_lo = _mm_add_epi16(_mm_add_epi16(_mm_mullo_epi16(r_lo, w77), _mm_mullo_epi16(g_lo, w150)),
+                                           _mm_mullo_epi16(b_lo, w29));
+        const __m128i l_hi = _mm_add_epi16(_mm_add_epi16(_mm_mullo_epi16(r_hi, w77), _mm_mullo_epi16(g_hi, w150)),
+                                           _mm_mullo_epi16(b_hi, w29));
+        const __m128i bl_lo = _mm_xor_si128(l_lo, sign_bit);
+        const __m128i bl_hi = _mm_xor_si128(l_hi, sign_bit);
+        __m128i mn = _mm_min_epi16(bl_lo, bl_hi);
+        mn = _mm_min_epi16(mn, _mm_srli_si128(mn, 8));
+        mn = _mm_min_epi16(mn, _mm_srli_si128(mn, 4));
+        mn = _mm_min_epi16(mn, _mm_srli_si128(mn, 2));
+        mn = _mm_shufflelo_epi16(mn, 0);
+        mn = _mm_unpacklo_epi64(mn, mn);
+        const uint32_t mn_lo = (uint32_t)_mm_movemask_epi8(_mm_cmpeq_epi16(bl_lo, mn));
+        lo = mn_lo ? (__builtin_ctz(mn_lo) >> 1)
+                   : 8 + (__builtin_ctz((uint32_t)_mm_movemask_epi8(_mm_cmpeq_epi16(bl_hi, mn))) >> 1);
+        __m128i mx = _mm_max_epi16(bl_lo, bl_hi);
+        mx = _mm_max_epi16(mx, _mm_srli_si128(mx, 8));
+        mx = _mm_max_epi16(mx, _mm_srli_si128(mx, 4));
+        mx = _mm_max_epi16(mx, _mm_srli_si128(mx, 2));
+        mx = _mm_shufflelo_epi16(mx, 0);
+        mx = _mm_unpacklo_epi64(mx, mx);
+        const uint32_t mx_lo = (uint32_t)_mm_movemask_epi8(_mm_cmpeq_epi16(bl_lo, mx));
+        hi = mx_lo ? (__builtin_ctz(mx_lo) >> 1)
+                   : 8 + (__builtin_ctz((uint32_t)_mm_movemask_epi8(_mm_cmpeq_epi16(bl_hi, mx))) >> 1);
+    } else
+#endif
+    {
+        int llo = 1 << 30, lhi = -1;
+        for (int i = 0; i < 16; i++) {
+            const int l = 77 * p.c[0][i] + 150 * p.c[1][i] + 29 * p.c[2][i];
+            if (l < llo) { llo = l; lo = i; }
+            if (l > lhi) { lhi = l; hi = i; }
+            for (int c = 0; c < 3; c++)
+                sum[c] += p.c[c][i];
+        }
     }
     const int chi[3] = {p.c[0][hi], p.c[1][hi], p.c[2][hi]}, clo[3] = {p.c[0][lo], p.c[1][lo], p.c[2][lo]};
     uint16_t q0 = to565(chi), q1 = to565(clo);
+    if (q0 == q1) {
+        out[0] = (uint8_t)q0;
+        out[1] = (uint8_t)(q0 >> 8);
+        out[2] = (uint8_t)q1;
+        out[3] = (uint8_t)(q1 >> 8);
+        out[4] = out[5] = out[6] = out[7] = 0;
+        return;
+    }
     int16_t cnt[16];
     counts(p, q0, q1, cnt, simd);
     /* Least squares for c0, c1 given the counts, in thirds: a pixel is
      * a/3 c0 + b/3 c1 with a its count and b = 3 - a, so A = sum a^2,
      * B = sum b^2, C = sum a b, P = sum a px, Q = sum b px. */
     int s1 = 0, s2 = 0, P[3] = {0, 0, 0};
-    for (int i = 0; i < 16; i++) {
-        const int a = cnt[i];
-        s1 += a;
-        s2 += a * a;
-        for (int c = 0; c < 3; c++)
-            P[c] += a * p.c[c][i];
+#if defined(__SSE2__)
+    if (simd) {
+        const __m128i c_lo = _mm_loadu_si128(reinterpret_cast<const __m128i *>(cnt));
+        const __m128i c_hi = _mm_loadu_si128(reinterpret_cast<const __m128i *>(cnt + 8));
+        s1 = sum16_u8(_mm_packs_epi16(c_lo, c_hi));
+        s2 = sum4_i32(_mm_add_epi32(_mm_madd_epi16(c_lo, c_lo), _mm_madd_epi16(c_hi, c_hi)));
+        P[0] = sum4_i32(_mm_add_epi32(_mm_madd_epi16(c_lo, r_lo), _mm_madd_epi16(c_hi, r_hi)));
+        P[1] = sum4_i32(_mm_add_epi32(_mm_madd_epi16(c_lo, g_lo), _mm_madd_epi16(c_hi, g_hi)));
+        P[2] = sum4_i32(_mm_add_epi32(_mm_madd_epi16(c_lo, b_lo), _mm_madd_epi16(c_hi, b_hi)));
+    } else
+#endif
+    {
+        for (int i = 0; i < 16; i++) {
+            const int a = cnt[i];
+            s1 += a;
+            s2 += a * a;
+            for (int c = 0; c < 3; c++)
+                P[c] += a * p.c[c][i];
+        }
     }
     const int A = s2, B = 16 * 9 - 6 * s1 + s2, C = 3 * s1 - s2;
     const int det = A * B - C * C;
     if (det != 0) {
         /* Each endpoint level is num / det; quantised to max levels it is
          * round(num * max / (255 det)), clamped. */
-        auto q = [det](int num, int max) {
-            const int den = 2 * 255 * det;
-            const int v = num <= 0 ? 0 : (2 * max * num + 255 * det) / den;
+        const double inv = 1.0 / (double)(2 * 255 * det);
+        auto q = [det, inv](int num, int max) {
+            if (num <= 0)
+                return 0;
+            const int v = (int)((double)(2 * max * num + 255 * det) * inv + 1e-9);
             return v > max ? max : v;
         };
         int n0[3], n1[3];
@@ -531,16 +613,27 @@ void pack_block_rect(const uint8_t *atlas, uint32_t w, uint32_t h, uint32_t bx0,
 
 bool block_differs(const uint8_t *a, const uint8_t *b, uint32_t w, uint32_t h, uint32_t bx, uint32_t by)
 {
-    for (uint32_t y = 4 * by; y < 4 * by + 4; y++)
-        if (std::memcmp(a + (size_t)y * w + 4 * bx, b + (size_t)y * w + 4 * bx, 4) != 0)
+    for (uint32_t y = 4 * by; y < 4 * by + 4; y++) {
+        uint32_t va, vb;
+        const size_t off = (size_t)y * w + 4 * bx;
+        std::memcpy(&va, a + off, 4);
+        std::memcpy(&vb, b + off, 4);
+        if (va != vb)
             return true;
+    }
     /* rgb_row's chroma: columns 2 bx to 2 bx + 2, rows 2 by - 1 to 2 by + 2,
      * each held inside its plane */
     const uint32_t cw = w / 2, ch = h / 2;
     const uint32_t c0 = 2 * bx, c1 = std::min(2 * bx + 2, cw - 1), r0 = by ? 2 * by - 1 : 0, r1 = std::min(2 * by + 2, ch - 1);
+    const size_t n = c1 - c0 + 1;
     for (uint32_t r = r0; r <= r1; r++) {
         const size_t u = (size_t)(h + r) * w + c0, v = u + cw;
-        if (std::memcmp(a + u, b + u, c1 - c0 + 1) != 0 || std::memcmp(a + v, b + v, c1 - c0 + 1) != 0)
+        uint16_t ua, ub, va, vb;
+        std::memcpy(&ua, a + u, 2);
+        std::memcpy(&ub, b + u, 2);
+        std::memcpy(&va, a + v, 2);
+        std::memcpy(&vb, b + v, 2);
+        if (ua != ub || va != vb || (n == 3 && (a[u + 2] != b[u + 2] || a[v + 2] != b[v + 2])))
             return true;
     }
     return false;

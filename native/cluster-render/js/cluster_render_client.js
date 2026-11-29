@@ -108,19 +108,22 @@ function jsonMessage(obj) {
 /* A frame message: u32 ref, u64 id, u16 rect count, rects, pixels. */
 function frameMessage(ref, id, rects, pixels) {
     const head = 14 + rects.length * 8;
-    const body = Buffer.alloc(head + pixels.length);
-    body.writeUInt32LE(ref >>> 0, 0);
-    body.writeUInt32LE(id % 0x100000000, 4);
-    body.writeUInt32LE(Math.floor(id / 0x100000000), 8);
-    body.writeUInt16LE(rects.length, 12);
+    const bodyLen = head + pixels.length;
+    const m = Buffer.allocUnsafe(5 + bodyLen);
+    m.writeUInt32LE(bodyLen + 1, 0);
+    m[4] = FRAME_T;
+    m.writeUInt32LE(ref >>> 0, 5);
+    m.writeUInt32LE(id % 0x100000000, 9);
+    m.writeUInt32LE(Math.floor(id / 0x100000000), 13);
+    m.writeUInt16LE(rects.length, 17);
     rects.forEach((r, i) => {
-        body.writeUInt16LE(r.x, 14 + i * 8);
-        body.writeUInt16LE(r.y, 16 + i * 8);
-        body.writeUInt16LE(r.w, 18 + i * 8);
-        body.writeUInt16LE(r.h, 20 + i * 8);
+        m.writeUInt16LE(r.x, 19 + i * 8);
+        m.writeUInt16LE(r.y, 21 + i * 8);
+        m.writeUInt16LE(r.w, 23 + i * 8);
+        m.writeUInt16LE(r.h, 25 + i * 8);
     });
-    pixels.copy(body, head);
-    return message(FRAME_T, body);
+    pixels.copy(m, 5 + head);
+    return m;
 }
 
 /* A mesh message: u32 ref, part, vertices, indices, u8 mask, then the
@@ -129,17 +132,20 @@ function meshMessage(ref, part, g) {
     const v = g.positions.length / 3;
     const arrays = [g.positions, g.normals, g.texcoords, g.colors].filter((a) => a && a.length);
     const floats = arrays.reduce((n, a) => n + a.length, 0);
-    const body = Buffer.alloc(17 + floats * 4 + g.indices.length * 2);
-    body.writeUInt32LE(ref >>> 0, 0);
-    body.writeUInt32LE(part >>> 0, 4);
-    body.writeUInt32LE(v, 8);
-    body.writeUInt32LE(g.indices.length, 12);
-    body[16] = (g.normals && g.normals.length ? 1 : 0) | (g.texcoords && g.texcoords.length ? 2 : 0) |
+    const bodyLen = 17 + floats * 4 + g.indices.length * 2;
+    const m = Buffer.allocUnsafe(5 + bodyLen);
+    m.writeUInt32LE(bodyLen + 1, 0);
+    m[4] = MESH_T;
+    m.writeUInt32LE(ref >>> 0, 5);
+    m.writeUInt32LE(part >>> 0, 9);
+    m.writeUInt32LE(v, 13);
+    m.writeUInt32LE(g.indices.length, 17);
+    m[21] = (g.normals && g.normals.length ? 1 : 0) | (g.texcoords && g.texcoords.length ? 2 : 0) |
         (g.colors && g.colors.length ? 4 : 0);
-    let off = 17;
-    arrays.forEach((a) => { for (let i = 0; i < a.length; i++, off += 4) body.writeFloatLE(a[i], off); });
-    for (let i = 0; i < g.indices.length; i++, off += 2) body.writeUInt16LE(g.indices[i], off);
-    return message(MESH_T, body);
+    let off = 22;
+    arrays.forEach((a) => { for (let i = 0; i < a.length; i++, off += 4) m.writeFloatLE(a[i], off); });
+    for (let i = 0; i < g.indices.length; i++, off += 2) m.writeUInt16LE(g.indices[i], off);
+    return m;
 }
 
 function flag(v) { return v ? 1 : 0; }

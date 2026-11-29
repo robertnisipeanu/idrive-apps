@@ -64,6 +64,9 @@ function language() {
 function t(key, ...args) {
     const words = current && (current.words || currentWords);
     const text = words && Object.prototype.hasOwnProperty.call(words, key) && typeof words[key] === 'string' ? words[key] : key;
+    if (!args.length) {
+        return text;
+    }
     return text.replace(/\{(\d+)\}/g, (match, i) => (Number(i) < args.length ? String(args[i]) : match));
 }
 

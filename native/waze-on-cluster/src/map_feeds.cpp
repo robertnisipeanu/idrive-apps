@@ -153,6 +153,31 @@ void MapFeeds::poll(int64_t now_ms)
     feed_hud(now_ms);
 }
 
+bool MapFeeds::poll(int64_t now_ms, const std::vector<pollfd> &fds, size_t first)
+{
+    bool renderer_ev = false;
+    auto revents_for = [&](const MapFeed *f) -> short {
+        const int fd = f->fd();
+        if (fd < 0)
+            return 0;
+        for (size_t i = first; i < fds.size(); i++)
+            if (fds[i].fd == fd)
+                return fds[i].revents;
+        return POLLIN | POLLOUT;   /* newly created since poll_fds() */
+    };
+    for (MapFeed *f : {cluster_.get(), hud_.get()}) {
+        if (!f)
+            continue;
+        const bool was_conn = f->connected();
+        const short rev = revents_for(f);
+        f->poll(now_ms, rev);
+        if ((rev & (POLLIN | POLLHUP | POLLERR)) || f->connected() != was_conn)
+            renderer_ev = true;
+    }
+    feed_hud(now_ms);
+    return renderer_ev;
+}
+
 void MapFeeds::feed_hud(int64_t now_ms)
 {
     if (cluster_ && hud_ && hud_->takes_frames() && hud_->wants_picture(now_ms) && cluster_->latest(&copy_))

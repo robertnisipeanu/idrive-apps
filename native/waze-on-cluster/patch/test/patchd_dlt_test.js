@@ -242,9 +242,12 @@ async function capturePolls() {
     fake.statuses = 0;
     await sleep(2200);
     ok('capture: asked each second while a client is connected', fake.statuses >= 2, fake.statuses);
-    ok('capture: and the client told', c.events.filter(function (e) { return e.ev === 'capture'; }).length >= 2);
+    ok('capture: client told once while state is unchanged', c.events.filter(function (e) { return e.ev === 'capture'; }).length === 1,
+        c.events.filter(function (e) { return e.ev === 'capture'; }).length);
     c.c.write('{"cmd":"capture-start"}\n');
     await sleep(300);
+    ok('capture: client told again when state changes', c.events.filter(function (e) { return e.ev === 'capture'; }).length === 2,
+        c.events.filter(function (e) { return e.ev === 'capture'; }).length);
     c.c.destroy();
     fake.state = 'open';
     fake.statuses = 0;

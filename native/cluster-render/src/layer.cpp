@@ -36,6 +36,7 @@ bool Uniforms::set(const std::string &name, const float *v, int n)
     u.v.assign(v, v + n);
     u.n = n;
     u.dirty = true;
+    any_dirty_ = true;
     return true;
 }
 
@@ -53,6 +54,7 @@ bool Uniforms::set(const std::string &name, UniformType t, const float *v, uint3
     u.type = t;
     u.elements = elements;
     u.dirty = true;
+    any_dirty_ = true;
     return true;
 }
 
@@ -60,13 +62,16 @@ void Uniforms::dirty_all()
 {
     for (auto &kv : values_)
         kv.second.dirty = true;
+    any_dirty_ = !values_.empty();
 }
 
 void Uniforms::dirty(const std::string &name)
 {
     auto it = values_.find(name);
-    if (it != values_.end())
+    if (it != values_.end()) {
         it->second.dirty = true;
+        any_dirty_ = true;
+    }
 }
 
 void Uniforms::link(const std::string &name, bool on)
@@ -81,6 +86,8 @@ void Uniforms::link(const std::string &name, bool on)
 
 bool Uniforms::stage(Graph *g, int drawable)
 {
+    if (!any_dirty_)
+        return false;
     bool any = false;
     for (auto &kv : values_) {
         Value &u = kv.second;
@@ -93,6 +100,8 @@ bool Uniforms::stage(Graph *g, int drawable)
         else
             any = true;
     }
+    if (!any)
+        any_dirty_ = false;
     return any;
 }
 
@@ -100,6 +109,7 @@ void Uniforms::committed()
 {
     for (auto &kv : values_)
         kv.second.dirty = false;
+    any_dirty_ = false;
 }
 
 /* ---- animations ----------------------------------------------------------- */
@@ -459,6 +469,7 @@ void ImageLayer::committed(bool ok, int64_t now_ms)
     }
     dirty_.clear();
     staged_ = 0;
+    std::vector<uint8_t>().swap(scratch_);
 }
 
 void ImageLayer::opq_changed(const crk::PixelRect &r)

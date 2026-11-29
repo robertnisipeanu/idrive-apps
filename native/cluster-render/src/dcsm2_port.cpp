@@ -212,6 +212,7 @@ void Dcsm2Port::on_availability(bool up, int64_t now_ms)
     changed_ms_ = now_ms;
     table_.clear();
     table_ms_ = -1;
+    status_gen_++;
     asked_.clear();
     if (!up)
         subscribed_.clear();
@@ -230,6 +231,7 @@ void Dcsm2Port::on_availability(bool up, int64_t now_ms)
 void Dcsm2Port::on_reply(uint16_t method, bool ok, uint32_t status, const std::string &status_text, int64_t now_ms)
 {
     total_.replies++;
+    status_gen_++;
     if (method == dcsm::kReqUnmapContent) {
         Unmap u;
         if (!unmaps_.empty()) {
@@ -292,6 +294,7 @@ void Dcsm2Port::on_reply(uint16_t method, bool ok, uint32_t status, const std::s
 void Dcsm2Port::on_fetch_status(uint64_t scene, uint32_t status, int64_t now_ms)
 {
     total_.fetch++;
+    status_gen_++;
     log_info("dcsm: content 0x%llx fetch status %u", (unsigned long long)scene, status);
     auto p = pending_.find(scene);
     if (p != pending_.end() && status == dcsm::E_FETCH_STATUS_REMOVED && p->second.removals > 0) {
@@ -366,6 +369,7 @@ void Dcsm2Port::on_fetch_status(uint64_t scene, uint32_t status, int64_t now_ms)
 void Dcsm2Port::on_map_status(uint64_t scene, uint32_t initial, uint32_t final_, int64_t now_ms)
 {
     total_.map++;
+    status_gen_++;
     log_info("dcsm: content 0x%llx map status %u -> %u", (unsigned long long)scene, initial, final_);
     auto it = contents_.find(scene);
     if (it == contents_.end())
@@ -407,6 +411,8 @@ void Dcsm2Port::on_slots(const std::vector<SlotInfo> &slots, int64_t now_ms)
     slots_.swap(now);
     total_.slots++;
     table_ = slots;
+    if (table_ms_ < 0)
+        status_gen_++;
     table_ms_ = now_ms;
     if (manager_)
         manager_->on_slots(slots, now_ms);
@@ -415,6 +421,7 @@ void Dcsm2Port::on_slots(const std::vector<SlotInfo> &slots, int64_t now_ms)
 void Dcsm2Port::on_undecoded(uint16_t event, size_t length, const std::string &hex, int64_t now_ms)
 {
     total_.undecoded++;
+    status_gen_++;
     Undecoded &u = undecoded_[event];
     if (u.logged && now_ms - u.logged_ms < kUndecodedLogMs) {
         u.dropped++;
@@ -436,6 +443,7 @@ void Dcsm2Port::on_subscription(uint16_t event, uint16_t code, int64_t)
     if (it != subscribed_.end() && it->second == code)
         return;
     subscribed_[event] = code;
+    status_gen_++;
     if (code == 0)
         log_info("dcsm: subscription to %s: accepted", event_name(event).c_str());
     else

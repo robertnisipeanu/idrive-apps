@@ -97,6 +97,7 @@ public:
 
     /* One line for the status. */
     std::string status_text() const;
+    uint64_t generation() const { return gen_; }
 
 private:
     void save(const char *why);
@@ -110,6 +111,7 @@ private:
     uint64_t removal_kb_ = 0;
     bool counted_ = false;   /* this run's outcome is in rec_ */
     bool warned_ = false;
+    uint64_t gen_ = 0;
 };
 
 }  // namespace crs

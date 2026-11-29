@@ -7,6 +7,7 @@
 
 #include <stdint.h>
 #include <sys/types.h>
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -14,7 +15,7 @@ namespace cld {
 
 extern int log_verbose;
 /* Errors logged so far (tests check it). */
-extern int log_errors;
+extern std::atomic<int> log_errors;
 /* The name each line carries in the journal. */
 extern const char *log_name;
 

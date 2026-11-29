@@ -21,7 +21,7 @@
 namespace cld {
 
 int log_verbose;
-int log_errors;
+std::atomic<int> log_errors{0};
 const char *log_name = "cluster-demo";
 
 static int open_file(const char *path, int flags, mode_t mode) { return open(path, flags, mode); }
@@ -142,6 +142,7 @@ struct FileWriter {
     std::string path;
     size_t max_bytes = 0;
     std::deque<std::string> queue;
+    std::atomic<bool> active_{false};
     std::thread thread;
 
     ~FileWriter()
@@ -149,6 +150,7 @@ struct FileWriter {
         {
             std::lock_guard<std::mutex> lock(mu);
             stopping = true;
+            active_.store(false, std::memory_order_release);
         }
         cv.notify_all();
         if (thread.joinable())
@@ -163,11 +165,8 @@ struct FileWriter {
 
     void enqueue(char level, const char *text)
     {
-        {
-            std::lock_guard<std::mutex> lock(mu);
-            if (!on || stopping)
-                return;
-        }
+        if (!active_.load(std::memory_order_acquire))
+            return;
         std::string line = format_file_line(level, text);
         {
             std::lock_guard<std::mutex> lock(mu);
@@ -189,6 +188,7 @@ struct FileWriter {
             path = new_path;
             max_bytes = new_max;
             on = !new_path.empty() && !stopping;
+            active_.store(on, std::memory_order_release);
             queue.clear();
             if (!on)
                 return false;
@@ -204,6 +204,7 @@ struct FileWriter {
         std::lock_guard<std::mutex> lock(mu);
         if (disable) {
             on = false;
+            active_.store(false, std::memory_order_release);
             return false;
         }
         if (on && !stopping && !thread.joinable())
@@ -245,6 +246,7 @@ struct FileWriter {
                 std::lock_guard<std::mutex> lock(mu);
                 if (disable) {
                     on = false;
+                    active_.store(false, std::memory_order_release);
                     queue.clear();
                 }
                 busy = false;
@@ -272,7 +274,7 @@ int64_t now_ms()
 void log(char level, const char *fmt, ...)
 {
     if (level == 'E')
-        log_errors++;
+        log_errors.fetch_add(1, std::memory_order_relaxed);
     char line[1024];
     va_list ap;
     va_start(ap, fmt);

@@ -4,31 +4,66 @@
 
 #include <cstdio>
 #include <cstdlib>
-#include <sstream>
+#include <cstring>
 
 namespace crs {
 
 namespace {
 
-/* "0100007F:1F90" (IPv4, little-endian hex) or 32 hex digits (IPv6). */
-bool loopback(const std::string &addr)
+bool is_ws(char c) { return c == ' ' || c == '\t' || c == '\r'; }
+
+bool next_tok(const char *&p, const char *end, const char **tok, size_t *len)
 {
-    const std::string host = addr.substr(0, addr.find(':'));
-    if (host.size() == 8)
-        return host.compare(6, 2, "7F") == 0;   /* 127.x.x.x */
-    if (host.size() == 32)
-        return host == "00000000000000000000000001000000" ||                       /* ::1 */
-               (host.compare(0, 24, "0000000000000000FFFF0000") == 0 && host.compare(30, 2, "7F") == 0);
+    while (p < end && is_ws(*p))
+        p++;
+    if (p >= end)
+        return false;
+    *tok = p;
+    while (p < end && !is_ws(*p))
+        p++;
+    *len = (size_t)(p - *tok);
+    return true;
+}
+
+uint64_t parse_hex(const char *p, size_t len)
+{
+    uint64_t v = 0;
+    for (size_t i = 0; i < len; i++) {
+        const char c = p[i];
+        unsigned d;
+        if (c >= '0' && c <= '9')
+            d = (unsigned)(c - '0');
+        else if (c >= 'a' && c <= 'f')
+            d = (unsigned)(c - 'a' + 10);
+        else if (c >= 'A' && c <= 'F')
+            d = (unsigned)(c - 'A' + 10);
+        else
+            break;
+        v = (v << 4) | d;
+    }
+    return v;
+}
+
+/* "0100007F:1F90" (IPv4, little-endian hex) or 32 hex digits (IPv6). */
+bool loopback(const char *addr, size_t len)
+{
+    const char *colon = static_cast<const char *>(std::memchr(addr, ':', len));
+    const size_t hlen = colon ? (size_t)(colon - addr) : len;
+    if (hlen == 8)
+        return std::memcmp(addr + 6, "7F", 2) == 0;   /* 127.x.x.x */
+    if (hlen == 32)
+        return std::memcmp(addr, "00000000000000000000000001000000", 32) == 0 || /* ::1 */
+               (std::memcmp(addr, "0000000000000000FFFF0000", 24) == 0 && std::memcmp(addr + 30, "7F", 2) == 0);
     return false;
 }
 
-std::string peer_text(const std::string &addr)
+std::string peer_text(const char *addr, size_t len)
 {
-    const size_t colon = addr.find(':');
-    if (colon != 8)
-        return addr;
-    const unsigned long ip = std::strtoul(addr.substr(0, 8).c_str(), nullptr, 16);
-    const unsigned long port = std::strtoul(addr.substr(9).c_str(), nullptr, 16);
+    const char *colon = static_cast<const char *>(std::memchr(addr, ':', len));
+    if (!colon || (size_t)(colon - addr) != 8)
+        return std::string(addr, len);
+    const unsigned long ip = (unsigned long)parse_hex(addr, 8);
+    const unsigned long port = (unsigned long)parse_hex(colon + 1, len - 9);
     char b[32];
     std::snprintf(b, sizeof b, "%lu.%lu.%lu.%lu:%lu", ip & 0xff, (ip >> 8) & 0xff, (ip >> 16) & 0xff, ip >> 24, port);
     return b;
@@ -48,19 +83,31 @@ void series(std::string *s, const char *name, const std::deque<LinkTrace::Second
 
 int64_t deepest_send_queue(const std::string &table, std::string *peer)
 {
-    std::istringstream in(table);
-    std::string line;
+    const char *p = table.data(), *const end = p + table.size();
+    const char *nl = static_cast<const char *>(std::memchr(p, '\n', (size_t)(end - p)));
+    if (!nl)
+        return -1;
+    p = nl + 1;   /* past the header */
     int64_t best = -1;
-    std::getline(in, line);   /* the header */
-    while (std::getline(in, line)) {
-        std::istringstream f(line);
-        std::string sl, local, remote, st, queues;
-        if (!(f >> sl >> local >> remote >> st >> queues) || st != "01" || loopback(remote))
+    while (p < end) {
+        nl = static_cast<const char *>(std::memchr(p, '\n', (size_t)(end - p)));
+        const char *lend = nl ? nl : end;
+        const char *cur = p;
+        p = nl ? nl + 1 : end;
+        const char *sl, *local, *remote, *st, *queues;
+        size_t sl_n, local_n, remote_n, st_n, queues_n;
+        if (!next_tok(cur, lend, &sl, &sl_n) || !next_tok(cur, lend, &local, &local_n) ||
+            !next_tok(cur, lend, &remote, &remote_n) || !next_tok(cur, lend, &st, &st_n) ||
+            !next_tok(cur, lend, &queues, &queues_n))
             continue;
-        const int64_t tx = (int64_t)std::strtoull(queues.substr(0, queues.find(':')).c_str(), nullptr, 16);
+        if (st_n != 2 || st[0] != '0' || st[1] != '1' || loopback(remote, remote_n))
+            continue;
+        const char *colon = static_cast<const char *>(std::memchr(queues, ':', queues_n));
+        const size_t tx_n = colon ? (size_t)(colon - queues) : queues_n;
+        const int64_t tx = (int64_t)parse_hex(queues, tx_n);
         if (tx > best) {
             best = tx;
-            *peer = peer_text(remote);
+            *peer = peer_text(remote, remote_n);
         }
     }
     return best;

@@ -152,6 +152,16 @@ public:
      * CID and the app's page is hidden. */
     void on_owner_gone() override {}
 
+    void report_logs()
+    {
+        if (control_->owner_fd() < 0)
+            return;
+        std::vector<std::string> lines;
+        log_lines_since(&log_seq_, &lines);
+        for (const std::string &l : lines)
+            control_->send("{\"ev\":\"log\",\"line\":" + json_escape(l) + "}");
+    }
+
     void report(const std::string &status)
     {
         if (control_->owner_fd() < 0)
@@ -160,10 +170,7 @@ public:
             last_ = status;
             control_->send(status);
         }
-        std::vector<std::string> lines;
-        log_lines_since(&log_seq_, &lines);
-        for (const std::string &l : lines)
-            control_->send("{\"ev\":\"log\",\"line\":" + json_escape(l) + "}");
+        report_logs();
     }
 
 private:
@@ -302,22 +309,33 @@ int serve(Config cfg)
 
     std::vector<uint8_t> frame;
     StatusLog status_log;
-    int64_t last_status_write = 0;
+    int64_t last_status_write = -1;
+    int64_t last_status_report = -1;
     uint32_t errs_logged = 0;
     int64_t errs_logged_ms = -60000;
     const AltScreen alt((uint16_t)cfg.num("alt_screen_port"), (uint32_t)cfg.num("alt_screen_uid"));
     StreamLiveness liveness(vc.stall_ms);
     std::string last_detail;
+    std::string status;
     std::string last_status_json;
     std::string last_probe_txt;
     bool active = true;
     bool last_active = true;
+    bool last_live = false;
+    bool last_frozen = false;
+    bool last_stream_lost = false;
+    Picture last_picture = Picture::None;
     AltScreen::State alt_state = AltScreen::Unknown;
     int64_t alt_read_ms = 0;
+    std::vector<pollfd> p;
+    p.reserve(8);
     for (;;) {
-        std::vector<pollfd> p = {{sig_fd, POLLIN, 0}, {control.listen_fd(), POLLIN, 0}, {control.owner_fd(), POLLIN, 0},
-                                 {producer.ready_fd(), POLLIN, 0}};
-        feed.poll_fds(&p);   /* each target's renderer socket and scale-worker wakeup fd */
+        p.clear();
+        p.push_back(pollfd{sig_fd, POLLIN, 0});
+        p.push_back(pollfd{control.listen_fd(), POLLIN, 0});
+        p.push_back(pollfd{control.owner_fd(), POLLIN, 0});
+        p.push_back(pollfd{producer.ready_fd(), POLLIN, 0});
+        const size_t feed_fds_from = feed.poll_fds(&p);   /* each target's renderer socket and scale-worker wakeup fd */
         /* A decoded frame wakes it (the producer's ready fd), and so do the
          * renderer's socket and each scale worker's eventfd; otherwise poll
          * every 250 ms while active or disconnected, and every 1000 ms while
@@ -329,10 +347,15 @@ int serve(Config cfg)
             break;
         if (p[0].revents & POLLIN)
             break;
-        if (control.owner_fd() >= 0 && (p[2].revents & (POLLIN | POLLHUP | POLLERR)))
+        bool control_ev = false;
+        if (control.owner_fd() >= 0 && (p[2].revents & (POLLIN | POLLHUP | POLLERR))) {
             control.on_owner_readable();
-        if (p[1].revents & POLLIN)
+            control_ev = true;
+        }
+        if (p[1].revents & POLLIN) {
             control.on_listen_readable();
+            control_ev = true;
+        }
         const int64_t now = now_ms();
         uint64_t id = 0;
         bool same = false;
@@ -354,11 +377,11 @@ int serve(Config cfg)
             alt_read_ms = now;
         }
         const bool live = liveness.live(alt_state, producer.last_frame_ms(), now);
-        producer.set_live(live, now);
+        const VideoProducer::StreamState st = producer.update_live(live, now);
         producer.set_pictures(feed.wants_frames());
-        feed.set_stream(live, producer.frozen(now), producer.picture(now));
+        feed.set_stream(live, st.frozen, st.picture);
         feed.set_picture_coming(producer.picture_pending());
-        feed.poll(now);
+        const bool renderer_ev = feed.poll(now, p, feed_fds_from);
         if (feed.fps_cap() != fps_cap) {
             fps_cap = feed.fps_cap();
             const unsigned rate = picture_rate(vc.picture_fps, fps_cap, target_fps, picture_floor);
@@ -377,17 +400,31 @@ int serve(Config cfg)
         if (fc.vpp_scale)
             producer.set_part(feed.part());
         producer.retry_sources(now);
-        const FeedStatus fs = feed.status(producer.decode_status(), producer.stream_reason());
-        active = live || control.owner_fd() >= 0 || fs.state != "idle" ||
-                 (fs.hud_state != "off" && fs.hud_state != "idle");
-        const std::string status = status_line(fs);
-        /* The frame rate changes the status every second; the log keeps
-         * to its state, reason and target, so the app's last lines are not
-         * all status. */
-        if (status_log.due(fs, now))
-            log_info("status %s", status.c_str());
-        server.report(status);
-        if (now - last_status_write > 1000) {
+        const bool stream_changed = live != last_live || st.frozen != last_frozen || st.picture != last_picture ||
+                                    st.stream_lost != last_stream_lost;
+        last_live = live;
+        last_frozen = st.frozen;
+        last_picture = st.picture;
+        last_stream_lost = st.stream_lost;
+        const bool status_write_due = last_status_write < 0 || now - last_status_write >= 1000;
+        const bool status_due = last_status_report < 0 || now - last_status_report >= 500 ||
+                                control_ev || renderer_ev || stream_changed || status_write_due;
+        if (status_due) {
+            const FeedStatus fs = feed.status(producer.decode_status(), producer.stream_reason());
+            active = live || control.owner_fd() >= 0 || fs.state != "idle" ||
+                     (fs.hud_state != "off" && fs.hud_state != "idle");
+            status = status_line(fs);
+            /* The frame rate changes the status every second; the log keeps
+             * to its state, reason and target, so the app's last lines are not
+             * all status. */
+            if (status_log.due(fs, now))
+                log_info("status %s", status.c_str());
+            server.report(status);
+            last_status_report = now;
+        } else {
+            server.report_logs();
+        }
+        if (status_write_due) {
             FrameTally::Minute m;
             StreamHealth::Minute sm;
             Backlog::Minute bm;

@@ -6,7 +6,7 @@
  *
  *     u32 length (little-endian, the bytes after it) | u8 type | body
  *
- * of one of three types:
+ * of one of four types:
  * - 'J': a flat JSON object (string and number values only), the control
  *   messages and the service's events;
  * - 'F': a frame of pixels for a layer or an asset:
@@ -18,7 +18,10 @@
  *       u32 ref | u32 part | u32 vertices | u32 indices | u8 mask |
  *       f32 positions (xyz) | [f32 normals (xyz)] | [f32 texcoords (uv)] |
  *       [f32 colors (rgba)] | u16 indices
- *   all little-endian; mask 1: normals, 2: texcoords, 4: colors.
+ *   all little-endian; mask 1: normals, 2: texcoords, 4: colors;
+ * - 'S': a shared-memory video frame slot notification:
+ *       u32 ref | u32 slot
+ *   little-endian.
  *
  * The parsing here is shared by the service and the C++ client. */
 #ifndef CLUSTER_RENDER_PROTOCOL_H
@@ -46,6 +49,7 @@ const unsigned kShmMaxSlots = 4;
 const uint8_t kJson = 'J';
 const uint8_t kFrame = 'F';
 const uint8_t kMesh = 'M';
+const uint8_t kSlot = 'S';
 
 struct FrameRect {
     uint16_t x, y, w, h;
@@ -78,6 +82,9 @@ struct MeshHeader {
 std::string encode(uint8_t type, const std::string &body);
 /* A frame message's bytes before its pixels (length and type included). */
 std::string frame_head(uint32_t ref, uint64_t id, const std::vector<FrameRect> &rects, size_t pixel_bytes);
+/* A whole S message: u32 ref | u32 slot (little-endian). */
+std::string slot_message(uint32_t ref, uint32_t slot);
+bool parse_slot(const char *body, size_t n, uint32_t *ref, uint32_t *slot);
 
 /* The first whole message in buf[0, len): false when there is none yet;
  * *bad when buf starts with a message too long or empty. */

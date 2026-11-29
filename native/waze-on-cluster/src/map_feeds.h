@@ -76,6 +76,9 @@ public:
     /* For poll(): each feed's renderer socket and scale-worker wakeup fd, appended. */
     size_t poll_fds(std::vector<pollfd> *fds) const;
     void poll(int64_t now_ms);
+    /* Polls each feed using revents from fds[first..]; returns true when any
+     * renderer socket reported input/hangup/error or its connection changed. */
+    bool poll(int64_t now_ms, const std::vector<pollfd> &fds, size_t first);
     bool connected() const;
     bool scaling_busy() const;
     /* Until poll() has work for a feed that scales (the HUD's, or the

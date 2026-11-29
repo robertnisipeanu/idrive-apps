@@ -76,7 +76,7 @@ int Service::timeout_ms(int64_t now_ms) const
 {
     bool active = false;
     for (size_t i = 0; i < slots_.targets().size(); i++)
-        active = active || ((slots_.requested((int)i) || slots_.loaded((int)i)) && comp_->pending((int)i));
+        active = active || ((slots_.requested((int)i) || slots_.loaded((int)i)) && comp_->needs_tick((int)i));
     /* Steady targets wake four times a second (stall detection, slot polls,
      * status changes); active frame-rate work (pending flushes, fades,
      * video/image/text/effect clocks, file-scene ticks) sets tighter
@@ -115,9 +115,22 @@ void Service::after_poll(const std::vector<pollfd> &fds, size_t first, int64_t n
 void Service::write_status(int64_t now_ms)
 {
     status_ms_ = now_ms;
-    const std::string key = server_->status_key(now_ms);
-    if (key == status_key_)
+    StatusStamp stamp;
+    stamp.valid = true;
+    stamp.comp = comp_->status_generation();
+    stamp.slots = slots_.status_generation();
+    stamp.port = slots_.port().status_generation();
+    stamp.server = server_->status_generation();
+    stamp.gov = comp_->governor().generation();
+    stamp.memory = memory_->generation();
+    stamp.console_live = slots_.console_live(now_ms);
+    if (stamp == status_stamp_)
         return;
+    const std::string key = server_->status_key(now_ms);
+    if (key == status_key_) {
+        status_stamp_ = stamp;
+        return;
+    }
     const std::string text = server_->status_text(now_ms);
     const std::string tmp = cfg_.status_path + ".tmp";
     int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
@@ -125,10 +138,12 @@ void Service::write_status(int64_t now_ms)
         return;
     const bool whole = write(fd, text.data(), text.size()) == (ssize_t)text.size();
     close(fd);
-    if (whole && rename(tmp.c_str(), cfg_.status_path.c_str()) == 0)
+    if (whole && rename(tmp.c_str(), cfg_.status_path.c_str()) == 0) {
         status_key_ = key;
-    else
+        status_stamp_ = stamp;
+    } else {
         unlink(tmp.c_str());
+    }
 }
 
 void Service::trim(int64_t now_ms)

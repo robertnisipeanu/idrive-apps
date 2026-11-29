@@ -154,7 +154,11 @@ var SAFE_DEFAULT = { x: 286, y: 72, w: 504, h: 368 };
 var EDITS = ['variant', 'sink', 'selfstart', 'res'];
 var URL_EDITS = ['mapurl', 'showui'];
 
-function sha256(buf) { return crypto.createHash('sha256').update(buf).digest('hex'); }
+var hashes = new WeakMap();
+function sha256(buf) {
+    if (!hashes.has(buf)) hashes.set(buf, crypto.createHash('sha256').update(buf).digest('hex'));
+    return hashes.get(buf);
+}
 function die(msg) { process.stderr.write('error: ' + msg + '\n'); process.exit(1); }
 function hex(n) { return '0x' + n.toString(16); }
 
@@ -551,9 +555,15 @@ function restorePlan(target, cur, c) {
     if (b.err) {
         /* No backup to trust: a build in SHIPPED with an edit of ours is
          * rebuilt from its own bytes; the shipped file is its own original. */
+        var id = c.loc && c.loc.buildId, ship = id && SHIPPED[id];
+        if (ship && sha256(cur) === ship.sha256) {
+            return { b: { buf: cur, hash: ship.sha256, meta: false, other: null, stock: true }, bc: c, regionWise: false, out: cur };
+        }
         var so = locator.stockOriginal(SHIPPED, cur);
-        if (!so || (!so.equals(cur) && !oursIn(c))) return b;
-        return { b: { buf: so, hash: sha256(so), meta: false, other: null, stock: true }, bc: classify(so), regionWise: false, out: so };
+        if (!so) return b;
+        var same = so.equals(cur);
+        if (!same && !oursIn(c)) return b;
+        return { b: { buf: same ? cur : so, hash: same ? sha256(cur) : sha256(so), meta: false, other: null, stock: true }, bc: same ? c : classify(so), regionWise: false, out: same ? cur : so };
     }
     var orig = b.buf, bc = classify(orig), pristine = !notPristine(bc);
     if (!b.other && !unrecognised(c).length && pristine && sameBuild(c, bc)) {
@@ -775,22 +785,7 @@ function planOf(buf, out, rs, names, id, redirects) {
     return { text: lines.join('\n') + '\n', edits: edits };
 }
 
-/* A plan's edits ([{name, va, stock, patched}]), redirects ([[from, to]])
- * and build-id, or { err }. */
-function parsePlan(text) {
-    var lines = text.split('\n'), edits = [], redirects = [], id = null, ended = false;
-    if (lines.pop() !== '' || lines[0] !== 'wocplan 1') return { err: 'not a version 1 plan' };
-    for (var i = 1; i < lines.length; i++) {
-        var f = lines[i].split(' ');
-        if (ended) return { err: 'lines after its end' };
-        if (f[0] === 'build-id' && f.length === 2) id = f[1];
-        else if (f[0] === 'edit' && f.length === 5) edits.push({ name: f[1], va: parseInt(f[2], 16), stock: Buffer.from(f[3], 'hex'), patched: Buffer.from(f[4], 'hex') });
-        else if (f[0] === 'redirect' && f.length === 3 && f[1][0] === '/' && f[2][0] === '/') redirects.push([f[1], f[2]]);
-        else if (f[0] === 'end' && f.length === 2 && Number(f[1]) === edits.length) ended = true;
-        else return { err: 'bad line ' + (i + 1) };
-    }
-    return ended && id && edits.length ? { id: id, edits: edits, redirects: redirects } : { err: 'cut short' };
-}
+var parsePlan = require('./inmem.js').parsePlan;
 
 /* What an earlier release's patch in `cur` is, against the original
  * `orig` of its build and a plan made from `orig`: onlyPlan, the two differ

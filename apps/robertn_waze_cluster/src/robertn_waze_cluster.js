@@ -70,8 +70,15 @@ const someipBuilders = require('oap-sdk/src/someip/someipBuilders');
 const i18n = require('./i18n.js');
 const { WazeClusterControl, ZOOM_STEP, SHOWN_ON } = require('./waze_cluster_control.js');
 const { LogsControl, ROWS: LOGS_ROWS } = require('./logs_control.js');
-const { qrPng } = require('./qr.js');
 const { ProfileSync, sessionReader } = require('./profile_sync.js');
+
+let qrPngFn = null;
+function getQrPng() {
+    if (!qrPngFn) {
+        qrPngFn = require('./qr.js').qrPng;
+    }
+    return qrPngFn;
+}
 
 const logger = logging.getSDKLogger();
 
@@ -115,6 +122,7 @@ const LOGS_ROW_NAMES = Array.from({ length: LOGS_ROWS }, (_, i) => `wocLogsRow${
 const ROW_CHARS = 90;
 const PRESS_DEDUPE_MS = 400;
 const HIDE_SETTLE_MS = 800;
+const LANG_INIT_WAIT_MS = 150;
 const HMI_CONTEXT = ['de.bmw.infotainment.hmi.hmicontext.HMIContext', 'HMI_CID'];
 const { t } = i18n;
 const QR_DIR = path.join(fs.existsSync('/dev/shm') ? '/dev/shm' : os.tmpdir(),
@@ -135,6 +143,7 @@ class WazeClusterApp extends OnlineApp {
     constructor() {
         super();
         this._state = null;
+        this._rhmiReady = false;
         this._components = {};
         this._actionById = {};
         this._lastPress = {};
@@ -180,8 +189,8 @@ class WazeClusterApp extends OnlineApp {
             return this.initialized();
         }
         const foregroundStart = this._startedForeground();
-        return this._setupRhmi()
-            .then(() => this._setupLanguage())
+        const langReady = this._setupLanguage();
+        return this._setupRhmi(langReady)
             .then(() => this._registerEntryPoints())
             .then(() => {
                 // A foreground start declares itself ACTIVE before initialized()
@@ -211,7 +220,7 @@ class WazeClusterApp extends OnlineApp {
     }
 
     /* ---- RHMI ---- */
-    _setupRhmi() {
+    _setupRhmi(langReady) {
         const rhmi = this.rhmiApplication;
         this._state = rhmi.getByName(STATE_NAME);
         this._logsState = rhmi.getByName(LOGS_STATE);
@@ -314,8 +323,15 @@ class WazeClusterApp extends OnlineApp {
         this._state.on('visible', (event) => this._pageVisible('main', isTrue(event && event.visible)));
         this._logsState.on('visible', (event) => this._pageVisible('logs', isTrue(event && event.visible)));
         this._removeStaleQr();
-        return Promise.all([this._state.updateResources(), this._logsState.updateResources()]).then(() => {
+        const waitLang = langReady ? Promise.race([langReady, new Promise((resolve) => {
+            const tm = setTimeout(resolve, LANG_INIT_WAIT_MS);
+            if (tm.unref) {
+                tm.unref();
+            }
+        })]) : Promise.resolve();
+        return Promise.all([this._state.updateResources(), this._logsState.updateResources(), waitLang]).then(() => {
             logger.info(`page ready: ${names.length} components found`);
+            this._rhmiReady = true;
             this._render();
             this._renderLogs();
         });
@@ -328,7 +344,7 @@ class WazeClusterApp extends OnlineApp {
         logger.info(`languages: en ${i18n.codes().join(' ')}`);
         const [iface, instance] = HMI_CONTEXT;
         let proxy;
-        Promise.resolve()
+        return Promise.resolve()
             .then(() => someipBuilders.buildTypedProxy(iface, instance))
             .then((p) => { proxy = p; return proxy.init(); })
             .then(() => proxy.waitUntilAvailable())
@@ -341,8 +357,10 @@ class WazeClusterApp extends OnlineApp {
     _displayLanguage(value) {
         if (i18n.setHmiLanguage(value)) {
             logger.info(`display language ${value}: ${i18n.language()}`);
-            this._render();
-            this._renderLogs();
+            if (this._rhmiReady) {
+                this._render();
+                this._renderLogs();
+            }
         }
     }
 
@@ -424,6 +442,7 @@ class WazeClusterApp extends OnlineApp {
         if (page === 'logs') {
             if (visible) {
                 this._logs.open();
+                this._renderLogs();
             } else {
                 this._logs.close();
             }
@@ -431,9 +450,12 @@ class WazeClusterApp extends OnlineApp {
         clearTimeout(this._hideTimer);
         this._hideTimer = null;
         if (visible) {
+            const wasVisible = this._visible;
             this._sawForeground = true;
             this._setVisible(true);
-            this._profiles.load();
+            if (this._control.connectedPatch() && !this._profiles.loading() && (page === 'main' || !wasVisible)) {
+                this._profiles.load();
+            }
         } else if (!this._pages.main && !this._pages.logs) {
             this._hideTimer = setTimeout(() => {
                 this._hideTimer = null;
@@ -460,6 +482,7 @@ class WazeClusterApp extends OnlineApp {
             if (this._shownPage === 'logs') {
                 this._pages.logs = true;
                 this._logs.open();
+                this._renderLogs();
             }
         } else {
             this._control.close();
@@ -613,7 +636,9 @@ class WazeClusterApp extends OnlineApp {
         this._setEnabled(LOGS_SAVE, this._logs.canSave());
         const rows = this._logs.rows();
         LOGS_ROW_NAMES.forEach((name, i) => this._write(name, oneRow(rows[i])));
-        this._showQr(this._logs.url());
+        if (this._pages.logs) {
+            this._showQr(this._logs.url());
+        }
     }
 
     /* Writes url's QR code (none: a blank square) as a new file and shows it,
@@ -635,7 +660,7 @@ class WazeClusterApp extends OnlineApp {
             }
             fs.chmodSync(QR_DIR, 0o755);
             const file = path.join(QR_DIR, `qr_${Date.now()}.png`);
-            fs.writeFileSync(file, qrPng(url).png);
+            fs.writeFileSync(file, getQrPng()(url).png);
             fs.chmodSync(file, 0o644);
             const bundle = rhmi.getResourceBundle();
             const old = this._qr.file;

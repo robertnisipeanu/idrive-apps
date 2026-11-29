@@ -339,6 +339,9 @@ function copyLocalInputs(c, exportDir) {
  * package carries it (mgu-app.json "tree" too). */
 function stageTree(c, exportDir) {
     const staged = `${c.id}@${c.version}`;
+    if (c.tree === staged) {
+        return;
+    }
     fs.renameSync(path.join(exportDir, c.dir, c.tree), path.join(exportDir, c.dir, staged));
     if (c.manifest) {
         const file = path.join(exportDir, c.dir, 'mgu-app.json');
@@ -346,6 +349,25 @@ function stageTree(c, exportDir) {
         m.tree = staged;
         fs.writeFileSync(file, JSON.stringify(m, null, 2) + '\n');
     }
+}
+
+/* An app's shipped files in the build export (its staged tree named as the
+ * package carries it), by path: their sha256. */
+function shippedFiles(c, exportDir) {
+    const out = new Map();
+    const walk = (rel) => {
+        const p = path.join(exportDir, rel);
+        if (!fs.existsSync(p)) {
+            return;
+        }
+        if (isDir(p)) {
+            fs.readdirSync(p).forEach((n) => walk(`${rel}/${n}`));
+        } else {
+            out.set(rel, sha256(p));
+        }
+    };
+    c.shipped.map((rel) => rel.replace(`${c.dir}/${c.tree}`, `${c.dir}/${c.id}@${c.version}`)).forEach(walk);
+    return out;
 }
 
 function buildOne(c, exportDir) {
@@ -366,11 +388,18 @@ function buildIn(c, exportDir, env) {
     if (c.kind === 'app') {
         copyLocalInputs(c, exportDir);
         stageTree(c, exportDir);
+        const before = shippedFiles(c, exportDir);
         const r = cp.spawnSync(c.release.build, { cwd: path.join(exportDir, c.dir), env, shell: true,
             stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 << 20 });
         if (r.status !== 0) {
             process.stderr.write(String(r.stdout).slice(-4000) + String(r.stderr).slice(-4000));
             throw new Error(`${c.id}: build "${c.release.build}" failed (${r.error ? r.error.message : r.signal || `exit ${r.status}`})`);
+        }
+        const after = shippedFiles(c, exportDir);
+        const changed = [...new Set([...before.keys(), ...after.keys()])].filter((f) => before.get(f) !== after.get(f));
+        if (changed.length) {
+            throw new Error(`${c.id}: the build wrote ${changed.slice(0, 5).join(', ')}${changed.length > 5 ? ', …' : ''}: ` +
+                'build it in the repository and commit what it writes');
         }
         artifact = path.join(exportDir, c.artifact);
     } else {

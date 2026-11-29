@@ -61,10 +61,16 @@ private:
     /* One axis: for each output index, its first source index and weights
      * (sum kOne) over the source pixels its span covers. */
     struct Axis {
+        uint32_t src_len = 0;
+        uint32_t max_k = 1;
+        uint32_t ring_h = 1;
+        uint32_t tap_stride = 0;
+        uint32_t simd_end = 0;
         std::vector<uint32_t> first;
         std::vector<uint32_t> count;
         std::vector<uint16_t> weight;   /* concatenated, count[i] per output */
         std::vector<uint32_t> offset;   /* into weight */
+        std::vector<int16_t> wt_pad;    /* dst * tap_stride zero-padded weights for horizontal SIMD */
         void build(uint32_t src, uint32_t dst);
     };
     void plane(const uint8_t *src, uint32_t sp, uint32_t sh, uint8_t *dst, uint32_t dp, const Axis &x, const Axis &y);
@@ -77,9 +83,10 @@ private:
     uint32_t w_ = 0, h_ = 0, dw_ = 0, dh_ = 0;
     uint32_t crop_x_ = 0, crop_y_ = 0, crop_w_ = 0, crop_h_ = 0;   /* the part scaled; all of it without a crop */
     unsigned bits_ = 0;
+    uint8_t rlut_[256] = {};
     Axis yx_, yy_, cx_, cy_;
     std::vector<uint16_t> rows_;   /* ring buffer of horizontal-pass rows, scaled 256 */
-    std::vector<uint32_t> acc_;    /* one output row's vertical sums */
+    std::vector<uint32_t> acc_;    /* one output row's vertical sums (scalar fallback) */
     uint32_t radius_ = 0;
     bool black_bg_ = false;
     int bg_ = -1;   /* the background's Y, x 16 (smoothed) */

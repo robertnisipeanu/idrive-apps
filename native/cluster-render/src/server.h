@@ -50,10 +50,15 @@ public:
     /* Stable state signature of status_text() (no ticking ages or routine
      * periodic counts), used to avoid rewriting status.txt when unchanged. */
     std::string status_key(int64_t now_ms) const;
+    uint64_t status_generation() const { return status_gen_; }
     /* Where the scene files clients name may come from (scene_file.h). */
     void set_scene_files(const SceneFiles &where) { scene_files_ = where; }
     /* The drop-ins' lines for the status (ServiceConfig::drop_ins). */
-    void set_drop_ins(const std::vector<std::string> &lines) { drop_ins_ = lines; }
+    void set_drop_ins(const std::vector<std::string> &lines)
+    {
+        drop_ins_ = lines;
+        status_gen_++;
+    }
     /* The remembered ceiling's line for the status (CeilingMemory). */
     std::function<std::string()> ceiling_text;
 
@@ -64,6 +69,7 @@ private:
         std::string app;
         RecvBuffer in;
         std::string out;
+        size_t out_off = 0;
         std::map<uint32_t, uint32_t> refs;            /* the client's ref -> layer or scene content id */
         std::map<uint32_t, uint32_t> assets;          /* the client's ref -> asset id */
         struct LayerSent {
@@ -102,9 +108,11 @@ private:
         std::map<uint32_t, Shm> shm;
     };
     /* A shared frame buffer for video layer ref, from the oldest descriptor
-     * c passed ("shm"); and its slot k as the layer's next frame ("slot"). */
+     * c passed ("shm"); and its slot k as the layer's next frame ("slot" or S). */
     void op_shm(Client &c, uint32_t ref, Layer *l, const cr::Json &j);
     void op_slot(Client &c, uint32_t ref, Layer *l, const cr::Json &j, int64_t now_ms);
+    void on_slot(Client &c, const char *body, size_t n, int64_t now_ms);
+    void handle_slot(Client &c, uint32_t ref, Layer *l, unsigned k, int64_t now_ms);
     static void unmap(Client::Shm *m);
 
     void accept_client(int64_t now_ms);
@@ -163,6 +171,7 @@ private:
     /* The others_fps requests as last logged (report()). */
     std::vector<Compositor::FpsRequest> fps_requests_last_;
     std::string fps_requests_;
+    uint64_t status_gen_ = 0;
 };
 
 }  // namespace crs

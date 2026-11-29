@@ -53,7 +53,8 @@ async function holder(lock, ms) {
 function done(c) { return new Promise((r) => { if (c.exitCode !== null || c.signalCode !== null) r(); else c.on('exit', () => r()); }); }
 
 test('a live other process holding the lock makes a save wait until it lets go', async () => {
-    const t = target(), logs = [], lock = t.state + '.lock';
+    const t = target(), logs = [], lock = t.stateLock;
+    assert.strictEqual(path.dirname(lock), path.dirname(t.pending), 'lock lives in shm tmpfs, not on /var/opt');
     const c = await holder(lock, 400);
     const t0 = Date.now();
     assert.strictEqual(rec(t, logs)._save({ fails: 1, unknown: 0, arm: null }), true);
@@ -63,11 +64,12 @@ test('a live other process holding the lock makes a save wait until it lets go',
     assert(!logs.some((l) => /taken over/.test(l)), logs.join('\n'));
     await turn();
     assert(!fs.existsSync(lock), 'released at the end of the turn');
+    assert(!fs.existsSync(t.state + '.lock'), 'no lock file created next to state on /var/opt');
     await done(c);
 });
 
 test('a dead holder\'s lock is taken at once, and released at the end of the turn', async () => {
-    const t = target(), logs = [], lock = t.state + '.lock';
+    const t = target(), logs = [], lock = t.stateLock;
     const gone = cp.spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' });
     fs.writeFileSync(lock, gone.stdout);
     const t0 = Date.now();
@@ -81,7 +83,7 @@ test('a dead holder\'s lock is taken at once, and released at the end of the tur
 });
 
 test('a lock held past the wait is taken over, with a line in the log', async () => {
-    const t = target(), logs = [], lock = t.state + '.lock';
+    const t = target(), logs = [], lock = t.stateLock;
     const c = await holder(lock, 0);
     try {
         const t0 = Date.now();
@@ -96,7 +98,7 @@ test('a lock held past the wait is taken over, with a line in the log', async ()
 });
 
 test('a blank lock left for over a second is taken over', async () => {
-    const t = target(), logs = [], lock = t.state + '.lock';
+    const t = target(), logs = [], lock = t.stateLock;
     fs.writeFileSync(lock, '');
     const old = new Date(Date.now() - 5000);
     fs.utimesSync(lock, old, old);
@@ -109,7 +111,7 @@ test('a blank lock left for over a second is taken over', async () => {
 });
 
 test('a read and its write in one turn hold the lock once; a later turn takes it again', async () => {
-    const t = target(), r = rec(t, []), lock = t.state + '.lock';
+    const t = target(), r = rec(t, []), lock = t.stateLock;
     const st = r._load();
     assert.strictEqual(fs.readFileSync(lock, 'utf8'), String(process.pid));
     st.fails = 4;
@@ -137,7 +139,7 @@ test('two processes saving at once lose no update', async () => {
     const codes = await Promise.all(kids.map((k) => new Promise((r) => { let err = ''; k.stderr.on('data', (d) => { err += d; }); k.on('exit', (code) => r([code, err])); })));
     codes.forEach((c) => assert.strictEqual(c[0], 0, c[1]));
     assert.strictEqual(JSON.parse(fs.readFileSync(t.state, 'utf8')).fails, 2 * N, 'every increment kept');
-    assert(!fs.existsSync(t.state + '.lock'), 'no lock left');
+    assert(!fs.existsSync(t.stateLock), 'no lock left');
 });
 
 (async () => {

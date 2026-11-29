@@ -114,6 +114,8 @@ var UNITS = ['waze-on-cluster.service', 'waze-on-cluster-patchd.service', 'waze-
     'aapd.service', 'recmgr.service', 'crashhandler.service'];
 /* units with no process of their own: only systemd's lines about them */
 var QUIET = ['waze-on-cluster.socket', 'waze-on-cluster-logs.socket', 'cluster-render.socket', 'waze-on-cluster-journal.timer'];
+var UNIT_SET = new Set(UNITS);
+var KNOWN_UNIT_SET = new Set(UNITS.concat(QUIET));
 
 /* journalctl's arguments: the units' own entries, systemd's, and the
  * kernel's. follow: null reads this boot so far and ends; a cursor (or ''
@@ -184,9 +186,19 @@ function format(entry, msg) {
     var unit = unitOf(entry);
     var head = unit ? unit + ' ' + text(entry.SYSLOG_IDENTIFIER || '?') + (entry._PID ? '[' + text(entry._PID) + ']' : '') + ':' :
         'kernel:';
-    var b = Buffer.from(isoUs(us) + ' ' + head + ' ' + msg, 'utf8');
-    if (b.length > LINE_MAX - 1) b = b.slice(0, LINE_MAX - 1);
-    return { us: us, line: Buffer.concat([b, Buffer.from('\n')]), tool: /^(waze-on-cluster|cluster-render)[.-]/.test(unit) };
+    var str = isoUs(us) + ' ' + head + ' ' + msg;
+    var len = Buffer.byteLength(str, 'utf8'), line;
+    if (len <= LINE_MAX - 1) {
+        line = Buffer.allocUnsafe(len + 1);
+        line.write(str, 0, len, 'utf8');
+        line[len] = 10;
+    } else {
+        var b = Buffer.from(str, 'utf8');
+        line = Buffer.allocUnsafe(LINE_MAX);
+        b.copy(line, 0, 0, LINE_MAX - 1);
+        line[LINE_MAX - 1] = 10;
+    }
+    return { us: us, line: line, tool: /^(waze-on-cluster|cluster-render)[.-]/.test(unit) };
 }
 
 function cmdline(msg) {
@@ -225,7 +237,7 @@ Filter.prototype.lines = function (entry) {
         return out;
     }
     var unit = unitOf(entry);
-    if (text(entry._PID) === '1' && UNITS.concat(QUIET).indexOf(unit) < 0) {
+    if (text(entry._PID) === '1' && !KNOWN_UNIT_SET.has(unit)) {
         if (SYSTEMD_KEEP.test(msg)) add(format(entry, msg));
         return out;
     }
@@ -384,7 +396,7 @@ var TRIGGER = {
 function trigger(entry) {
     var msg = text(entry.MESSAGE), unit = unitOf(entry);
     if (entry._TRANSPORT === 'kernel') return TRIGGER.kernel.test(msg) ? 'crash' : null;
-    if (UNITS.indexOf(unit) < 0) return null;
+    if (!UNIT_SET.has(unit)) return null;
     if (text(entry._PID) === '1') return TRIGGER.crash.test(msg) ? 'crash' : null;
     if (!/^(waze-on-cluster|cluster-render)[.-]/.test(unit)) return null;
     if (TRIGGER.incident.test(msg)) return 'incident';
@@ -559,7 +571,7 @@ LoadSampler.prototype.line = function () {
 
 function main() {
     var ring = new Ring(DIR), limit = { tool: new Limiter(RATE / 2), other: new Limiter(RATE / 2) }, filter = new Filter();
-    var pending = [], pendingBytes = 0, cursor = null, child = null, quitting = false, warned = '';
+    var pending = [], pendingBytes = 0, flushTimer = null, cursor = null, child = null, quitting = false, warned = '';
     var keepTimer = null, keepWhy = null, lastKeep = -Infinity;
     function warn(msg) { if (msg !== warned) { warned = msg; console.error('journal-keep: ' + msg); } }
     function mono() { var t = process.hrtime(); return t[0] * 1000 + t[1] / 1e6; }
@@ -590,7 +602,11 @@ function main() {
         if (!keepTimer) later(Math.max(KEEP_DELAY_MS, lastKeep + KEEP_GAP_MS - mono()));
     }
 
+    function scheduleFlush() {
+        if (!flushTimer && !quitting) flushTimer = setTimeout(function () { flushTimer = null; flush(); }, FLUSH_MS);
+    }
     function flush() {
+        if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
         ['tool', 'other'].forEach(function (k) {
             var s = limit[k].summary(Date.now() * 1000, k);
             if (s) pending.push(s);
@@ -605,12 +621,14 @@ function main() {
         if (entry.__CURSOR) cursor = String(entry.__CURSOR);
         var why = trigger(entry);
         if (why) want(why);
+        var dropped = false;
         filter.lines(entry).forEach(function (f) {
-            if (!limit[f.tool ? 'tool' : 'other'].take(f.line.length)) return;
+            if (!limit[f.tool ? 'tool' : 'other'].take(f.line.length)) { dropped = true; return; }
             pending.push(f.line);
             pendingBytes += f.line.length;
         });
         if (pendingBytes > PENDING_MAX) flush();
+        else if (pending.length || dropped) scheduleFlush();
     }
     /* This boot so far: the lines after the files' newest one, the newest
      * FILES * FILE_MAX bytes of them at most. A read that ends early still
@@ -666,14 +684,15 @@ function main() {
         child.stdout.setEncoding('utf8');
         child.stdout.on('data', function (d) {
             buf += d;
-            var i;
-            while ((i = buf.indexOf('\n')) >= 0) {
-                var line = buf.slice(0, i);
-                buf = buf.slice(i + 1);
+            var start = 0, i;
+            while ((i = buf.indexOf('\n', start)) >= 0) {
+                var line = buf.slice(start, i);
+                start = i + 1;
                 var entry = null;
                 try { entry = JSON.parse(line); } catch (e) { /* not an entry */ }
                 if (entry) onEntry(entry);
             }
+            if (start > 0) buf = start < buf.length ? buf.slice(start) : '';
             if (buf.length > 64 * LINE_MAX) buf = '';
         });
         child.stderr.setEncoding('utf8');
@@ -684,7 +703,6 @@ function main() {
             if (!quitting) ended(code === 0);
         });
     }
-    var timer = setInterval(flush, FLUSH_MS);
     /* the journal's stream gone (journald restarting) is no reason to stop */
     process.stdout.on('error', function () {});
     process.stderr.on('error', function () {});
@@ -698,7 +716,7 @@ function main() {
     try { sampler.line(); } catch (e) { warn('load line: ' + e.message); }
     function quit() {
         quitting = true;
-        clearInterval(timer);
+        if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
         clearInterval(loadTimer);
         if (keepTimer) clearTimeout(keepTimer);
         if (child) child.kill('SIGTERM');

@@ -99,6 +99,50 @@ void write_all(int fd, const char *p, size_t n)
     }
 }
 
+void append_scene_tokens(const std::vector<uint64_t> &scenes, std::vector<std::string> *out)
+{
+    char b[32];
+    for (uint64_t id : scenes) {
+        std::snprintf(b, sizeof b, "%llu", (unsigned long long)id);
+        out->push_back(b);
+        std::snprintf(b, sizeof b, "0x%llx", (unsigned long long)id);
+        std::string hex(b);
+        out->push_back(hex);
+        std::snprintf(b, sizeof b, "0x%08llx", (unsigned long long)id);
+        if (hex != b)
+            out->push_back(b);
+    }
+}
+
+bool interesting_with_tokens(const std::string &line, const std::vector<std::string> &tokens)
+{
+    if (line.find(" ramses.Periodic ") != std::string::npos)
+        return false;
+    if (line.find("ubscri") != std::string::npos || line.find("Ramses log levels") != std::string::npos ||
+        line.find("Dlt changed log level") != std::string::npos)
+        return true;
+    for (const std::string &tok : tokens)
+        if (has_word(line, tok))
+            return true;
+    return false;
+}
+
+bool is_periodic_raw(const char *s, size_t n)
+{
+    static const char kCtx[] = "ramses.Periodic";
+    static const size_t kCtxLen = sizeof kCtx - 1;
+    static const char kBar[] = " | ";
+    const char *end = s + n;
+    const char *bar = std::search(s, end, kBar, kBar + 3);
+    const char *p = std::search(s, bar, kCtx, kCtx + kCtxLen);
+    if (p == bar)
+        return false;
+    const bool before_ok = p > s && (p[-1] == ' ' || p[-1] == 'm');
+    const char *after = p + kCtxLen;
+    const bool after_ok = after < bar && (*after == ' ' || *after == '\x1b' || *after == '|');
+    return before_ok && after_ok;
+}
+
 }  // namespace
 
 std::string strip_colours(const char *s, size_t n)
@@ -196,24 +240,16 @@ bool console_interesting(const std::string &line, const std::vector<uint64_t> &s
 {
     /* Every 2 s the client's scenes and their flush statistics; their
      * states are in the subscription lines. */
-    if (line.find(" ramses.Periodic ") != std::string::npos)
-        return false;
-    if (line.find("ubscri") != std::string::npos || line.find("Ramses log levels") != std::string::npos ||
-        line.find("Dlt changed log level") != std::string::npos)
-        return true;
-    char b[32];
-    for (uint64_t id : scenes) {
-        std::snprintf(b, sizeof b, "%llu", (unsigned long long)id);
-        if (has_word(line, b))
-            return true;
-        std::snprintf(b, sizeof b, "0x%llx", (unsigned long long)id);
-        if (has_word(line, b))
-            return true;
-        std::snprintf(b, sizeof b, "0x%08llx", (unsigned long long)id);
-        if (has_word(line, b))
-            return true;
-    }
-    return false;
+    std::vector<std::string> tokens;
+    tokens.reserve(scenes.size() * 3);
+    append_scene_tokens(scenes, &tokens);
+    return interesting_with_tokens(line, tokens);
+}
+
+RamsesConsole::RamsesConsole(const std::vector<uint64_t> &scenes) : scenes_(scenes)
+{
+    scene_tokens_.reserve(scenes.size() * 3);
+    append_scene_tokens(scenes, &scene_tokens_);
 }
 
 RamsesConsole::~RamsesConsole()
@@ -261,6 +297,10 @@ bool RamsesConsole::start(std::string *err)
     close(p[1]);
     in_ = p[0];
     stopping_.store(false);
+    {
+        std::lock_guard<std::mutex> lock(stdout_mutex_);
+        stdout_restored_ = false;
+    }
     /* A pipe makes stdout fully buffered; a log line must reach the pipe
      * when it is written. */
     setvbuf(stdout, nullptr, _IOLBF, 0);
@@ -268,13 +308,21 @@ bool RamsesConsole::start(std::string *err)
     return true;
 }
 
+bool RamsesConsole::restore_stdout()
+{
+    std::lock_guard<std::mutex> lock(stdout_mutex_);
+    if (out_ < 0 || stdout_restored_)
+        return false;
+    stdout_restored_ = true;
+    std::fflush(stdout);
+    dup2(out_, 1);
+    return true;
+}
+
 void RamsesConsole::stop()
 {
     stopping_.store(true);
-    if (out_ >= 0) {
-        std::fflush(stdout);
-        dup2(out_, 1);
-    }
+    restore_stdout();
     if (stop_pipe_[1] >= 0) {
         const char c = 0;
         const ssize_t w = write(stop_pipe_[1], &c, 1);
@@ -305,9 +353,7 @@ void RamsesConsole::run()
             break;
         if (r < 0) {
             const int err = errno;
-            if (!stopping_.load()) {
-                std::fflush(stdout);
-                dup2(out_, 1);
+            if (!stopping_.load() && restore_stdout()) {
                 log_warn("ramses: console not readable (%s); stdout back on its own, renderer subscriptions no "
                          "longer observed",
                          std::strerror(err));
@@ -321,9 +367,7 @@ void RamsesConsole::run()
             /* Nobody would drain the pipe: RAMSES's writes would block once
              * it fills. */
             const int err = n < 0 ? errno : 0;
-            if (!stopping_.load()) {
-                std::fflush(stdout);
-                dup2(out_, 1);
+            if (!stopping_.load() && restore_stdout()) {
                 log_warn("ramses: console not readable (%s); stdout back on its own, renderer subscriptions no "
                          "longer observed",
                          err ? std::strerror(err) : "end of file");
@@ -351,6 +395,19 @@ void RamsesConsole::run()
 
 void RamsesConsole::feed(const char *s, size_t n, int64_t now_ms)
 {
+    if (is_periodic_raw(s, n)) {
+        static const std::string kPeriodic("ramses.Periodic");
+        std::lock_guard<std::mutex> lock(mutex_);
+        contexts_[contexts_.count(kPeriodic) || contexts_.size() < kMaxContexts ? kPeriodic : "other"]++;
+        lines_++;
+        last_ms_ = now_ms;
+        if (ramses_ms_ < 0 || now_ms - ramses_ms_ > kQuietMs) {
+            live_since_ = now_ms;
+            client_off_ = false;
+        }
+        ramses_ms_ = now_ms;
+        return;
+    }
     const std::string line = strip_colours(s, n);
     ConsoleEvent e;
     const bool event = parse_console_line(line, &e);
@@ -380,7 +437,7 @@ void RamsesConsole::feed(const char *s, size_t n, int64_t now_ms)
             live_since_ = now_ms;
         client_off_ = off;
     }
-    bool raw = console_interesting(line, scenes_);
+    bool raw = interesting_with_tokens(line, scene_tokens_);
     if (context != "ramses.Periodic" && first_ < kFirstLines) {
         first_++;
         raw = true;
@@ -449,6 +506,5 @@ std::string RamsesConsole::counts_text(int64_t now_ms) const
         s += (i ? ", " : "") + by[i].second + " " + std::to_string(by[i].first);
     return s + "), the last " + std::to_string((now_ms - last_ms_) / 1000) + " s ago";
 }
-
 
 }  // namespace crs

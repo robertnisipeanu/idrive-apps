@@ -806,6 +806,26 @@ async function main() {
         reuseSync.stop();
         ctrl.close();
     });
+
+    await check('background polling backs off when SessionManager has no user and resets on page load', async () => {
+        let count = 0;
+        const times = [];
+        const boSync = new ProfileSync({
+            readProfile: () => { count++; times.push(Date.now()); return Promise.reject(new Error('no profile id read')); },
+            patchPath: PSOCK, renderPath: RSOCK, pollMs: 25, readRetryMs: 10, log: quiet()
+        });
+        boSync.start();
+        await until('backed off to step 2', () => count >= 6, 2000);
+        /* Reads 0..2 are initial + 2 fast retries (10ms); read 3 after 25ms, read 4 after 125ms, read 5 after 750ms. */
+        const gapAfterUnreadable = times[5] - times[4];
+        assert(gapAfterUnreadable >= 400, `backed off to 30x pollMs (${gapAfterUnreadable} ms)`);
+        const beforeLoad = count;
+        const tLoad = Date.now();
+        boSync.load();
+        await until('load polls immediately', () => count > beforeLoad, 500);
+        assert(Date.now() - tLoad < 200, 'load reset backoff and polled immediately');
+        boSync.stop();
+    });
     await patch.close();
 
     await render.close();

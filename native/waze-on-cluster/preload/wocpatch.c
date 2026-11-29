@@ -120,14 +120,36 @@ struct image {
     int found;
 };
 
-static struct plan plan;
-static char why[256];
+struct page { uintptr_t at; int prot; };
 
-static void because(const char *fmt, ...) {
+/* One-time constructor workspace, mapped anonymously and unmapped on return
+ * so none of it stays resident in the target process's .bss. */
+struct scratch {
+    char text[PLAN_MAX];
+    struct plan plan;
+    char why[256];
+    struct page pages[PAGES_MAX];
+    char status_buf[4096];
+    char out[2048];
+    char line[512];
+};
+
+static void __attribute__((format(printf, 2, 3))) because(struct scratch *s, const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
-    vsnprintf(why, sizeof why, fmt, ap);
+    vsnprintf(s->why, sizeof s->why, fmt, ap);
     va_end(ap);
+}
+
+static size_t __attribute__((format(printf, 4, 5))) appendf(char *buf, size_t cap, size_t len, const char *fmt, ...) {
+    if (len >= cap - 1) return cap - 1;
+    va_list ap;
+    va_start(ap, fmt);
+    int r = vsnprintf(buf + len, cap - len, fmt, ap);
+    va_end(ap);
+    if (r < 0) return len;
+    if ((size_t)r >= cap - len) return cap - 1;
+    return len + (size_t)r;
 }
 
 /* The main program is the first object dl_iterate_phdr reports. */
@@ -203,73 +225,74 @@ static int is(const char *s, size_t len, const char *word) { return len == strle
  *                                                          absolute paths)
  *   end <edit count>
  * Any other line, kind or version refuses the plan. */
-static int parse_plan(const char *text, size_t size) {
+static int parse_plan(struct scratch *s, const char *text, size_t size) {
+    struct plan *pl = &s->plan;
     const char *at = text, *end = text + size;
     int lines = 0, ended = 0;
-    memset(&plan, 0, sizeof plan);
+    memset(pl, 0, sizeof *pl);
     while (at < end) {
         const char *nl = memchr(at, '\n', (size_t)(end - at));
-        if (!nl) { because("plan: last line not ended"); return -1; }
+        if (!nl) { because(s, "plan: last line not ended"); return -1; }
         const char *p = at;
         size_t l1 = 0, l2 = 0, l3 = 0, l4 = 0, l5 = 0;
         const char *k = field(&p, nl, &l1);
         at = nl + 1;
-        if (ended) { because("plan: lines after its end"); return -1; }
-        if (!k) { because("plan: empty line"); return -1; }
+        if (ended) { because(s, "plan: lines after its end"); return -1; }
+        if (!k) { because(s, "plan: empty line"); return -1; }
         if (lines++ == 0) {
             const char *v = field(&p, nl, &l2);
-            if (!is(k, l1, "wocplan") || !v || !is(v, l2, "1") || field(&p, nl, &l3)) { because("plan: not a version 1 plan"); return -1; }
+            if (!is(k, l1, "wocplan") || !v || !is(v, l2, "1") || field(&p, nl, &l3)) { because(s, "plan: not a version 1 plan"); return -1; }
         } else if (is(k, l1, "build-id")) {
             const char *v = field(&p, nl, &l2);
-            long n = v ? unhex(v, l2, plan.build_id, ID_MAX) : -1;
-            if (n <= 0 || field(&p, nl, &l3)) { because("plan: bad build-id"); return -1; }
-            plan.build_id_len = (size_t)n;
+            long n = v ? unhex(v, l2, pl->build_id, ID_MAX) : -1;
+            if (n <= 0 || field(&p, nl, &l3)) { because(s, "plan: bad build-id"); return -1; }
+            pl->build_id_len = (size_t)n;
         } else if (is(k, l1, "edit")) {
-            if (plan.n >= EDITS_MAX) { because("plan: more than %d edits", EDITS_MAX); return -1; }
-            struct edit *e = &plan.edits[plan.n];
+            if (pl->n >= EDITS_MAX) { because(s, "plan: more than %d edits", EDITS_MAX); return -1; }
+            struct edit *e = &pl->edits[pl->n];
             const char *nm = field(&p, nl, &l2), *va = field(&p, nl, &l3), *st = field(&p, nl, &l4), *pa = field(&p, nl, &l5);
             size_t l6 = 0;
-            if (!nm || !va || !st || !pa || field(&p, nl, &l6) || l2 >= NAME_MAX_) { because("plan: bad edit line %d", lines); return -1; }
+            if (!nm || !va || !st || !pa || field(&p, nl, &l6) || l2 >= NAME_MAX_) { because(s, "plan: bad edit line %d", lines); return -1; }
             memcpy(e->name, nm, l2);
             uintptr_t v = 0;
             for (size_t i = 0; i < l3; i++) {
                 int h = hexval((unsigned char)va[i]);
-                if (h < 0 || i >= 2 * sizeof v) { because("plan: bad address on line %d", lines); return -1; }
+                if (h < 0 || i >= 2 * sizeof v) { because(s, "plan: bad address on line %d", lines); return -1; }
                 v = v << 4 | (uintptr_t)h;
             }
             long ns = unhex(st, l4, e->stock, BYTES_MAX), np = unhex(pa, l5, e->patched, BYTES_MAX);
-            if (ns <= 0 || ns != np) { because("plan: bad bytes on line %d", lines); return -1; }
+            if (ns <= 0 || ns != np) { because(s, "plan: bad bytes on line %d", lines); return -1; }
             e->vaddr = v;
             e->len = (size_t)ns;
-            plan.n++;
+            pl->n++;
         } else if (is(k, l1, "redirect")) {
-            if (plan.nr >= REDIRECTS_MAX) { because("plan: more than %d redirects", REDIRECTS_MAX); return -1; }
-            struct redirect *r = &plan.redirects[plan.nr];
+            if (pl->nr >= REDIRECTS_MAX) { because(s, "plan: more than %d redirects", REDIRECTS_MAX); return -1; }
+            struct redirect *r = &pl->redirects[pl->nr];
             const char *from = field(&p, nl, &l2), *to = field(&p, nl, &l3);
             if (!from || !to || field(&p, nl, &l4) || l2 >= PATH_MAX_ || l3 >= PATH_MAX_ || from[0] != '/' || to[0] != '/' ||
                 memchr(from, 0, l2) || memchr(to, 0, l3)) {
-                because("plan: bad redirect line %d", lines);
+                because(s, "plan: bad redirect line %d", lines);
                 return -1;
             }
             memcpy(r->from, from, l2);
             memcpy(r->to, to, l3);
-            plan.nr++;
+            pl->nr++;
         } else if (is(k, l1, "end")) {
             const char *v = field(&p, nl, &l2);
             char num[16];
-            if (!v || l2 >= sizeof num || field(&p, nl, &l3)) { because("plan: bad end line"); return -1; }
+            if (!v || l2 >= sizeof num || field(&p, nl, &l3)) { because(s, "plan: bad end line"); return -1; }
             memcpy(num, v, l2);
             num[l2] = 0;
-            if (strtol(num, NULL, 10) != plan.n) { because("plan: %d edits, its end says %s", plan.n, num); return -1; }
+            if (strtol(num, NULL, 10) != pl->n) { because(s, "plan: %d edits, its end says %s", pl->n, num); return -1; }
             ended = 1;
         } else {
-            because("plan: unknown line kind on line %d", lines);
+            because(s, "plan: unknown line kind on line %d", lines);
             return -1;
         }
     }
-    if (!ended) { because("plan: no end line (cut short)"); return -1; }
-    if (!plan.build_id_len) { because("plan: no build-id"); return -1; }
-    if (!plan.n) { because("plan: no edits"); return -1; }
+    if (!ended) { because(s, "plan: no end line (cut short)"); return -1; }
+    if (!pl->build_id_len) { because(s, "plan: no build-id"); return -1; }
+    if (!pl->n) { because(s, "plan: no edits"); return -1; }
     return 0;
 }
 
@@ -290,12 +313,11 @@ static int read_file(const char *path, char *buf, size_t max, size_t *size) {
     return 0;
 }
 
-static int threads(void) {
-    static char buf[4096];
+static int threads(struct scratch *s) {
     size_t n;
-    if (read_file("/proc/self/status", buf, sizeof buf - 1, &n) < 0) return -1;
-    buf[n] = 0;
-    char *t = strstr(buf, "\nThreads:");
+    if (read_file("/proc/self/status", s->status_buf, sizeof s->status_buf - 1, &n) < 0) return -1;
+    s->status_buf[n] = 0;
+    char *t = strstr(s->status_buf, "\nThreads:");
     return t ? atoi(t + 9) : -1;
 }
 
@@ -316,44 +338,49 @@ static void thread_names(char *out, size_t max) {
         comm[got] = 0;
         for (char *c = comm; *c; c++)
             if (!((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9') || *c == '_' || *c == '-')) *c = '_';
-        len += (size_t)snprintf(out + len, max - len, "%s%s", len ? "," : "", comm);
+        len = appendf(out, max, len, "%s%s", len ? "," : "", comm);
     }
     closedir(d);
 }
 
 /* Every region inside one file-backed PT_LOAD part, no two overlapping. */
-static int place(const struct image *img) {
-    for (int i = 0; i < plan.n; i++) {
-        struct edit *e = &plan.edits[i];
+static int place(struct scratch *s, const struct image *img) {
+    struct plan *pl = &s->plan;
+    for (int i = 0; i < pl->n; i++) {
+        struct edit *e = &pl->edits[i];
+        if (e->len > UINTPTR_MAX - e->vaddr) { because(s, "%s: address overflow", e->name); return -1; }
+        const uintptr_t e_end = e->vaddr + e->len;
         const ElfW(Phdr) *seg = NULL;
         for (int j = 0; j < img->phnum; j++) {
             const ElfW(Phdr) *p = &img->phdr[j];
-            if (p->p_type == PT_LOAD && e->vaddr >= p->p_vaddr && e->vaddr + e->len <= p->p_vaddr + p->p_filesz) { seg = p; break; }
+            if (p->p_type == PT_LOAD && e->vaddr >= p->p_vaddr && e->vaddr - p->p_vaddr <= p->p_filesz &&
+                e->len <= p->p_filesz - (e->vaddr - p->p_vaddr)) { seg = p; break; }
         }
-        if (!seg) { because("%s: 0x%lx is not in a loaded part of the program", e->name, (unsigned long)e->vaddr); return -1; }
+        if (!seg) { because(s, "%s: 0x%lx is not in a loaded part of the program", e->name, (unsigned long)e->vaddr); return -1; }
         for (int j = 0; j < img->phnum; j++) {
             const ElfW(Phdr) *p = &img->phdr[j];
-            if (p->p_type == PT_GNU_RELRO && e->vaddr < p->p_vaddr + p->p_memsz && p->p_vaddr < e->vaddr + e->len) {
-                because("%s: 0x%lx is in the relocated read-only data", e->name, (unsigned long)e->vaddr);
-                return -1;
+            if (p->p_type == PT_GNU_RELRO) {
+                const uintptr_t p_end = p->p_memsz <= UINTPTR_MAX - p->p_vaddr ? p->p_vaddr + p->p_memsz : UINTPTR_MAX;
+                if (e->vaddr < p_end && p->p_vaddr < e_end) {
+                    because(s, "%s: 0x%lx is in the relocated read-only data", e->name, (unsigned long)e->vaddr);
+                    return -1;
+                }
             }
         }
         e->at = (unsigned char *)(img->base + e->vaddr);
         e->prot = (seg->p_flags & PF_R ? PROT_READ : 0) | (seg->p_flags & PF_W ? PROT_WRITE : 0) | (seg->p_flags & PF_X ? PROT_EXEC : 0);
         for (int k = 0; k < i; k++) {
-            const struct edit *o = &plan.edits[k];
-            if (e->vaddr < o->vaddr + o->len && o->vaddr < e->vaddr + e->len) { because("%s overlaps %s", e->name, o->name); return -1; }
+            const struct edit *o = &pl->edits[k];
+            if (e->vaddr < o->vaddr + o->len && o->vaddr < e_end) { because(s, "%s overlaps %s", e->name, o->name); return -1; }
         }
     }
     return 0;
 }
 
-struct page { uintptr_t at; int prot; };
-
-static int pages_of(struct page *pages, long psz) {
+static int pages_of(const struct plan *pl, struct page *pages, long psz) {
     int n = 0;
-    for (int i = 0; i < plan.n; i++) {
-        const struct edit *e = &plan.edits[i];
+    for (int i = 0; i < pl->n; i++) {
+        const struct edit *e = &pl->edits[i];
         uintptr_t first = (uintptr_t)e->at & ~(uintptr_t)(psz - 1), last = ((uintptr_t)e->at + e->len - 1) & ~(uintptr_t)(psz - 1);
         for (uintptr_t pg = first; pg <= last; pg += (uintptr_t)psz) {
             int seen = 0;
@@ -368,25 +395,26 @@ static int pages_of(struct page *pages, long psz) {
     return n;
 }
 
-static void put_stock(int upto) {
-    for (int i = 0; i < upto; i++) memcpy(plan.edits[i].at, plan.edits[i].stock, plan.edits[i].len);
+static void put_stock(const struct plan *pl, int upto) {
+    for (int i = 0; i < upto; i++) memcpy(pl->edits[i].at, pl->edits[i].stock, pl->edits[i].len);
 }
 
 /* All or nothing. 0 when applied. */
-static int apply(void) {
-    static struct page pages[PAGES_MAX];
+static int apply(struct scratch *s) {
+    struct plan *pl = &s->plan;
+    struct page *pages = s->pages;
     long psz = sysconf(_SC_PAGESIZE);
-    if (psz <= 0) { because("no page size"); return -1; }
-    for (int i = 0; i < plan.n; i++) {
-        const struct edit *e = &plan.edits[i];
+    if (psz <= 0) { because(s, "no page size"); return -1; }
+    for (int i = 0; i < pl->n; i++) {
+        const struct edit *e = &pl->edits[i];
         if (memcmp(e->at, e->stock, e->len) != 0) {
-            because("%s at 0x%lx does not read as the plan's stock bytes%s", e->name, (unsigned long)e->vaddr,
+            because(s, "%s at 0x%lx does not read as the plan's stock bytes%s", e->name, (unsigned long)e->vaddr,
                     memcmp(e->at, e->patched, e->len) == 0 ? " (it reads patched: a patched file on disk?)" : "");
             return -1;
         }
     }
-    int n = pages_of(pages, psz);
-    if (n < 0) { because("edit pages: too many, or one in two segments"); return -1; }
+    int n = pages_of(pl, pages, psz);
+    if (n < 0) { because(s, "edit pages: too many, or one in two segments"); return -1; }
     int opened = 0;
     for (; opened < n; opened++) {
         if (mprotect((void *)pages[opened].at, (size_t)psz, PROT_READ | PROT_WRITE | (pages[opened].prot & PROT_EXEC)) != 0) break;
@@ -399,13 +427,13 @@ static int apply(void) {
                 (void)!write(2, msg, sizeof msg - 1);
                 abort();
             }
-        because("mprotect writable: %s", strerror(err));
+        because(s, "mprotect writable: %s", strerror(err));
         return -1;
     }
-    for (int i = 0; i < plan.n; i++) memcpy(plan.edits[i].at, plan.edits[i].patched, plan.edits[i].len);
+    for (int i = 0; i < pl->n; i++) memcpy(pl->edits[i].at, pl->edits[i].patched, pl->edits[i].len);
     const char *bad = NULL;
-    for (int i = 0; i < plan.n; i++) if (memcmp(plan.edits[i].at, plan.edits[i].patched, plan.edits[i].len) != 0) { bad = "the written bytes did not read back"; break; }
-    if (bad) put_stock(plan.n);
+    for (int i = 0; i < pl->n; i++) if (memcmp(pl->edits[i].at, pl->edits[i].patched, pl->edits[i].len) != 0) { bad = "the written bytes did not read back"; break; }
+    if (bad) put_stock(pl, pl->n);
     int failed = 0;
     for (int k = 0; k < n; k++) if (mprotect((void *)pages[k].at, (size_t)psz, pages[k].prot) != 0) failed++;
     if (failed) {
@@ -419,7 +447,7 @@ static int apply(void) {
                 (void)!write(2, msg, sizeof msg - 1);
                 abort();
             }
-        put_stock(plan.n);
+        put_stock(pl, pl->n);
         for (int k = 0; k < n; k++)
             if (mprotect((void *)pages[k].at, (size_t)psz, pages[k].prot) != 0) {
                 (void)!write(2, msg, sizeof msg - 1);
@@ -427,32 +455,32 @@ static int apply(void) {
             }
         bad = "mprotect: a page did not take its protection back; the stock bytes are back";
     }
-    if (bad) { because("%s", bad); return -1; }
+    if (bad) { because(s, "%s", bad); return -1; }
     return 0;
 }
 
-static void report(int applied) {
-    char out[2048], names[160];
+static void report(struct scratch *s, int applied) {
+    char names[160];
     thread_names(names, sizeof names);
-    int len = snprintf(out, sizeof out, "{\"v\":1,\"pid\":%ld,\"applied\":%s,\"threads\":%d,\"others\":\"%s\",\"edits\":[", (long)getpid(), applied ? "true" : "false",
-                       threads(), names);
-    for (int i = 0; applied && i < plan.n && len < (int)sizeof out - 64; i++)
-        len += snprintf(out + len, sizeof out - (size_t)len, "%s\"%s\"", i ? "," : "", plan.edits[i].name);
-    len += snprintf(out + len, sizeof out - (size_t)len, "],\"why\":\"");
-    for (const char *c = applied ? "" : why; *c && len < (int)sizeof out - 4; c++) {
-        if (*c == '"' || *c == '\\') out[len++] = '\\';
-        out[len++] = (unsigned char)*c < 0x20 ? ' ' : *c;
+    size_t len = 0;
+    len = appendf(s->out, sizeof s->out, len, "{\"v\":1,\"pid\":%ld,\"applied\":%s,\"threads\":%d,\"others\":\"%s\",\"edits\":[",
+                  (long)getpid(), applied ? "true" : "false", threads(s), names);
+    for (int i = 0; applied && i < s->plan.n && len < sizeof s->out - 64; i++)
+        len = appendf(s->out, sizeof s->out, len, "%s\"%s\"", i ? "," : "", s->plan.edits[i].name);
+    len = appendf(s->out, sizeof s->out, len, "],\"why\":\"");
+    for (const char *c = applied ? "" : s->why; *c && len + 5 < sizeof s->out; c++) {
+        if (*c == '"' || *c == '\\') s->out[len++] = '\\';
+        s->out[len++] = (unsigned char)*c < 0x20 ? ' ' : *c;
     }
-    len += snprintf(out + len, sizeof out - (size_t)len, "\"}\n");
+    len = appendf(s->out, sizeof s->out, len, "\"}\n");
     const char *path = getenv("WOC_PATCH_RESULT");
     if (path) {
         int fd = open(path, O_WRONLY | O_TRUNC | O_CLOEXEC | O_NOFOLLOW);
-        if (fd >= 0) { (void)!write(fd, out, (size_t)len); close(fd); }
+        if (fd >= 0) { (void)!write(fd, s->out, len); close(fd); }
     }
-    char line[512];
-    int l = applied ? snprintf(line, sizeof line, "wocpatch: applied %d edits in memory\n", plan.n)
-                    : snprintf(line, sizeof line, "wocpatch: not applied, the program runs as it ships: %s\n", why);
-    if (l > 0) (void)!write(2, line, (size_t)(l < (int)sizeof line ? l : (int)sizeof line - 1));
+    int l = applied ? snprintf(s->line, sizeof s->line, "wocpatch: applied %d edits in memory\n", s->plan.n)
+                    : snprintf(s->line, sizeof s->line, "wocpatch: not applied, the program runs as it ships: %s\n", s->why);
+    if (l > 0) (void)!write(2, s->line, (size_t)(l < (int)sizeof s->line ? l : (int)sizeof s->line - 1));
 }
 
 /* ---- the redirects ------------------------------------------------------ */
@@ -547,38 +575,47 @@ INTERPOSERS(DEFINE)
 static void resolve_all(void) { INTERPOSERS(RESOLVE) }
 
 __attribute__((constructor)) static void wocpatch_init(void) {
-    static char text[PLAN_MAX];
     resolve_all();
     const char *path = getenv("WOC_PATCH_PLAN");
     if (!path) return;
     struct image img = { 0 };
     dl_iterate_phdr(first_object, &img);
     if (!img.found) return;
+    struct scratch *s = mmap(NULL, sizeof *s, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (s == MAP_FAILED) {
+        static const char msg[] = "wocpatch: not applied: cannot map scratch buffer\n";
+        (void)!write(2, msg, sizeof msg - 1);
+        return;
+    }
     const unsigned char *id;
     size_t idlen;
     size_t size;
+    int applied = 0;
     /* A plan that cannot be read names no program: the line goes to
      * stderr, and the result file, which may be another process's, stays
      * as it is. Not the plan's program: nothing, not even a result. */
-    if (read_file(path, text, sizeof text, &size) < 0) {
-        static char line[400];
-        int l = snprintf(line, sizeof line, "wocpatch: not applied: plan %s: %s\n", path, strerror(errno));
-        if (l > 0) (void)!write(2, line, (size_t)(l < (int)sizeof line ? l : (int)sizeof line - 1));
-        return;
+    if (read_file(path, s->text, sizeof s->text, &size) < 0) {
+        int l = snprintf(s->line, sizeof s->line, "wocpatch: not applied: plan %s: %s\n", path, strerror(errno));
+        if (l > 0) (void)!write(2, s->line, (size_t)(l < (int)sizeof s->line ? l : (int)sizeof s->line - 1));
+    } else if (parse_plan(s, s->text, size) < 0) {
+        int l = snprintf(s->line, sizeof s->line, "wocpatch: not applied: %s\n", s->why);
+        if (l > 0) (void)!write(2, s->line, (size_t)(l < (int)sizeof s->line ? l : (int)sizeof s->line - 1));
+    } else if (build_id(&img, &id, &idlen) == 0 && idlen == s->plan.build_id_len &&
+               memcmp(id, s->plan.build_id, idlen) == 0) {
+        if (place(s, &img) < 0 || apply(s) < 0) {
+            report(s, 0);
+        } else {
+            memcpy(active, s->plan.redirects, sizeof active);
+            __atomic_store_n(&nactive, s->plan.nr, __ATOMIC_RELEASE);
+            report(s, 1);
+            applied = 1;
+        }
     }
-    if (parse_plan(text, size) < 0) {
-        static char line[400];
-        int l = snprintf(line, sizeof line, "wocpatch: not applied: %s\n", why);
-        if (l > 0) (void)!write(2, line, (size_t)(l < (int)sizeof line ? l : (int)sizeof line - 1));
-        return;
-    }
-    if (build_id(&img, &id, &idlen) < 0 || idlen != plan.build_id_len || memcmp(id, plan.build_id, idlen) != 0) return;
-    if (place(&img) < 0 || apply() < 0) { report(0); return; }
-    memcpy(active, plan.redirects, sizeof active);
-    __atomic_store_n(&nactive, plan.nr, __ATOMIC_RELEASE);
-    report(1);
+    munmap(s, sizeof *s);
 #ifdef WOC_TEST_CRASH
     /* Test builds only (make test-preload): an armed start that crashes. */
-    abort();
+    if (applied) abort();
+#else
+    (void)applied;
 #endif
 }

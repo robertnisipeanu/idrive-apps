@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+The app opens faster and uses less background CPU and memory by preparing the Logs QR code only when Logs is opened and backing off driver-profile checks when no user is signed in.
+
 ## 0.6.19
 
 The app uses less background CPU and memory, loads translations only for the active language, and generates the Logs QR code faster.

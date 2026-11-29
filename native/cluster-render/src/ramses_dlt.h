@@ -36,7 +36,8 @@ extern "C" {
 typedef void (*DltLevelChanged)(char context_id[4], uint8_t log_level, uint8_t trace_status);
 /* libdlt's function, as libramses calls it: handle is a DltContext, whose
  * first member is its 4-byte context id. */
-int dlt_register_log_level_changed_callback(void *handle, DltLevelChanged callback);
+__attribute__((visibility("default"), used)) int dlt_register_log_level_changed_callback(void *handle,
+                                                                                         DltLevelChanged callback);
 }
 
 namespace crs {

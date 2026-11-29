@@ -168,6 +168,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/build-image
       - run: make -C native/waze-on-cluster test-x86
+      - run: make -C native/waze-on-cluster test-preload
 
   # release.js check across two runners: two clean builds of each changed
   # component, compared byte for byte by the release job

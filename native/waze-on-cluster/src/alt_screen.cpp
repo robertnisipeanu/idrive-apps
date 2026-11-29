@@ -13,14 +13,28 @@ namespace {
 /* sl local_address rem_address st tx:rx tr:when retrnsmt uid ... */
 bool alt_screen_line(const char *line, uint16_t port, uint32_t uid)
 {
-    char local[64], st[8];
+    if (!std::strstr(line, " 01 "))
+        return false;
+    const char *p = line;
+    while (*p == ' ' || *p == '\t')
+        p++;
+    while (*p && *p != ' ' && *p != '\t')
+        p++;
+    while (*p == ' ' || *p == '\t')
+        p++;
+    const char *colon = nullptr;
+    while (*p && *p != ' ' && *p != '\t') {
+        if (*p == ':')
+            colon = p;
+        p++;
+    }
+    if (!colon || colon + 1 >= p || std::strtoul(colon + 1, nullptr, 16) != port)
+        return false;
+    char st[8];
     unsigned long owner = 0;
-    if (std::sscanf(line, " %*s %63s %*s %7s %*s %*s %*s %lu", local, st, &owner) != 3)
+    if (std::sscanf(p, " %*s %7s %*s %*s %*s %lu", st, &owner) != 2)
         return false;
-    if (st[0] != '0' || st[1] != '1' || st[2] != '\0' || owner != uid)
-        return false;
-    const char *colon = std::strrchr(local, ':');
-    return colon && std::strtoul(colon + 1, nullptr, 16) == port;
+    return st[0] == '0' && st[1] == '1' && st[2] == '\0' && owner == uid;
 }
 
 }  // namespace

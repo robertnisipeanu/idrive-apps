@@ -175,7 +175,11 @@ void Client::start() {
 }
 
 void Client::stop() {
-    if (!running_.exchange(false)) return;
+    {
+        std::lock_guard<std::mutex> l(stopMutex_);
+        if (!running_.exchange(false)) return;
+    }
+    stopCv_.notify_all();
     heartbeat_.join();
     app_->unsubscribe(kService, kInstance, kEventgroup);
     for (vsomeip::event_t e :
@@ -208,8 +212,7 @@ void Client::unfetch(const ContentId2 &c) {
 
 void Client::requestSlotStatus() { send(kReqSlotStatusUpdate, {}, false); }
 
-void Client::send(vsomeip::method_t method, const std::vector<uint8_t> &payload,
-                  bool expectReply) {
+void Client::send(vsomeip::method_t method, const uint8_t *data, size_t len, bool expectReply) {
     auto rt = vsomeip::runtime::get();
     std::shared_ptr<vsomeip::message> m = rt->create_request(true);
     m->set_service(kService);
@@ -218,9 +221,14 @@ void Client::send(vsomeip::method_t method, const std::vector<uint8_t> &payload,
     m->set_interface_version(kMajor);
     if (!expectReply) m->set_message_type(vsomeip::message_type_e::MT_REQUEST_NO_RETURN);
     std::shared_ptr<vsomeip::payload> body = rt->create_payload();
-    body->set_data(payload);
+    body->set_data(data, static_cast<vsomeip::length_t>(len));
     m->set_payload(body);
     app_->send(m);
+}
+
+void Client::send(vsomeip::method_t method, const std::vector<uint8_t> &payload,
+                  bool expectReply) {
+    send(method, payload.data(), payload.size(), expectReply);
 }
 
 void Client::onAvailable(bool available) {
@@ -281,6 +289,9 @@ void Client::onMessage(const std::shared_ptr<vsomeip::message> &m) {
 // available, the counter counting up from 0, as HmiMain3D does.
 void Client::heartbeatLoop() {
     uint32_t counter = 0;
+    uint8_t buf[20];
+    for (int i = 0; i < 8; i++)
+        buf[i] = uint8_t(clientHandle_ >> (56 - 8 * i));
     while (running_) {
         if (available_) {
             bool request = false;
@@ -289,10 +300,17 @@ void Client::heartbeatLoop() {
                 request = !hb_.refused();
                 if (request) hb_.sent(steady_ms());
             }
-            send(kHeartbeat, wire::heartbeat(clientHandle_, counter++, monotonic_ns()), request);
+            const uint32_t c = counter++;
+            const uint64_t ts = monotonic_ns();
+            for (int i = 0; i < 4; i++)
+                buf[8 + i] = uint8_t(c >> (24 - 8 * i));
+            for (int i = 0; i < 8; i++)
+                buf[12 + i] = uint8_t(ts >> (56 - 8 * i));
+            send(kHeartbeat, buf, sizeof buf, request);
             if (request) checkHeartbeatSilence();
         }
-        std::this_thread::sleep_for(kHeartbeatPeriod);
+        std::unique_lock<std::mutex> l(stopMutex_);
+        stopCv_.wait_for(l, kHeartbeatPeriod, [this] { return !running_.load(); });
     }
 }
 

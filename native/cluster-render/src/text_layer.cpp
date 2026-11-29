@@ -36,7 +36,7 @@ varying vec2 v_uv;
 void main() {
     float s = texture2D(u_atlas, v_uv).r;
     float a = u_sdf > 0.0 ? clamp((s - 0.5) * u_sdf + 0.5, 0.0, 1.0) : s;
-    gl_FragColor = vec4(u_color.rgb * u_color.a, u_color.a) * a;
+    gl_FragColor = u_color * a;
 })";
 
 const char *const kTextVertexShader300 = R"(#version 300 es
@@ -60,7 +60,7 @@ out vec4 o_color;
 void main() {
     float s = texture(u_atlas, v_uv).r;
     float a = clamp((s - 0.5) / max(fwidth(s), 0.0001) + 0.5, 0.0, 1.0);
-    o_color = vec4(u_color.rgb * u_color.a, u_color.a) * a;
+    o_color = u_color * a;
 })";
 
 namespace {
@@ -162,6 +162,10 @@ bool parse_font(const std::string &glyphs, const std::string &kerning, uint32_t 
         g.left = (int16_t)v[4];
         g.top = (int16_t)v[5];
         g.advance = (uint16_t)v[6];
+        if (code < 128) {
+            f.ascii[code] = g;
+            f.has_ascii[code] = 1;
+        }
         return true;
     });
     if (!good) {
@@ -194,6 +198,7 @@ bool parse_font(const std::string &glyphs, const std::string &kerning, uint32_t 
         *err = why;
         return false;
     }
+    f.ascii_built = true;
     *out = std::move(f);
     return true;
 }
@@ -216,37 +221,41 @@ bool decode_utf8(const std::string &s, std::vector<uint32_t> *out)
     return true;
 }
 
-std::vector<GlyphQuad> lay_out(const Font &f, const std::vector<uint32_t> &cps, const TextStyle &st, uint32_t w,
-                               uint32_t h, float *width)
+namespace {
+
+void lay_out_into(const Font &f, const std::vector<uint32_t> &cps, const TextStyle &st, uint32_t w, uint32_t h,
+                  std::vector<GlyphQuad> *raw, std::vector<GlyphQuad> *kept, float *width)
 {
-    std::vector<GlyphQuad> out;
+    raw->clear();
+    kept->clear();
     const float size = st.size > 0 ? st.size : (float)h;
     const float s = f.line ? size / (float)f.line : 0;
+    const float inv_aw = f.aw ? 1.0f / (float)f.aw : 0.0f;
+    const float inv_ah = f.ah ? 1.0f / (float)f.ah : 0.0f;
+    const bool has_kerning = !f.kerning.empty();
     float pen = 0;
-    const FontGlyph *space = nullptr;
-    auto sp = f.glyphs.find(32);
-    if (sp != f.glyphs.end())
-        space = &sp->second;
+    const FontGlyph *space = f.find_glyph(32);
     for (size_t i = 0; i < cps.size(); i++) {
         if (i) {
-            auto k = f.kerning.find((uint64_t)cps[i - 1] << 32 | cps[i]);
-            if (k != f.kerning.end())
-                pen += (float)k->second * s;
+            if (has_kerning) {
+                auto k = f.kerning.find((uint64_t)cps[i - 1] << 32 | cps[i]);
+                if (k != f.kerning.end())
+                    pen += (float)k->second * s;
+            }
             pen += st.spacing;
         }
-        auto it = f.glyphs.find(cps[i]);
-        const FontGlyph *g = it == f.glyphs.end() ? nullptr : &it->second;
+        const FontGlyph *g = f.find_glyph(cps[i]);
         if (g && g->w && g->h) {
             GlyphQuad q;
             q.x0 = std::floor(pen + (float)g->left * s + 0.5f);
             q.y0 = std::floor((float)g->top * s + 0.5f);
             q.x1 = q.x0 + (float)g->w * s;
             q.y1 = q.y0 + (float)g->h * s;
-            q.u0 = (float)g->x / (float)f.aw;
-            q.v0 = (float)g->y / (float)f.ah;
-            q.u1 = (float)(g->x + g->w) / (float)f.aw;
-            q.v1 = (float)(g->y + g->h) / (float)f.ah;
-            out.push_back(q);
+            q.u0 = (float)g->x * inv_aw;
+            q.v0 = (float)g->y * inv_ah;
+            q.u1 = (float)(g->x + g->w) * inv_aw;
+            q.v1 = (float)(g->y + g->h) * inv_ah;
+            raw->push_back(q);
         }
         if (g)
             pen += (float)g->advance * s;
@@ -258,9 +267,8 @@ std::vector<GlyphQuad> lay_out(const Font &f, const std::vector<uint32_t> &cps, 
     const float room = (float)w - pen;
     const float shift = st.align == TextAlign::Right ? std::floor(room + 0.5f)
                         : st.align == TextAlign::Center ? std::floor(room / 2 + 0.5f) : 0.0f;
-    std::vector<GlyphQuad> kept;
-    kept.reserve(out.size());
-    for (GlyphQuad q : out) {
+    kept->reserve(raw->size());
+    for (GlyphQuad q : *raw) {
         q.x0 += shift;
         q.x1 += shift;
         /* cut to the layer, the atlas box with it */
@@ -278,22 +286,39 @@ std::vector<GlyphQuad> lay_out(const Font &f, const std::vector<uint32_t> &cps, 
         c.u1 = q.u0 + (cx1 - q.x0) * du;
         c.v0 = q.v0 + (cy0 - q.y0) * dv;
         c.v1 = q.v0 + (cy1 - q.y0) * dv;
-        kept.push_back(c);
+        kept->push_back(c);
     }
+}
+
+void glyph_vertices_into(const GlyphQuad *qs, size_t n, uint32_t w, uint32_t h, std::vector<float> *v)
+{
+    v->resize(n * 16);
+    const float inv_w = w ? 1.0f / (float)w : 1.0f, inv_h = h ? 1.0f / (float)h : 1.0f;
+    float *o = v->data();
+    for (size_t i = 0; i < n; i++, o += 16) {
+        const GlyphQuad &q = qs[i];
+        const float x0 = q.x0 * inv_w, x1 = q.x1 * inv_w, top = 1.0f - q.y0 * inv_h, bottom = 1.0f - q.y1 * inv_h;
+        o[0] = x0;  o[1] = bottom; o[2] = q.u0;  o[3] = q.v1;
+        o[4] = x1;  o[5] = bottom; o[6] = q.u1;  o[7] = q.v1;
+        o[8] = x0;  o[9] = top;    o[10] = q.u0; o[11] = q.v0;
+        o[12] = x1; o[13] = top;   o[14] = q.u1; o[15] = q.v0;
+    }
+}
+
+}  // namespace
+
+std::vector<GlyphQuad> lay_out(const Font &f, const std::vector<uint32_t> &cps, const TextStyle &st, uint32_t w,
+                               uint32_t h, float *width)
+{
+    std::vector<GlyphQuad> raw, kept;
+    lay_out_into(f, cps, st, w, h, &raw, &kept, width);
     return kept;
 }
 
 std::vector<float> glyph_vertices(const std::vector<GlyphQuad> &qs, uint32_t w, uint32_t h)
 {
     std::vector<float> v;
-    v.reserve(qs.size() * 16);
-    const float fw = w ? (float)w : 1, fh = h ? (float)h : 1;
-    for (const GlyphQuad &q : qs) {
-        const float x0 = q.x0 / fw, x1 = q.x1 / fw, top = 1 - q.y0 / fh, bottom = 1 - q.y1 / fh;
-        const float corners[16] = {x0, bottom, q.u0, q.v1, x1, bottom, q.u1, q.v1,
-                                   x0, top,    q.u0, q.v0, x1, top,    q.u1, q.v0};
-        v.insert(v.end(), corners, corners + 16);
-    }
+    glyph_vertices_into(qs.data(), qs.size(), w, h, &v);
     return v;
 }
 
@@ -317,7 +342,9 @@ TextLayer::TextLayer(uint32_t id, int target, uint64_t seq, crk::UploadPacer &pa
 
 void TextLayer::colour()
 {
-    set_uniform("u_color", style_.color, 4);
+    const float a = style_.color[3];
+    const float premul[4] = {style_.color[0] * a, style_.color[1] * a, style_.color[2] * a, a};
+    set_uniform("u_color", premul, 4);
     sharpen();
 }
 
@@ -408,11 +435,10 @@ Stage TextLayer::stage(int64_t now_ms)
         return st;
     }
     const Rect r = drawn_params().rect;
-    const std::vector<GlyphQuad> all = lay_out(*font_, cps_, style_, r.w, r.h);
-    const uint32_t n = (uint32_t)std::min<size_t>(all.size(), capacity_);
-    std::vector<GlyphQuad> q(all.begin(), all.begin() + n);
-    const std::vector<float> v = glyph_vertices(q, r.w, r.h);
-    if (!g_->glyphs(quad_handle(), v.data(), n)) {
+    lay_out_into(*font_, cps_, style_, r.w, r.h, &raw_quads_, &laid_quads_, nullptr);
+    const uint32_t n = (uint32_t)std::min<size_t>(laid_quads_.size(), capacity_);
+    glyph_vertices_into(laid_quads_.data(), n, r.w, r.h, &verts_scratch_);
+    if (!g_->glyphs(quad_handle(), verts_scratch_.data(), n)) {
         /* Its quad hidden at once (stale_), its buffers maybe half
          * written; in error until the client changes it, so the target's
          * other layers flush on. drawn_ stays as the compositor arranged

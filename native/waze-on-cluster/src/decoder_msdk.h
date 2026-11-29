@@ -32,9 +32,9 @@
  *     process stops asking for GPU copy (UNVERIFIED that its VPP takes such
  *     a surface; if it does not, every VPP run fails until the next
  *     sequence, which starts without GPU copy).
- *   - A picture that VPP turns out equal, byte for byte, to the one before
- *     (its other surface) is not packed: it comes out with no atlas and
- *     `same` set. A still map whose phone repeats its picture costs no
+ *   - A picture that VPP turns out equal (after level_bits rounding) to the
+ *     one before (its other surface) is not packed: it comes out with no atlas
+ *     and `same` set. A still map whose phone repeats its picture costs no
  *     packing.
  * A frame fed without a picture (feed's picture false, to catch up with a
  * backlog) is decoded as every frame must be, for the frames that refer to
@@ -119,8 +119,8 @@ namespace woc {
 struct VideoFrame {
     uint32_t w, h;        /* the picture's size */
     uint16_t corrupted;   /* MSDK's mfxFrameData::Corrupted flags; 0: decoded whole */
-    /* The picture is the last one that came out with a picture (an atlas or
-     * same), byte for byte; atlas is null. */
+    /* The picture equals the last one that came out with a picture (an atlas
+     * or same) after level_bits rounding; atlas is null. */
     bool same;
     /* Its atlas, w x atlas_height(h) bytes, the decoder's buffer. The sink
      * may change it in place, or swap it for another buffer (the decoder

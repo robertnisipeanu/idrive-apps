@@ -219,6 +219,7 @@ void CeilingMemory::update(int64_t shown_ms, uint64_t removal_kb)
     if (removal_kb && (!removal_kb_ || removal_kb < removal_kb_)) {
         removal_kb_ = removal_kb;
         counted_ = true;
+        gen_++;
         const uint64_t was =
             rec_.ceiling_kb ? std::max(s_.floor_kb, std::min(rec_.ceiling_kb, s_.max_kb)) : s_.max_kb;
         const uint64_t to =
@@ -236,6 +237,7 @@ void CeilingMemory::update(int64_t shown_ms, uint64_t removal_kb)
     if (counted_ || removal_kb_ || shown_ms_ < kCleanShownMs)
         return;
     counted_ = true;
+    gen_++;
     if (probe_) {
         rec_.ceiling_kb = start_kb_ >= s_.max_kb ? 0 : start_kb_;
         rec_.clean = 0;

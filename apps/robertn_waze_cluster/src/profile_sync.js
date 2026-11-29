@@ -7,8 +7,8 @@
  * It reads the head unit's current user account
  * (de.bmw.infotainment.personalization.SessionManager, field
  * currentUserAccountReference, a getter), read-only, when the app starts,
- * every POLL_MS until SessionManager's currentUserOnChange subscription is
- * active (or as a fallback when subscribing fails or is unavailable), and
+ * every POLL_MS while a signed-in driver's currentUserOnChange subscription
+ * is inactive (backing off when no user is signed in or reads fail), and
  * READ_RETRY_MS after a read that failed until
  * UNREADABLE_READS in a row have; and it takes the account
  * SessionManager's currentUserOnChange event sends. A
@@ -55,6 +55,9 @@ const net = require('net');
 const { RENDER_PATH, PATCH_PATH, renderCommands } = require('./waze_cluster_control.js');
 
 const POLL_MS = 1000;
+/* Backoff multipliers over POLL_MS when no user is signed in or reads fail:
+ * 1 s -> 5 s -> 30 s. */
+const POLL_BACKOFF = [1, 5, 30];
 /* a read that failed: read again after this */
 const READ_RETRY_MS = 300;
 const READ_MS = 3000;
@@ -307,6 +310,7 @@ class ProfileSync extends EventEmitter {
         this._chain = Promise.resolve();
         this._timer = null;
         this._polling = false;
+        this._pollStep = 0;
         this._again = null;         /* a read asked for while one runs: whether to tell patchd */
         this._stopped = true;
         if (this._read && typeof this._read.watch === 'function') {
@@ -341,9 +345,22 @@ class ProfileSync extends EventEmitter {
             return;
         }
         if (!this._subscribed() || this._failed > 0) {
-            this._timer = setTimeout(() => this._poll(false), this._pollMs);
+            const backoff = this._failed > 0 || !this._confirmed;
+            let delay = backoff
+                ? this._pollMs * POLL_BACKOFF[Math.min(this._pollStep, POLL_BACKOFF.length - 1)]
+                : this._pollMs;
+            if (backoff && this._pollStep < POLL_BACKOFF.length - 1) {
+                this._pollStep++;
+            } else if (!backoff) {
+                this._pollStep = 0;
+            }
+            if (this._failed === 0 && this._retryAt > 0) {
+                delay = Math.min(delay, Math.max(0, this._retryAt - Date.now()));
+            }
+            this._timer = setTimeout(() => this._poll(false), delay);
             return;
         }
+        this._pollStep = 0;
         if (this._confirmed !== undefined && this.profile !== this._confirmed) {
             const delay = this._retryAt > Date.now() ? this._retryAt - Date.now() : this._pollMs;
             this._timer = setTimeout(() => {
@@ -360,6 +377,7 @@ class ProfileSync extends EventEmitter {
     start() {
         if (this._stopped && this._read) {
             this._stopped = false;
+            this._pollStep = 0;
             this._poll();
         }
     }
@@ -444,6 +462,7 @@ class ProfileSync extends EventEmitter {
         if (!this._stopped) {
             this._retryAt = 0;
             this._noAnswerMs = this._retryMs;
+            this._pollStep = 0;
             this._loadTries = 0;
             if (!this._loading) {
                 this._loading = true;
@@ -509,6 +528,7 @@ class ProfileSync extends EventEmitter {
         const was = this.unreadable();
         this._failed = 0;
         if (id !== this._confirmed || was) {
+            this._pollStep = 0;
             this._confirmed = id;
             this.emit('change');
         }

@@ -142,6 +142,14 @@ public:
     /* Whether CarPlay's cluster stream is live (FreezeWatch::live). Main
      * thread. */
     void set_live(bool on, int64_t now_ms);
+    struct StreamState {
+        bool frozen = false;
+        Picture picture = Picture::None;
+        bool stream_lost = false;
+    };
+    /* Updates liveness and reads the stream's freeze/picture/lost state under
+     * a single frame_mutex_ acquisition. Main thread. */
+    StreamState update_live(bool on, int64_t now_ms);
     /* Whether anyone takes the frames (the map on the cluster or the HUD).
      * Without, every frame is still decoded, since the phone sends its
      * keyframes only when its stream starts and the next ones refer to it,
@@ -210,36 +218,37 @@ private:
     void receive(const uint8_t *data, size_t len, int source);
     void decode_loop();
     /* One datagram (a UDP packet or a media-bus packet, the same RTP on the
-     * wire): an RTP packet goes through the depacketiser, anything else is
-     * taken as raw Annex-B. Recorded for the framing probe either way. On the
-     * decode thread. */
-    void feed_datagram(const PacketQueue::Packet &p);
-    /* Raw Annex-B: a FIFO read, on the FIFO thread, or a datagram that is
-     * not RTP; source names it for the SPS line. */
-    void feed_fifo(const uint8_t *data, size_t len, const char *source);
-    /* Depacketiser output: one NAL unit, or an access unit end. Brings the
-     * decoder up at an SPS. Under decode_mutex_. */
+     * wire), draining immediately-available RTP packets in one batch: RTP
+     * goes through the depacketiser, anything else is taken as raw Annex-B.
+     * On the decode thread. */
+    void feed_datagram_batch(PacketQueue::Packet *p);
+    /* Raw Annex-B: a FIFO read, on the FIFO thread (wake_decode true), or a
+     * datagram that is not RTP (wake_decode false); source names it for the
+     * SPS line. */
+    void feed_fifo(const uint8_t *data, size_t len, const char *source, bool wake_decode);
+    /* Depacketiser output: one raw NAL unit, or an access unit end. Brings
+     * the decoder up at an SPS. Under decode_mutex_. */
     void on_nal(const uint8_t *data, size_t len, bool end_of_au);
     /* Under decode_mutex_. */
     bool start_decoder(std::string *err);
-    void decode(const uint8_t *data, size_t len, bool end_of_au, bool raw_nal);
+    void decode(const uint8_t *data, size_t len, bool end_of_au, bool raw_nal, int64_t now_ms);
     /* Decoder callback, each decoded frame: the pace's record of it, then
      * on_frame. Under decode_mutex_. */
     void on_decoded(const VideoFrame &f);
     /* How long the decode thread waits for a packet: the earlier of late
      * picture pacing and RTP AU idle flush (-1: none). */
     int decode_wait_ms() const;
-    int late_wait_ms() const;
+    int late_wait_ms(int64_t now_ms) const;
     /* Flushes an open RTP VCL access unit after kAuIdleFlushMs of packet idle. */
-    void flush_rtp_au();
+    void flush_rtp_au(int64_t now_ms);
     /* That frame's late picture, once its slot has come (decode thread,
      * nothing waiting to be decoded). */
-    void picture_paced();
+    void picture_paced(int64_t now_ms);
     /* Swaps the decoder's atlas with back_ under lock, or marks the last
      * picture as due again; a frame without a picture is only counted. A
      * late picture's frame was counted when it was decoded. Under
      * decode_mutex_. */
-    void on_frame(const VideoFrame &f, bool late);
+    void on_frame(const VideoFrame &f, bool late, int64_t now_ms);
     /* The part set_part asked for, to the decoder. Under decode_mutex_. */
     void pass_part();
 
@@ -259,7 +268,7 @@ private:
     static void emit_logs(const std::vector<PendingLog> &logs);
     /* Copies decode-thread stats into probe_snap_ under stats_mutex_. Under
      * decode_mutex_. */
-    void publish_probe(bool force = false);
+    void publish_probe(bool force, bool wake_decode, int64_t now_ms);
 
     VideoConfig cfg_;
     size_t atlas_bytes_;
@@ -280,6 +289,9 @@ private:
     bool rtp_au_open_ = false;       /* decode thread: rtp_.has_open_vcl_au() */
     const PacketQueue::Packet *packet_ = nullptr;   /* the datagram being depacketised */
     const char *feed_source_ = "fifo";   /* the source of the bytes being fed */
+    bool wake_decode_ = false;       /* current decode_mutex_ holder is off decode_thread_ */
+    bool frame_decoded_ = false;     /* a frame decoded during the current RTP batch */
+    int64_t feed_now_ms_ = 0;        /* monotonic ms cached for the current batch/call */
     int64_t au_last_us_ = -1;        /* the open RTP access unit's last packet's arrival */
     SpsLog sps_log_;
     GapSettler gaps_;

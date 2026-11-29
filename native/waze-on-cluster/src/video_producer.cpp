@@ -17,13 +17,6 @@ using crk::atlas_height;
 
 namespace {
 
-int64_t now_us()
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
-}
-
 int64_t wall_ms()
 {
     struct timespec ts;
@@ -43,7 +36,7 @@ VideoProducer::VideoProducer(const VideoConfig &cfg)
     rtp_sink_ = [this](const uint8_t *d, size_t n, bool end_of_au) { on_nal(d, n, end_of_au); };
     rtp_.on_gap = [this](const RtpH264::Gap &g) { gaps_.gap(g, packet_->source, packet_->dropped); };
     decoder_.on_sps([this](const uint8_t *nal, size_t len) {
-        const std::string line = sps_log_.sps(nal, len, feed_source_, cld::now_ms());
+        const std::string line = sps_log_.sps(nal, len, feed_source_, feed_now_ms_);
         if (!line.empty()) {
             sps_dirty_ = true;
             queue_log(false, line);
@@ -116,7 +109,7 @@ void VideoProducer::open_fifo()
     std::string ferr;
     char line[256];
     if (source_.start(cfg_.fifo_path, cfg_.carplay_group,
-                      [this](const uint8_t *d, size_t n) { feed_fifo(d, n, "fifo"); }, &ferr)) {
+                      [this](const uint8_t *d, size_t n) { feed_fifo(d, n, "fifo", true); }, &ferr)) {
         fifo_up_ = true;
         std::snprintf(line, sizeof line, "fifo: reading %.200s", cfg_.fifo_path.c_str());
     } else {
@@ -213,20 +206,19 @@ void VideoProducer::emit_logs(const std::vector<PendingLog> &logs)
     }
 }
 
-void VideoProducer::publish_probe(bool force)
+void VideoProducer::publish_probe(bool force, bool wake_decode, int64_t now_ms)
 {
-    const int64_t now = cld::now_ms();
     const bool disp = decoder_.display_order();
     const bool state_changed = sps_dirty_ || decoder_up_ != probe_decoder_up_ ||
                                decoding_ != probe_decoding_ || disp != probe_display_order_;
     const int64_t last = probe_published_ms_.load();
-    if (!force && !state_changed && last >= 0 && now - last < kProbePublishMs) {
-        if (!probe_dirty_.exchange(true))
+    if (!force && !state_changed && last >= 0 && now_ms - last < kProbePublishMs) {
+        if (!probe_dirty_.exchange(true) && wake_decode)
             queue_.wake();
         return;
     }
     probe_dirty_.store(false);
-    probe_published_ms_.store(now);
+    probe_published_ms_.store(now_ms);
     probe_decoder_up_ = decoder_up_;
     probe_decoding_ = decoding_;
     probe_display_order_ = disp;
@@ -259,17 +251,18 @@ void VideoProducer::decode_loop()
 {
     PacketQueue::Packet p;
     while (!queue_.closed()) {
-        if (queue_.pop(&p, decode_wait_ms())) {
-            feed_datagram(p);
+        if (queue_.try_pop(&p) || queue_.pop(&p, decode_wait_ms())) {
+            feed_datagram_batch(&p);
         } else {
+            const int64_t now = cld::now_ms();
             if (rtp_au_open_ && PacketQueue::now_us() - au_last_us_ >= (int64_t)kAuIdleFlushMs * 1000)
-                flush_rtp_au();
-            picture_paced();
+                flush_rtp_au(now);
+            picture_paced(now);
             if (probe_dirty_.load()) {
                 const int64_t last = probe_published_ms_.load();
-                if (last < 0 || cld::now_ms() - last >= kProbePublishMs) {
+                if (last < 0 || now - last >= kProbePublishMs) {
                     std::lock_guard<std::mutex> lock(decode_mutex_);
-                    publish_probe(true);
+                    publish_probe(true, false, now);
                 }
             }
         }
@@ -278,53 +271,56 @@ void VideoProducer::decode_loop()
 
 int VideoProducer::decode_wait_ms() const
 {
-    int wait_ms = late_wait_ms();
+    const bool need_paced = paced_.load();
+    const bool need_probe = probe_dirty_.load();
+    const int64_t now = (need_paced || need_probe) ? cld::now_ms() : 0;
+    int wait_ms = need_paced ? late_wait_ms(now) : -1;
     if (rtp_au_open_) {
         const int64_t rem_us = au_last_us_ + (int64_t)kAuIdleFlushMs * 1000 - PacketQueue::now_us();
         const int au_wait = rem_us <= 0 ? 0 : (int)((rem_us + 999) / 1000);
         wait_ms = wait_ms < 0 ? au_wait : std::min(wait_ms, au_wait);
     }
-    if (probe_dirty_.load()) {
+    if (need_probe) {
         const int64_t last = probe_published_ms_.load();
-        const int64_t rem = last < 0 ? 0 : last + kProbePublishMs - cld::now_ms();
+        const int64_t rem = last < 0 ? 0 : last + kProbePublishMs - now;
         const int probe_wait = rem <= 0 ? 0 : (int)rem;
         wait_ms = wait_ms < 0 ? probe_wait : std::min(wait_ms, probe_wait);
     }
     return wait_ms;
 }
 
-int VideoProducer::late_wait_ms() const
+int VideoProducer::late_wait_ms(int64_t now_ms) const
 {
-    /* Nothing paced: only a packet, a paced frame or a new picture_fps
-     * (each wakes the queue) gives the decode thread work. */
-    if (!paced_.load())
-        return -1;
     std::lock_guard<std::mutex> lock(decode_mutex_);
-    return paced_ ? (int)std::min<int64_t>(pace_.late_in_ms(cld::now_ms()), 500) : -1;
+    return paced_ ? (int)std::min<int64_t>(pace_.late_in_ms(now_ms), 500) : -1;
 }
 
-void VideoProducer::flush_rtp_au()
+void VideoProducer::flush_rtp_au(int64_t now_ms)
 {
     std::vector<PendingLog> logs;
     {
         std::lock_guard<std::mutex> lock(decode_mutex_);
+        wake_decode_ = false;
+        feed_now_ms_ = now_ms;
         rtp_.flush_au(rtp_sink_);
         rtp_au_open_ = rtp_.has_open_vcl_au();
-        publish_probe();
+        publish_probe(false, false, now_ms);
         logs.swap(pending_logs_);
     }
     emit_logs(logs);
 }
 
-void VideoProducer::picture_paced()
+void VideoProducer::picture_paced(int64_t now_ms)
 {
     if (!picture_fps_.load() && !paced_.load())
         return;
     std::vector<PendingLog> logs;
     {
         std::lock_guard<std::mutex> lock(decode_mutex_);
-        if (!paced_ || pace_.late_in_ms(cld::now_ms()) > 0)
+        if (!paced_ || pace_.late_in_ms(now_ms) > 0)
             return;
+        wake_decode_ = false;
+        feed_now_ms_ = now_ms;
         pass_part();
         paced_ = false;
         bool given = false;
@@ -337,8 +333,9 @@ void VideoProducer::picture_paced()
             decoder_.picture_skipped(
                 [this, &given](const VideoFrame &f) {
                     given = true;
-                    pace_.took(cld::now_ms());
-                    on_frame(f, true);
+                    const int64_t done = cld::now_ms();
+                    pace_.took(done);
+                    on_frame(f, true, done);
                 },
                 &derr);
             if (!derr.empty()) {
@@ -349,69 +346,109 @@ void VideoProducer::picture_paced()
         }
         if (!given)
             paced_total_++;
-        publish_probe();
+        publish_probe(false, false, now_ms);
         logs.swap(pending_logs_);
     }
     emit_logs(logs);
 }
 
-void VideoProducer::feed_datagram(const PacketQueue::Packet &p)
+void VideoProducer::feed_datagram_batch(PacketQueue::Packet *p)
 {
-    std::string backlog_line;
-    {
-        std::lock_guard<std::mutex> lock(frame_mutex_);
-        backlog_line = backlog_.packet(cld::now_ms(), p.waited_us);
-    }
-    if (!backlog_line.empty())
-        log_warn("%s", backlog_line.c_str());
-    const uint8_t *data = p.data.data();
-    const size_t len = p.data.size();
-    /* RTP v2 starts 10xxxxxx; Annex-B starts with a zero byte. */
-    if (len >= 12 && (data[0] & 0xc0) == 0x80) {
-        probe_.record_rtp(data, len);
-        std::vector<PendingLog> logs;
+    const int64_t now = cld::now_ms();
+    auto is_rtp = [](const PacketQueue::Packet &pkt) {
+        return pkt.data.size() >= 12 && (pkt.data[0] & 0xc0) == 0x80;
+    };
+    if (!is_rtp(*p)) {
+        std::string backlog_line;
         {
-            std::lock_guard<std::mutex> lock(decode_mutex_);
-            feed_source_ = source_name(p.source);
-            packet_ = &p;
-            rtp_.push(data, len, rtp_sink_);
-            packet_ = nullptr;
-            rtp_au_open_ = rtp_.has_open_vcl_au();
-            publish_probe();
-            logs.swap(pending_logs_);
+            std::lock_guard<std::mutex> lock(frame_mutex_);
+            backlog_line = backlog_.packet(now, p->waited_us);
         }
-        emit_logs(logs);
+        if (!backlog_line.empty())
+            log_warn("%s", backlog_line.c_str());
+        feed_fifo(p->data.data(), p->data.size(), source_name(p->source), false);
         return;
     }
-    feed_fifo(data, len, source_name(p.source));
+
+    static const int kMaxBatch = 32;
+    int64_t waits[kMaxBatch];
+    int nwaits = 0;
+    bool extra_raw = false;
+    std::vector<PendingLog> logs;
+    {
+        std::lock_guard<std::mutex> lock(decode_mutex_);
+        wake_decode_ = false;
+        feed_now_ms_ = now;
+        frame_decoded_ = false;
+        for (;;) {
+            waits[nwaits++] = p->waited_us;
+            const uint8_t *data = p->data.data();
+            const size_t len = p->data.size();
+            probe_.record_rtp(data, len);
+            feed_source_ = source_name(p->source);
+            packet_ = p;
+            rtp_.push(data, len, rtp_sink_);
+            packet_ = nullptr;
+            if (frame_decoded_ || nwaits >= kMaxBatch || !queue_.try_pop(p))
+                break;
+            if (!is_rtp(*p)) {
+                extra_raw = true;
+                break;
+            }
+        }
+        rtp_au_open_ = rtp_.has_open_vcl_au();
+        publish_probe(false, false, now);
+        logs.swap(pending_logs_);
+    }
+    {
+        std::lock_guard<std::mutex> lock(frame_mutex_);
+        for (int i = 0; i < nwaits; i++) {
+            std::string line = backlog_.packet(now, waits[i]);
+            if (!line.empty())
+                logs.push_back(PendingLog{true, std::move(line)});
+        }
+    }
+    emit_logs(logs);
+    if (extra_raw) {
+        std::string backlog_line;
+        {
+            std::lock_guard<std::mutex> lock(frame_mutex_);
+            backlog_line = backlog_.packet(now, p->waited_us);
+        }
+        if (!backlog_line.empty())
+            log_warn("%s", backlog_line.c_str());
+        feed_fifo(p->data.data(), p->data.size(), source_name(p->source), false);
+    }
 }
 
-void VideoProducer::feed_fifo(const uint8_t *data, size_t len, const char *source)
+void VideoProducer::feed_fifo(const uint8_t *data, size_t len, const char *source, bool wake_decode)
 {
     probe_.record(data, len);
+    const int64_t now = cld::now_ms();
     std::vector<PendingLog> logs;
     {
         std::lock_guard<std::mutex> lock(decode_mutex_);
         feed_source_ = source;
+        wake_decode_ = wake_decode;
+        feed_now_ms_ = now;
         if (!decoder_up_) {
             /* Raw Annex-B arrives in arbitrary chunks, so the decoder comes up at
              * the first bytes and drops what precedes the SPS itself. A failed
              * start is retried with later bytes, at most once a second. */
-            const int64_t now = cld::now_ms();
             if (now < raw_retry_ms_)
                 return;
             std::string err;
             if (!start_decoder(&err)) {
                 raw_retry_ms_ = now + 1000;
                 queue_log(true, "waze: decoder start failed: " + err);
-                publish_probe();
+                publish_probe(false, wake_decode, now);
                 logs.swap(pending_logs_);
                 goto out;
             }
             queue_log(false, "waze: stream started, decoder up");
         }
-        decode(data, len, false, false);
-        publish_probe();
+        decode(data, len, false, false, now);
+        publish_probe(false, wake_decode, now);
         logs.swap(pending_logs_);
     }
 out:
@@ -422,8 +459,8 @@ void VideoProducer::on_nal(const uint8_t *data, size_t len, bool end_of_au)
 {
     if (len > 0) {
         au_last_us_ = packet_->arrived_us;
-        probe_.nal(data[4]);
-        const GapSettler::Outcome o = gaps_.nal(data[4] & 0x1f);
+        probe_.nal(data[0]);
+        const GapSettler::Outcome o = gaps_.nal(data[0] & 0x1f);
         if (o != GapSettler::None) {
             const RtpH264::Gap &g = gaps_.settled();
             const char *src = source_name(gaps_.source());
@@ -431,8 +468,8 @@ void VideoProducer::on_nal(const uint8_t *data, size_t len, bool end_of_au)
             {
                 std::lock_guard<std::mutex> lock(frame_mutex_);
                 line = o == GapSettler::NewStream
-                           ? health_.new_stream(cld::now_ms(), src, g.expected, g.got)
-                           : health_.loss(cld::now_ms(), wall_ms(), src, g.expected, g.got, g.lost, gaps_.dropped());
+                           ? health_.new_stream(feed_now_ms_, src, g.expected, g.got)
+                           : health_.loss(feed_now_ms_, wall_ms(), src, g.expected, g.got, g.lost, gaps_.dropped());
             }
             queue_log(true, std::move(line));
         }
@@ -442,7 +479,7 @@ void VideoProducer::on_nal(const uint8_t *data, size_t len, bool end_of_au)
     if (!decoder_up_) {
         /* The stream starts at its SPS; nothing before it decodes. A failed
          * start is retried at the next SPS. */
-        if (len == 0 || (data[4] & 0x1f) != 7)
+        if (len == 0 || (data[0] & 0x1f) != 7)
             return;
         std::string err;
         if (!start_decoder(&err)) {
@@ -455,7 +492,7 @@ void VideoProducer::on_nal(const uint8_t *data, size_t len, bool end_of_au)
         std::lock_guard<std::mutex> lock(frame_mutex_);
         timing_.access_unit(rtp_.ended_by_marker(), au_last_us_, PacketQueue::now_us());
     }
-    decode(len > 4 ? data + 4 : nullptr, len > 4 ? len - 4 : 0, end_of_au, true);
+    decode(len > 0 ? data : nullptr, len, end_of_au, true, feed_now_ms_);
 }
 
 bool VideoProducer::start_decoder(std::string *err)
@@ -471,7 +508,7 @@ bool VideoProducer::start_decoder(std::string *err)
     return true;
 }
 
-void VideoProducer::decode(const uint8_t *data, size_t len, bool end_of_au, bool raw_nal)
+void VideoProducer::decode(const uint8_t *data, size_t len, bool end_of_au, bool raw_nal, int64_t now_ms)
 {
     std::string derr;
     pass_part();
@@ -483,7 +520,7 @@ void VideoProducer::decode(const uint8_t *data, size_t len, bool end_of_au, bool
     }
     /* Decided per call, recorded per frame (on_decoded): a call may carry
      * part of a frame, and its frame come out of a later one. */
-    pace_skip_ = picture && !pace_.due(cld::now_ms());
+    pace_skip_ = picture && !pace_.due(now_ms);
     if (pace_skip_)
         picture = false;
     auto sink = [this](const VideoFrame &f) { on_decoded(f); };
@@ -501,7 +538,7 @@ void VideoProducer::decode(const uint8_t *data, size_t len, bool end_of_au, bool
             decode_errs_++;
         }
         if (changed)
-            wait_line = health_.waiting(cld::now_ms(), wall_ms(), !decoding);
+            wait_line = health_.waiting(now_ms, wall_ms(), !decoding);
     }
     if (changed) {
         if (!decoding)
@@ -514,17 +551,20 @@ void VideoProducer::decode(const uint8_t *data, size_t len, bool end_of_au, bool
 
 void VideoProducer::on_decoded(const VideoFrame &f)
 {
+    frame_decoded_ = true;
+    const int64_t now = cld::now_ms();
     if (paced_) {   /* a newer frame came: that one stays without a picture */
         paced_ = false;
         paced_total_++;
     }
     if (f.atlas || f.same) {
-        pace_.took(cld::now_ms());
+        pace_.took(now);
     } else if (pace_skip_) {
         paced_ = true;   /* only the pace's frames get a late picture */
-        queue_.wake();   /* the decode thread waits for its slot from now */
+        if (wake_decode_)
+            queue_.wake();   /* off decode_thread_: wake it to wait for the slot */
     }
-    on_frame(f, false);
+    on_frame(f, false, now);
 }
 
 void VideoProducer::pass_part()
@@ -549,7 +589,7 @@ void VideoProducer::set_part(const OutputPart &p)
     part_due_ = true;
 }
 
-void VideoProducer::on_frame(const VideoFrame &f, bool late)
+void VideoProducer::on_frame(const VideoFrame &f, bool late, int64_t now_ms)
 {
     /* a part (hosted_vpp_scale) is the frame's picture as much as the whole */
     const bool sized = f.part.set() || (f.w == cfg_.tex_width && f.h == cfg_.tex_height);
@@ -558,11 +598,11 @@ void VideoProducer::on_frame(const VideoFrame &f, bool late)
         {
             std::lock_guard<std::mutex> lock(frame_mutex_);
             timing_.frame(f.held);
-            line = health_.frame(cld::now_ms(), f.corrupted, gaps_.after_loss());
+            line = health_.frame(now_ms, f.corrupted, gaps_.after_loss());
             if (catching_up_)
                 backlog_.skipped();
             if (sized)
-                last_frame_ms_ = now_us() / 1000;
+                last_frame_ms_ = now_ms;
             decoded_total_++;
         }
         queue_log(false, std::move(line));
@@ -586,34 +626,35 @@ void VideoProducer::on_frame(const VideoFrame &f, bool late)
         std::lock_guard<std::mutex> lock(frame_mutex_);
         if (!late) {   /* a late picture's frame was counted when it was decoded */
             timing_.frame(f.held);
-            health_line = health_.frame(cld::now_ms(), f.corrupted, gaps_.after_loss());
+            health_line = health_.frame(now_ms, f.corrupted, gaps_.after_loss());
         }
-        if (sized) {
-            const int64_t now = now_us() / 1000;
-            freeze_.frame(now, changed, change->blank());
-            tally_.frame(now, changed, change->blank());
-            if (!late)
-                last_frame_ms_ = now;
-        }
-        if (!back_dirty_ && !repeat_ && ready_[1] >= 0) {
-            const char b = 1;
-            ssize_t w = write(ready_[1], &b, 1);
-            (void)w;
-        }
-        if (f.atlas) {
-            /* The decoder's buffer becomes the newest frame and the replaced one
-             * goes back to the decoder. */
-            back_.swap(*f.atlas);
-            back_w_ = f.w;
-            back_h_ = f.h;
-            back_part_ = f.part;
-            back_dirty_ = true;
-            repeat_ = false;
-        } else {
+        const uint64_t frame_id = late ? decoded_total_.load() : decoded_total_.fetch_add(1) + 1;
+        if (!f.atlas)
             same_total_++;
-            repeat_ = !back_dirty_;   /* a frame still to be taken is this picture */
+        if (sized) {
+            freeze_.frame(now_ms, changed, change->blank());
+            tally_.frame(now_ms, changed, change->blank());
+            if (!late)
+                last_frame_ms_ = now_ms;
+            if (!back_dirty_ && !repeat_ && ready_[1] >= 0) {
+                const char b = 1;
+                ssize_t w = write(ready_[1], &b, 1);
+                (void)w;
+            }
+            if (f.atlas) {
+                /* The decoder's buffer becomes the newest frame and the replaced one
+                 * goes back to the decoder. */
+                back_.swap(*f.atlas);
+                back_w_ = f.w;
+                back_h_ = f.h;
+                back_part_ = f.part;
+                back_dirty_ = true;
+                repeat_ = false;
+            } else {
+                repeat_ = !back_dirty_;   /* a frame still to be taken is this picture */
+            }
+            back_id_ = frame_id;
         }
-        back_id_ = late ? decoded_total_.load() : decoded_total_.fetch_add(1) + 1;
     }
     queue_log(false, std::move(health_line));
 }
@@ -621,18 +662,25 @@ void VideoProducer::on_frame(const VideoFrame &f, bool late)
 bool VideoProducer::take(std::vector<uint8_t> *frame, uint64_t *id, bool *same, OutputPart *part)
 {
     std::lock_guard<std::mutex> lock(frame_mutex_);
-    *same = !back_dirty_;
-    if (back_dirty_ && (back_part_.set() || (back_w_ == cfg_.tex_width && back_h_ == cfg_.tex_height)))
+    char drain[8];
+    while (ready_[0] >= 0 && read(ready_[0], drain, sizeof drain) > 0) {
+    }
+    if (back_dirty_) {
+        if (!back_part_.set() && (back_w_ != cfg_.tex_width || back_h_ != cfg_.tex_height)) {
+            back_dirty_ = false;
+            return false;
+        }
         frame->swap(back_);
-    else if (!repeat_)
+        *same = false;
+    } else if (repeat_) {
+        *same = true;
+    } else {
         return false;
+    }
     if (part)
         *part = back_part_;
     *id = back_id_;
     back_dirty_ = repeat_ = false;
-    char drain[8];
-    while (ready_[0] >= 0 && read(ready_[0], drain, sizeof drain) > 0) {
-    }
     return true;
 }
 
@@ -664,6 +712,13 @@ void VideoProducer::set_live(bool on, int64_t now_ms)
 {
     std::lock_guard<std::mutex> lock(frame_mutex_);
     freeze_.live(on, now_ms);
+}
+
+VideoProducer::StreamState VideoProducer::update_live(bool on, int64_t now_ms)
+{
+    std::lock_guard<std::mutex> lock(frame_mutex_);
+    freeze_.live(on, now_ms);
+    return StreamState{freeze_.frozen(now_ms), freeze_.picture(now_ms), health_.lost()};
 }
 
 bool VideoProducer::frozen(int64_t now_ms) const

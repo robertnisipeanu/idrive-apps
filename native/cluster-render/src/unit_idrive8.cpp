@@ -6,7 +6,8 @@
  * cluster (dcsm27_port.h). The provider has no file descriptor: its events
  * are dispatched every pass, and while a content is offered or the service
  * is not at rest (Service::at_rest) the loop wakes at least every
- * kDispatchMs. With nothing offered the cluster has nothing of ours to
+ * kDispatchActiveMs during transitions or active updates, and every
+ * kDispatchSteadyMs in steady state. With nothing offered the cluster has nothing of ours to
  * send, and a client's request wakes the loop on its socket. A target's
  * scene goes once its offer has stopped
  * (graph_ramses27.h). Any crash on the unit restarts the head unit
@@ -50,7 +51,8 @@ namespace crs {
 
 namespace {
 
-const int kDispatchMs = 20;
+const int kDispatchActiveMs = 20;
+const int kDispatchSteadyMs = 50;
 /* How long a stopping offer may take to be accepted at shutdown. */
 const int kStopMs = 1000;
 /* How often a failed connect is tried again. */
@@ -291,8 +293,9 @@ int start(const cld::Config &cfg, char **)
         const size_t first = service.poll_fds(&fds);
         const int timeout = service.timeout_ms(cld::now_ms());
         const bool quiet = port.idle() && service.at_rest();
+        const int dispatch_ms = (port.transitioning() || !service.at_rest()) ? kDispatchActiveMs : kDispatchSteadyMs;
         const int n = poll(fds.data(), fds.size(),
-                           timeout < 0 ? kDispatchMs : quiet ? timeout : std::min(timeout, kDispatchMs));
+                           timeout < 0 ? dispatch_ms : quiet ? timeout : std::min(timeout, dispatch_ms));
         if (n < 0 && errno != EINTR)
             break;
         if (fds[0].revents & POLLIN)
@@ -306,7 +309,7 @@ int start(const cld::Config &cfg, char **)
     service.shutdown(cld::now_ms());
     port.dispatch(cld::now_ms());
     for (int64_t until = cld::now_ms() + kStopMs; port.stopping() && cld::now_ms() < until;) {
-        usleep(kDispatchMs * 1000);
+        usleep(kDispatchActiveMs * 1000);
         events.now = cld::now_ms();
         provider->dispatchEvents(events);
         port.dispatch(events.now);

@@ -108,20 +108,22 @@ function fsyncPath(p) {
     try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
 }
 
-/* Writes data to file whole: a temporary file, fsynced, renamed, the folder
- * synced. Throws when it cannot; the previous file then stays. */
-function writeWhole(file, data, mode) {
-    var tmp = file + '.tmp';
+/* Writes data to file whole: a temporary file (PID-suffixed so concurrent
+ * writers do not collide), fsynced unless sync is false (tmpfs /run files),
+ * renamed, and the folder synced. Throws when it cannot; the previous file
+ * then stays. */
+function writeWhole(file, data, mode, sync) {
+    var tmp = file + '.tmp.' + process.pid;
     try {
         fs.writeFileSync(tmp, data, { mode: mode || 0o644 });
         fs.chmodSync(tmp, mode || 0o644);
-        fsyncPath(tmp);
+        if (sync !== false) fsyncPath(tmp);
         fs.renameSync(tmp, file);
     } catch (e) {
         try { fs.unlinkSync(tmp); } catch (e2) {}
         throw e;
     }
-    try { fsyncPath(path.dirname(file)); } catch (e) {}
+    if (sync !== false) try { fsyncPath(path.dirname(file)); } catch (e) {}
 }
 
 /* The record as written (v 1; v 2 for a plan releases before 0.14.19 must
@@ -346,8 +348,8 @@ function uidOf(user) {
 
 /* Whether this boot's next start is armed with the current plan and this
  * version's library. */
-function armed(name) {
-    var rec = current(name), p = paths(name), plan = readOr(p.runPlan), env = readOr(p.env, 'utf8');
+function armed(name, preRec) {
+    var rec = preRec !== undefined ? preRec : current(name), p = paths(name), plan = readOr(p.runPlan), env = readOr(p.env, 'utf8');
     return !!rec && !!env && !!plan && sha256(plan) === rec.planSha256 && env.split('\n')[0].split(/[=\s]/).indexOf(LIB) >= 0 &&
         env.split('\n').indexOf('WOC_PATCH_ID=' + patchId(rec)) >= 0 &&
         p.copies.every(function (c) { var b = readOr(c.run); return !!b && sha256(b) === rec.copies[c.key]; });
@@ -364,7 +366,7 @@ function arm(name, opts) {
     opts = opts || {};
     var t = TARGETS[name], p = paths(name), rec = current(name);
     if (!rec) return { armed: false, why: 'no enabled in-memory patch for ' + t.target + ' as it is' };
-    if (armed(name)) return { armed: true, already: true };
+    if (armed(name, rec)) return { armed: true, already: true };
     /* Armed with this plan, the library path aside (an update in this boot):
      * only the env file is written again, so a run's result is kept. */
     var plan0 = readOr(p.runPlan), keepResult = !!plan0 && sha256(plan0) === rec.planSha256 && !!readOr(p.result);
@@ -388,10 +390,10 @@ function arm(name, opts) {
             var b = fs.readFileSync(c.state);
             if (sha256(b) !== rec.copies[c.key]) throw new Error(c.state + ' is not the copy the plan was made with');
             var have = readOr(c.run);
-            if (!have || !have.equals(b)) writeWhole(c.run, b, 0o644);
+            if (!have || !have.equals(b)) writeWhole(c.run, b, 0o644, false);
         });
         if (!keepResult) {
-            writeWhole(p.runPlan, fs.readFileSync(p.plan), 0o644);
+            writeWhole(p.runPlan, fs.readFileSync(p.plan), 0o644, false);
             try { fs.unlinkSync(p.result); } catch (e) {}
             var fd = fs.openSync(p.result, 'wx', 0o644);
             fs.closeSync(fd);
@@ -399,7 +401,7 @@ function arm(name, opts) {
             if (process.getuid && process.getuid() === 0) fs.chownSync(p.result, ids.uid, ids.gid);
         }
         writeWhole(p.env, 'LD_PRELOAD=' + (pre ? pre + ' ' : '') + LIB + '\nWOC_PATCH_PLAN=' + p.runPlan + '\nWOC_PATCH_RESULT=' + p.result +
-            '\nWOC_PATCH_ID=' + patchId(rec) + '\n', 0o644);
+            '\nWOC_PATCH_ID=' + patchId(rec) + '\n', 0o644, false);
         try { fs.unlinkSync(p.armError); } catch (e) {}
         return { armed: true };
     } catch (e) {
@@ -429,10 +431,12 @@ function runningId(pid) {
 
 /* Whether the process pid runs the record's patch: its memory holds the
  * plan at every site and it was started with the record's plan and copies.
- * null when that cannot be read. */
-function runsCurrent(name, pid) {
-    var rec = readRecord(name), mem = rec ? memState(name, pid) : null;
-    if (!rec || mem === null) return null;
+ * Reuses a pre-read memState when given. null when that cannot be read. */
+function runsCurrent(name, pid, mem) {
+    var rec = readRecord(name);
+    if (!rec) return null;
+    if (mem === undefined) mem = memState(name, pid);
+    if (mem === null) return null;
     return mem === 'patched' && runningId(pid) === patchId(rec);
 }
 
@@ -443,9 +447,41 @@ function result(name) {
     return r && r.v === 1 ? r : null;
 }
 
+/* A plan's edits ([{name, va, stock, patched}]), redirects ([[from, to]])
+ * and build-id, or { err }. */
+function parsePlan(text) {
+    var lines = text.split('\n'), edits = [], redirects = [], id = null, ended = false;
+    if (lines.pop() !== '' || lines[0] !== 'wocplan 1') return { err: 'not a version 1 plan' };
+    for (var i = 1; i < lines.length; i++) {
+        var f = lines[i].split(' ');
+        if (ended) return { err: 'lines after its end' };
+        if (f[0] === 'build-id' && f.length === 2) id = f[1];
+        else if (f[0] === 'edit' && f.length === 5) edits.push({ name: f[1], va: parseInt(f[2], 16), stock: Buffer.from(f[3], 'hex'), patched: Buffer.from(f[4], 'hex') });
+        else if (f[0] === 'redirect' && f.length === 3 && f[1][0] === '/' && f[2][0] === '/') redirects.push([f[1], f[2]]);
+        else if (f[0] === 'end' && f.length === 2 && Number(f[1]) === edits.length) ended = true;
+        else return { err: 'bad line ' + (i + 1) };
+    }
+    return ended && id && edits.length ? { id: id, edits: edits, redirects: redirects } : { err: 'cut short' };
+}
+
+/* Parses `systemctl show` properties for one unit into run identity and state. */
+function parseShow(text) {
+    function get(k) { var m = new RegExp('^' + k + '=(.*)$', 'm').exec(text); return m ? m[1].trim() : ''; }
+    var start = get('ExecMainStartTimestampMonotonic');
+    return {
+        run: get('InvocationID') || (start && start !== '0' ? 't' + start : ''),
+        pid: parseInt(get('MainPID'), 10) || 0,
+        state: get('ActiveState'),
+        result: get('Result'),
+        code: get('ExecMainCode'),
+        status: get('ExecMainStatus'),
+        started: !!start && start !== '0',
+    };
+}
+
 /* The plan's edits ([{name, va, stock, patched}]), or null. */
 function planEdits(text) {
-    var p = require('./carplay_patch.js').parsePlan(text);
+    var p = parsePlan(text);
     return p.err ? null : p.edits;
 }
 
@@ -493,6 +529,6 @@ function memState(name, pid, planText) {
 module.exports = {
     TARGETS: TARGETS, paths: paths, readRecord: readRecord, current: current, kind: kind, describes: describes, update: update,
     makePlan: makePlan, refusal: refusal, refusalConflict: refusalConflict, armError: armError, adopt: adopt, planFailed: planFailed, buildOf: buildOf, disable: disable, remove: remove, arm: arm, armed: armed, disarm: disarm, result: result, memState: memState,
-    patchId: patchId, runningId: runningId, runsCurrent: runsCurrent,
+    patchId: patchId, runningId: runningId, runsCurrent: runsCurrent, parsePlan: parsePlan, parseShow: parseShow,
     LIB: LIB, RUN_DIR: RUN_DIR,
 };

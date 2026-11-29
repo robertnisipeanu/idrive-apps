@@ -38,6 +38,9 @@ struct AccessUnit {
 
 class NalReader {
 public:
+    static const size_t kMaxNalBytes = 4u << 20;
+    static const size_t kMaxAuBytes = 4u << 20;
+
     /* Called once per complete access unit; `data` is valid only during the
      * call, and the sink must not call back into the reader. */
     using Sink = std::function<void(const AccessUnit &)>;

@@ -165,6 +165,14 @@ int main()
             popped = popped && q.pop(&p, 0);
         }
         ok("stream-sized ones keep their buffers", popped && q.held_bytes() >= 1400);
+        for (int i = 0; i < 1000; i++)
+            push_n(q, (uint32_t)i, 1, 1400, 1);
+        size_t drained = 0;
+        while (q.try_pop(&p))
+            drained++;
+        ok("freelist bounds steady-state held bytes across 4096 slots",
+           drained == 1000 && q.held_bytes() <= PacketQueue::kMaxFree * PacketQueue::kKeepBytes &&
+               q.held_bytes() >= 1400);
     }
     {
         /* Three 60 KB datagrams, then one of 150 KB that only fits once all

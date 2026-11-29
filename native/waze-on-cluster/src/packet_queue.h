@@ -2,12 +2,11 @@
 // Copyright (C) 2026 Robert Nisipeanu
 /* PacketQueue: datagrams from the receive threads (the AVB bridge's callback,
  * the UDP reader) to the decode thread, so a slow decode never holds up a
- * receive. A push copies the datagram and returns; a pop hands the oldest one
- * over by swapping buffers, so with datagrams of the stream's size (RTP at
- * most an MTU) nothing is allocated once every slot has a buffer. A buffer
- * larger than kKeepBytes that comes back, or whose packet is dropped, is
- * freed, so the slots hold at most kKeepBytes each besides the packets
- * waiting.
+ * receive. A push copies the datagram into a recycled buffer from a small
+ * bounded LIFO freelist (kMaxFree buffers of at most kKeepBytes each) and
+ * returns; a pop hands the oldest one over and recycles the caller's old
+ * buffer, keeping steady-state RSS small while avoiding allocations in steady
+ * streaming. Buffers larger than kKeepBytes or beyond kMaxFree are freed.
  *
  * Bounded by a packet count and a byte total. A push that would exceed
  * either drops the oldest packets until it fits (a datagram larger than the
@@ -45,8 +44,12 @@ public:
     };
 
     static const size_t kKeepBytes = 2048;
+    static const size_t kMaxFree = 64;
 
-    PacketQueue(size_t max_packets, size_t max_bytes) : slots_(max_packets), max_bytes_(max_bytes) {}
+    PacketQueue(size_t max_packets, size_t max_bytes) : slots_(max_packets), max_bytes_(max_bytes)
+    {
+        free_.reserve(kMaxFree);
+    }
 
     static int64_t now_us()
     {
@@ -67,6 +70,10 @@ public:
                 return;
             }
             Packet &p = slots_[(head_ + count_) % slots_.size()];
+            if (p.data.capacity() == 0 && !free_.empty()) {
+                p.data = std::move(free_.back());
+                free_.pop_back();
+            }
             p.data.assign(data, data + len);
             p.source = source;
             p.dropped = carry_;
@@ -82,7 +89,17 @@ public:
         cv_.notify_one();
     }
 
-    /* The oldest packet into *out (its buffer goes back to the queue),
+    /* Non-blocking pop of the oldest packet; false when empty or closed. */
+    bool try_pop(Packet *out)
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (closed_ || count_ == 0)
+            return false;
+        take_front(out);
+        return true;
+    }
+
+    /* The oldest packet into *out (its buffer goes back to the freelist),
      * waiting up to timeout_ms (negative: until a push, wake() or close());
      * false when there is none or the queue is closed. */
     bool pop(Packet *out, int timeout_ms)
@@ -96,20 +113,7 @@ public:
         woken_ = false;
         if (closed_ || count_ == 0)
             return false;
-        Packet &p = slots_[head_];
-        bytes_ -= p.data.size();
-        starts_ -= p.frame_start;
-        out->data.swap(p.data);
-        if (p.data.capacity() > kKeepBytes)
-            std::vector<uint8_t>().swap(p.data);
-        out->source = p.source;
-        out->dropped = p.dropped;
-        out->frame_start = p.frame_start;
-        out->arrived_us = p.arrived_us;
-        out->waited_us = now_us() - p.arrived_us;
-        out->later_frame = starts_ > 0;
-        head_ = (head_ + 1) % slots_.size();
-        count_--;
+        take_front(out);
         return true;
     }
 
@@ -144,13 +148,15 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         return overflows_;
     }
-    /* Bytes the slots' buffers hold, waiting or kept. */
+    /* Bytes held in queued slots and the recycled buffer freelist. */
     size_t held_bytes() const
     {
         std::lock_guard<std::mutex> lock(mutex_);
         size_t n = 0;
-        for (const Packet &p : slots_)
-            n += p.data.capacity();
+        for (size_t i = 0; i < count_; i++)
+            n += slots_[(head_ + i) % slots_.size()].data.capacity();
+        for (const std::vector<uint8_t> &b : free_)
+            n += b.capacity();
         return n;
     }
     /* How long the oldest packet waiting has waited; 0 for none. */
@@ -167,13 +173,40 @@ public:
     }
 
 private:
+    void recycle(std::vector<uint8_t> *buf)
+    {
+        buf->clear();
+        if (buf->capacity() > 0 && buf->capacity() <= kKeepBytes && free_.size() < kMaxFree) {
+            free_.push_back(std::move(*buf));
+            std::vector<uint8_t>().swap(*buf);
+        } else if (buf->capacity() > 0) {
+            std::vector<uint8_t>().swap(*buf);
+        }
+    }
+
+    void take_front(Packet *out)
+    {
+        Packet &p = slots_[head_];
+        bytes_ -= p.data.size();
+        starts_ -= p.frame_start;
+        recycle(&out->data);
+        out->data.swap(p.data);
+        out->source = p.source;
+        out->dropped = p.dropped;
+        out->frame_start = p.frame_start;
+        out->arrived_us = p.arrived_us;
+        out->waited_us = now_us() - p.arrived_us;
+        out->later_frame = starts_ > 0;
+        head_ = (head_ + 1) % slots_.size();
+        count_--;
+    }
+
     void drop_oldest()
     {
         Packet &p = slots_[head_];
         bytes_ -= p.data.size();
         starts_ -= p.frame_start;
-        if (p.data.capacity() > kKeepBytes)
-            std::vector<uint8_t>().swap(p.data);
+        recycle(&p.data);
         carry_ += p.dropped + 1;
         overflows_++;
         head_ = (head_ + 1) % slots_.size();
@@ -187,6 +220,7 @@ private:
     mutable std::mutex mutex_;
     std::condition_variable cv_;
     std::vector<Packet> slots_;
+    std::vector<std::vector<uint8_t>> free_;
     const size_t max_bytes_;
     size_t head_ = 0, count_ = 0, bytes_ = 0, high_ = 0;
     size_t starts_ = 0;          /* frame starts waiting */

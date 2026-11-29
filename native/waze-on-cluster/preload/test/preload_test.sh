@@ -60,6 +60,10 @@ out=$(run "$W/p6")
 out=$(run "$W/p7")
 [ "$(echo "$out" | head -1)" = "$stock" ] && grep -q 'not in a loaded part' "$W/result" && ok "an address outside the program: nothing" || bad "outside: $(cat "$W/result")"
 
+{ echo "wocplan 1"; echo "build-id $id"; echo "edit wrap ffffffffffffffff 0000 0101"; echo "end 1"; } > "$W/p7b"
+out=$(run "$W/p7b")
+[ "$(echo "$out" | head -1)" = "$stock" ] && grep -q 'address overflow' "$W/result" && ok "an address that overflows vaddr+len: nothing" || bad "overflow: $(cat "$W/result")"
+
 out=$(WOC_PATCH_PLAN=$W/none WOC_PATCH_RESULT=$W/result LD_PRELOAD=$LIB "$BIN" 2>/dev/null)
 [ "$(echo "$out" | head -1)" = "$stock" ] && ok "no plan file: stock" || bad "no plan: $out"
 

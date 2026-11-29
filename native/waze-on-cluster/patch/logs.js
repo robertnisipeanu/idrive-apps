@@ -295,7 +295,7 @@ function main() {
     }
     function broadcast() {
         var s = JSON.stringify(state()) + '\n';
-        clients.forEach(function (c) { c.write(s); });
+        clients.forEach(function (c) { try { c.write(s); } catch (e) {} });
     }
     function finish(err, name) {
         saving = false;
@@ -351,7 +351,7 @@ function main() {
         });
         sock.on('error', function () { /* close follows */ });
         sock.on('close', function () { clients.delete(sock); });
-        sock.write(JSON.stringify(state()) + '\n');
+        try { sock.write(JSON.stringify(state()) + '\n'); } catch (e) {}
     });
     if (env.LISTEN_FDS === '1' && Number(env.LISTEN_PID) === process.pid) {
         control.listen({ fd: 3 });

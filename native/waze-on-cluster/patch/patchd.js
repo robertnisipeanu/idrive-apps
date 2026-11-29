@@ -587,7 +587,7 @@ function profileCmd(msg, sock) {
     }
     reply(sock, { ev: ev, ok: true, id: id, own: !!target, changed: changed || restored, settings: want, own_settings: ownSettings() });
     restored = false;
-    if (profilesInUse(p) !== inUse) status();
+    if (profilesInUse(p) !== inUse && clients.length) status();
 }
 
 /* The map settings the app writes. A write names the driver profile its
@@ -979,13 +979,14 @@ function inmemOverlay(t, st, cb) {
             st.removable = true;
             st.conflict = headUnit.refused() ? notSupported(headUnit.refused()) : codingConflict(st.coding === null || st.coding === undefined ? null : [null, String(st.coding)]) || foreignStart(t);
             var res = inmem.result(t.name);
-            if (!runsPatch(t, pid, mem) && !inmem.armed(t.name)) {
+            var running = runsPatch(t, pid, mem);
+            if (!running && !inmem.armed(t.name)) {
                 /* Planned but not armed (the library or the unit's user
                  * missing, /run not writable): the next start runs stock,
                  * and the next head-unit start tries again. */
                 st.state = 'error'; st.mode = null; st[t.svc] = null; st.pending = null;
                 st.reason = 'the patch in memory is not armed for ' + t.name + '\'s next start (' + (((inmem.armError(t.name) || '') + '').trim() || 'see the journal') + ')';
-            } else if (runsPatch(t, pid, mem)) {
+            } else if (running) {
                 st.state = es.state; st.mode = es.mode; st.reason = es.reason; st[t.svc] = null;
                 /* aapd runs the plan; a crop override the render reads at
                  * its start still waits for the head-unit start. */
@@ -1038,12 +1039,16 @@ function recoveredAa() {
     var rec = record.current(AAPD);
     return rec && rec.by === 'recovery' ? { why: rec.why === 'crash' ? 'crash' : 'boot', rev: rec.rev || 1 } : null;
 }
-var AA_PATCH_REV = require('./aapd_patch.js').PATCH_REV;
+var _aaPatchRev = null;
+function aaPatchRev() {
+    if (_aaPatchRev === null) _aaPatchRev = require('./aapd_patch.js').PATCH_REV;
+    return _aaPatchRev;
+}
 /* The revision a turned-off record must reach to stay off: 2 for this
  * version's own plan of a build without the ready start's site, else
- * AA_PATCH_REV, so an earlier release's record at revision 2 (0.13.x) is
- * planned again. */
-function aaPlanRev(rec) { return rec.v >= 2 && Array.isArray(rec.edits) && rec.edits.indexOf('readystart') < 0 ? 2 : AA_PATCH_REV; }
+ * aapd_patch.js's PATCH_REV, so an earlier release's record at revision 2
+ * (0.13.x) is planned again. */
+function aaPlanRev(rec) { return rec.v >= 2 && Array.isArray(rec.edits) && rec.edits.indexOf('readystart') < 0 ? 2 : aaPatchRev(); }
 
 /* The Android Auto patch as aapd_patch.js status reads it: { state:
  * original | patched | unknown | absent, reason, conflict, pending, dpi (the
@@ -1158,7 +1163,8 @@ function aaMsg(st) {
     if (busy !== 'aa') ['reason', 'conflict', 'aapd', 'recovered', 'recoveredWhy', 'removed'].forEach(function (k) { if (st[k]) m[k] = st[k]; });
     ['pending', 'dpi', 'diskCard'].forEach(function (k) { if (st[k]) m[k] = st[k]; });
     if (st.pending && st.run !== undefined) { m.runDpi = st.run ? st.run.dpi : null; m.runCard = st.run ? st.run.card : null; }
-    if (lastDensityAt + DENSITY_SPACING_MS > Date.now()) m.changeAt = lastDensityAt + DENSITY_SPACING_MS;
+    var densityLeft = lastDensityAt + DENSITY_SPACING_MS - monoMs();
+    if (densityLeft > 0) m.changeAt = Date.now() + Math.ceil(densityLeft);
     if (aaError) m.error = aaError;
     return m;
 }
@@ -1176,25 +1182,27 @@ function restartMsg() {
 function status(extra, aaExtra, opts) {
     var fresh = opts && opts.fresh === true ? true : false;
     var sock = opts && opts.sock ? opts.sock : null;
-    readState(function (st) {
-        readAaState(function (aa) {
-            var cpBusy = busy === 'carplay';
-            var msg = { ev: 'status', state: cpBusy ? 'busy' : st.state, panel: st.panel, mode: st.mode, res: st.res, safe: st.safe, mapurl: st.mapurl,
-                        removable: !!(st.restorable || st.removable), busy: busy || (rebooting ? 'restart' : null), restart: restartMsg() };
-            if (!cpBusy && st.reason) msg.reason = st.reason;
-            if (!cpBusy && st.carplay) msg.carplay = st.carplay;
-            if (!cpBusy && st.pending) msg.pending = st.pending;
-            if (!cpBusy && st.conflict) msg.conflict = st.conflict;
-            if (!cpBusy && st.recovered) msg.recovered = st.recovered;
-            if (!cpBusy && st.removed) msg.removed = st.removed;
-            if (extra) Object.keys(extra).forEach(function (k) { msg[k] = extra[k]; });
-            msg.aa = aaMsg(aa);
-            if (aaExtra) Object.keys(aaExtra).forEach(function (k) { msg.aa[k] = aaExtra[k]; });
-            msg.wifi = wifi ? wifi.current() : null;
-            msg.own_settings = ownSettings();
-            if (sock) reply(sock, msg); else send(msg);
-        }, fresh);
-    }, fresh);
+    var st = null, aa = null, left = 2;
+    function done() {
+        if (--left) return;
+        var cpBusy = busy === 'carplay';
+        var msg = { ev: 'status', state: cpBusy ? 'busy' : st.state, panel: st.panel, mode: st.mode, res: st.res, safe: st.safe, mapurl: st.mapurl,
+                    removable: !!(st.restorable || st.removable), busy: busy || (rebooting ? 'restart' : null), restart: restartMsg() };
+        if (!cpBusy && st.reason) msg.reason = st.reason;
+        if (!cpBusy && st.carplay) msg.carplay = st.carplay;
+        if (!cpBusy && st.pending) msg.pending = st.pending;
+        if (!cpBusy && st.conflict) msg.conflict = st.conflict;
+        if (!cpBusy && st.recovered) msg.recovered = st.recovered;
+        if (!cpBusy && st.removed) msg.removed = st.removed;
+        if (extra) Object.keys(extra).forEach(function (k) { msg[k] = extra[k]; });
+        msg.aa = aaMsg(aa);
+        if (aaExtra) Object.keys(aaExtra).forEach(function (k) { msg.aa[k] = aaExtra[k]; });
+        msg.wifi = wifi ? wifi.current() : null;
+        msg.own_settings = ownSettings();
+        if (sock) reply(sock, msg); else send(msg);
+    }
+    readState(function (s) { st = s; done(); }, fresh);
+    readAaState(function (a) { aa = a; done(); }, fresh);
 }
 
 function remount(rw, cb) {
@@ -1236,7 +1244,7 @@ function remountRo(tries, cb) {
  * until the next head-unit start. Otherwise a change is left to take effect
  * at the next head-unit start. */
 var recmgrLoaded = require('./recmgr_list.js').recmgrLoaded;
-var parseShow = require('./recovery.js').parseShow;
+var parseShow = inmem.parseShow;
 var DROPIN = process.env.WOC_CARPLAY_DROPIN || '/etc/systemd/system/carplay.service.d/50-waze-on-cluster.conf';
 
 /* cb(null) when t's service may be restarted, else cb(why not). */
@@ -1329,50 +1337,76 @@ function waitActive(t, tries, cb) {
     });
 }
 
-/* Follow one or more units' journals; onLine(text) decides what to keep. oformat
- * is journalctl's -o value: "cat" is the message only (so content matching does
- * not trip on the unit identifier in the prefix). Respawns if journalctl exits;
- * root reads the journal directly. */
-function followJournal(units, oformat, onLine) {
+/* Follow one or more units' journals; onLine(text) decides what to keep.
+ * Respawns if journalctl exits while not quitting; root reads the journal
+ * directly. */
+var journalProcs = [];
+var journalTimers = [];
+function followJournal(units, oformat, extraArgs, onLine) {
+    if (quitting) return;
     var args = [];
     units.forEach(function (u) { args.push('-u', u); });
     args.push('-f', '-o', oformat, '-n', '0');
+    if (extraArgs && extraArgs.length) args = args.concat(extraArgs);
     var j;
     try {
         j = cp.spawn('journalctl', args, { stdio: ['ignore', 'pipe', 'ignore'] });
     } catch (e) { log('journalctl spawn failed: ' + e.message); return; }
+    journalProcs.push(j);
     var buf = '';
     j.stdout.setEncoding('utf8');
     j.stdout.on('data', function (d) {
         buf += d;
         if (buf.length > 1 << 20) buf = buf.slice(-(1 << 16));
-        var i;
-        while ((i = buf.indexOf('\n')) >= 0) {
-            var line = buf.slice(0, i);
-            buf = buf.slice(i + 1);
+        var start = 0, i;
+        while ((i = buf.indexOf('\n', start)) >= 0) {
+            var line = buf.slice(start, i);
+            start = i + 1;
             if (line) onLine(line);
         }
+        if (start > 0) buf = start < buf.length ? buf.slice(start) : '';
     });
-    j.on('close', function () { setTimeout(function () { followJournal(units, oformat, onLine); }, 5000); });
+    j.on('close', function () {
+        var idx = journalProcs.indexOf(j);
+        if (idx >= 0) journalProcs.splice(idx, 1);
+        if (quitting) return;
+        var t = setTimeout(function () {
+            var ti = journalTimers.indexOf(t);
+            if (ti >= 0) journalTimers.splice(ti, 1);
+            followJournal(units, oformat, extraArgs, onLine);
+        }, 5000);
+        journalTimers.push(t);
+    });
     j.on('error', function (e) { log('journalctl error: ' + e.message); });
 }
 
-/* Keep carplay's journal lines (timestamped), flagging the "no map" markers;
- * the LD_PRELOAD scheduler shim's lines carry nothing about CarPlay. */
+/* Follow CarPlay and the AVB talker units in one journalctl process: CarPlay
+ * lines (timestamped, excluding libschedconfig noise) go to carplayLines with
+ * marker flags, and AVB marker lines match on MESSAGE only so the unit name
+ * does not trip them. */
 function followCarplayJournal() {
-    followJournal(['carplay.service'], 'short-iso', function (line) {
-        if (line.indexOf('libschedconfig') >= 0) return;
-        pushCarplay({ t: Date.now(), msg: line.slice(0, 4096), marker: isMarker(line) });
-    });
-}
-
-/* Keep only marker lines of the AVB talker's messages (otherwise noisy); -o cat
- * so the match is on the message, not the avbstreamhandler identifier. */
-function followAvbJournal() {
-    followJournal(['avbstreamhandler.service', 'avbsourcesinkcontroller.service'], 'cat', function (line) {
-        if (!isAvbMarker(line)) return;
-        avbLines.push({ t: Date.now(), msg: line.slice(0, 4096) });
-        if (avbLines.length > 400) avbLines.shift();
+    followJournal(['carplay.service', 'avbstreamhandler.service', 'avbsourcesinkcontroller.service'],
+        'json', ['--output-fields=MESSAGE,_SYSTEMD_UNIT,UNIT,SYSLOG_IDENTIFIER,_PID'], function (line) {
+        var entry;
+        try { entry = JSON.parse(line); } catch (e) { return; }
+        var msg = Array.isArray(entry.MESSAGE) ? Buffer.from(entry.MESSAGE).toString('utf8')
+            : entry.MESSAGE == null ? '' : String(entry.MESSAGE);
+        if (!msg) return;
+        var unit = (entry._SYSTEMD_UNIT && entry._SYSTEMD_UNIT !== 'init.scope') ? entry._SYSTEMD_UNIT : String(entry.UNIT || '');
+        var now = Date.now();
+        if (unit === 'carplay.service') {
+            if (msg.indexOf('libschedconfig') >= 0) return;
+            var ident = entry.SYSLOG_IDENTIFIER || 'carplay';
+            var pid = entry._PID ? '[' + entry._PID + ']' : '';
+            var us = Number(entry.__REALTIME_TIMESTAMP);
+            var ts = new Date(us > 0 ? Math.floor(us / 1000) : now).toISOString().replace(/\.\d+Z$/, 'Z');
+            var text = ts + ' ' + ident + pid + ': ' + msg;
+            pushCarplay({ t: now, msg: own(text.slice(0, 4096)), marker: isMarker(msg) });
+        } else if (unit === 'avbstreamhandler.service' || unit === 'avbsourcesinkcontroller.service') {
+            if (!isAvbMarker(msg)) return;
+            avbLines.push({ t: now, msg: own(msg.slice(0, 4096)) });
+            if (avbLines.length > 400) avbLines.shift();
+        }
     });
 }
 
@@ -1412,7 +1446,10 @@ var dltEverReceived = false;
 var dltRetryTimer = null;      /* the pending dlt-receive restart */
 var dltProc = null;            /* the running dlt-receive child */
 var dltStreakLogged = false;   /* a failure streak was logged; log the recovery */
-function isDltClientMsg(line) { return /^\[[\d. ]+\]~DLT~/.test(line) || line.indexOf('DLT| ') === 0; }
+function isDltClientMsg(line) {
+    var c = line.charCodeAt(0);
+    return (c === 91 && /^\[[\d. ]+\]~DLT~/.test(line)) || (c === 68 && line.indexOf('DLT| ') === 0);
+}
 function dltMessage(run, s) { run.messages = own((run.messages + s).slice(-DLT_TAIL)); }
 function dltHow(run) {
     var how = run.error || (run.signal ? 'signal ' + run.signal : 'exit code ' + run.code);
@@ -1480,20 +1517,33 @@ function followDlt() {
         if (buf.length > 1 << 20) buf = buf.slice(-(1 << 16)); /* a stuck partial line cannot grow unbounded */
         var now = Date.now();
         var had = run.lines;
-        var i;
-        while ((i = buf.indexOf('\n')) >= 0) {
-            var line = buf.slice(0, i).replace(/\s+$/, '');
-            buf = buf.slice(i + 1);
+        var start = 0, i;
+        while ((i = buf.indexOf('\n', start)) >= 0) {
+            var line = buf.slice(start, i);
+            start = i + 1;
             if (!line) continue;
-            if (isDltClientMsg(line)) dltMessage(run, line + '\n');
-            else run.lines++;
+            var end = line.length;
+            while (end > 0) {
+                var ch = line.charCodeAt(end - 1);
+                if (ch === 32 || ch === 9 || ch === 13) end--;
+                else break;
+            }
+            if (end === 0) continue;
+            if (isDltClientMsg(line)) {
+                dltMessage(run, (end < line.length ? line.slice(0, end) : line) + '\n');
+            } else {
+                run.lines++;
+            }
             if (isMarker(line)) {
-                pushCarplay({ t: Date.now(), msg: own('DLT ' + line.slice(0, 4096)), marker: true });
+                var trimmed = end < line.length ? line.slice(0, end) : line;
+                pushCarplay({ t: now, msg: own('DLT ' + trimmed.slice(0, 4096)), marker: true });
             } else if (isDltAvbMarker(line)) {
-                avbLines.push({ t: Date.now(), msg: own('DLT ' + line.slice(0, 4096)) });
+                var trimmedAvb = end < line.length ? line.slice(0, end) : line;
+                avbLines.push({ t: now, msg: own('DLT ' + trimmedAvb.slice(0, 4096)) });
                 if (avbLines.length > 400) avbLines.shift();
             }
         }
+        if (start > 0) buf = start < buf.length ? buf.slice(start) : '';
         if (run.lines > had) {
             run.last_data = now;
             if (!run.first_data) dltReceiving(run, now);
@@ -1616,6 +1666,8 @@ function quit() {
     quitting = true;
     if (dltRetryTimer) { clearTimeout(dltRetryTimer); dltRetryTimer = null; }
     if (dltProc) { try { dltProc.kill('SIGTERM'); } catch (e) {} }
+    journalTimers.splice(0).forEach(clearTimeout);
+    journalProcs.splice(0).forEach(function (j) { try { j.kill('SIGTERM'); } catch (e) {} });
     flushMapSettings();
     if (capture) {
         var c = capture;
@@ -1902,7 +1954,7 @@ function memOf(t, cb, planText) {
  * the copy of aapd.conf the record names (a density or turn-card change
  * plans a new copy). */
 function runsPatch(t, pid, mem) {
-    return mem === 'patched' && (t !== AA || inmem.runsCurrent(t.name, pid) === true);
+    return mem === 'patched' && (t !== AA || inmem.runsCurrent(t.name, pid, mem) === true);
 }
 
 /* Boot recovery's decision for this boot, run now (recovery.js _decide):
@@ -2211,7 +2263,7 @@ function aaHook(which, cb) {
             out(0, 'the patch was turned off; its Patch button applies it');
             return;
         }
-        var reset = highfReset(AA, st), retry = !!st.recovered && !!st.recoveredRev && st.recoveredRev < AA_PATCH_REV;
+        var reset = highfReset(AA, st), retry = !!st.recovered && !!st.recoveredRev && st.recoveredRev < aaPatchRev();
         var off = st.binary === 'original' && st.backup && !st.otherBuild && !st.pending && !(rec && rec.enabled === true);
         function settle() { if (highfInstall && (reset || !off)) highfMark(AA, reset ? 'applied' : 'left'); }
         /* An earlier release's boot recovery put its patch in the files back
@@ -2356,10 +2408,23 @@ function recentReboots(now) {
     try { at = JSON.parse(fs.readFileSync(REBOOTS_FILE, 'utf8')).at; } catch (e) {}
     return (Array.isArray(at) ? at : []).filter(function (t) { return isFinite(t) && t <= now && now - t < REBOOT_SPACING_MS; });
 }
+function fsyncDir(dir) {
+    try {
+        var fd = fs.openSync(dir, 'r');
+        try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    } catch (e) {}
+}
 function recordReboots(times) {
     try { fs.mkdirSync(STATE_DIR, 0o755); } catch (e) { if (e.code !== 'EEXIST') throw e; }
-    fs.writeFileSync(REBOOTS_FILE + '.tmp', JSON.stringify({ at: times }) + '\n');
-    fs.renameSync(REBOOTS_FILE + '.tmp', REBOOTS_FILE);
+    var tmp = REBOOTS_FILE + '.tmp.' + process.pid;
+    var fd = fs.openSync(tmp, 'w', 0o644);
+    try {
+        fs.fchmodSync(fd, 0o644);
+        fs.writeSync(fd, JSON.stringify({ at: times }) + '\n');
+        fs.fsyncSync(fd);
+    } finally { fs.closeSync(fd); }
+    fs.renameSync(tmp, REBOOTS_FILE);
+    fsyncDir(STATE_DIR);
 }
 
 function reply(sock, obj) { try { sock.write(JSON.stringify(obj) + '\n'); } catch (e) {} }
@@ -2499,13 +2564,17 @@ function handle(line, sock) {
     var msg;
     try { msg = JSON.parse(line); } catch (e) { return; }
     if (!msg || !msg.cmd) return;
-    if (msg.cmd === 'status') { status(null, null, { fresh: true }); return; }
+    if (msg.cmd === 'status') {
+        if (sock._initTimer) { clearTimeout(sock._initTimer); sock._initTimer = null; }
+        status(null, null, { fresh: true });
+        return;
+    }
     if (msg.cmd === 'logs') { logsReply(sock); return; }
     if (quitting && msg.cmd === 'capture-start') return;
     if (msg.cmd === 'capture-start' || msg.cmd === 'capture-stop' || msg.cmd === 'capture-status') {
         captureCommand(msg.cmd.slice(8), function (state) {
             reply(sock, { ev: 'capture-reply', capture: state });
-            send({ ev: 'capture', capture: state });
+            broadcastCapture(state);
         });
         return;
     }
@@ -2580,7 +2649,7 @@ function handle(line, sock) {
     } else if (msg.cmd === 'aa-revert') {
         operate('aa', 'reverting', function (cb) { aaRevert(false, false, cb); });
     } else if (msg.cmd === 'aa-density' || msg.cmd === 'aa-card') {
-        var density = msg.cmd === 'aa-density', v = density ? Number(msg.value) : String(msg.value), now = Date.now();
+        var density = msg.cmd === 'aa-density', v = density ? Number(msg.value) : String(msg.value), now = monoMs();
         if ((density ? aapdConf.DENSITIES : aapdConf.CARDS).indexOf(v) < 0) {
             refuse(density ? 'density must be ' + aapdConf.DENSITY_MIN + '-' + aapdConf.DENSITY_MAX + ' in steps of ' + aapdConf.DENSITY_STEP
                 : 'card must be ' + aapdConf.CARDS.join(' or '));
@@ -2615,6 +2684,23 @@ function handle(line, sock) {
     }
 }
 
+var lastCaptureKey = null;
+var lastCaptureState = null;
+function broadcastCapture(state) {
+    var key = JSON.stringify(state);
+    var changed = key !== lastCaptureKey;
+    lastCaptureKey = key;
+    lastCaptureState = state;
+    var s = null;
+    clients.forEach(function (c) {
+        if (c._initTimer) return;
+        if (!changed && c._captureKey === key) return;
+        c._captureKey = key;
+        if (!s) s = JSON.stringify({ ev: 'capture', capture: state }) + '\n';
+        try { c.write(s); } catch (e) {}
+    });
+}
+
 function accept(sock) {
     clients.push(sock);
     sock.setEncoding('utf8');
@@ -2630,10 +2716,22 @@ function accept(sock) {
         }
     });
     sock.on('error', function () {});
-    sock.on('close', function () { clients = clients.filter(function (c) { return c !== sock; }); });
-    /* The backlog, then the current state. */
+    sock.on('close', function () {
+        if (sock._initTimer) { clearTimeout(sock._initTimer); sock._initTimer = null; }
+        clients = clients.filter(function (c) { return c !== sock; });
+    });
+    /* The backlog, then the current state after a brief delay so short-lived
+     * one-shot clients (e.g. profile updates) do not trigger a status poll. */
     logLines.forEach(function (l) { reply(sock, { ev: 'log', line: l }); });
-    status(null, null, { sock: sock });
+    sock._initTimer = setTimeout(function () {
+        sock._initTimer = null;
+        if (sock.destroyed || clients.indexOf(sock) < 0) return;
+        status(null, null, { sock: sock });
+        if (lastCaptureState && sock._captureKey !== lastCaptureKey) {
+            sock._captureKey = lastCaptureKey;
+            reply(sock, { ev: 'capture', capture: lastCaptureState });
+        }
+    }, 50);
 }
 
 /* Make the socket's directory exist and be a real directory this process's
@@ -2817,16 +2915,14 @@ function main() {
         log('patchd listening on ' + SOCK);
         listenLogs();
         followCarplayJournal();
-        followAvbJournal();
         followDlt();
-        wifi = wifiBand.start(log, function () { status(); }, dir);
-        /* The capture's state each second, to the clients, and while a
-         * capture opens or is open to dltRetryNow; with neither, the state
-         * goes nowhere and is not asked for. Only a capture-start through
-         * this daemon opens one. */
+        wifi = wifiBand.start(log, function () { if (clients.length) status(); }, dir);
+        /* The capture's state each second while a client is connected or a
+         * capture may be open (for dltRetryNow); broadcast only when the state
+         * changes or to a newly connected client. */
         setInterval(function () {
             if (!clients.length && !captureMayBeOpen) return;
-            captureCommand('status', function (state) { send({ ev: 'capture', capture: state }); });
+            captureCommand('status', function (state) { broadcastCapture(state); });
         }, 1000);
     }); });
     server.on('error', function (e) { process.stderr.write('patchd: ' + e.message + '\n'); process.exit(1); });
