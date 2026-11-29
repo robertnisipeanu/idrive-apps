@@ -127,9 +127,13 @@ test-x86:
 	docker run --rm --platform linux/amd64 --user "$$(id -u):$$(id -g)" -v "$(CURDIR):/w" -v "$(abspath $(CR)):/cr" -w /w $(IMAGE) \
 		make -s BUILD=$(BUILD)/x86 CR=/cr CXX=g++ JOBS=$(JOBS) test-x86-in-docker
 
+UNIT_CV_PRELOAD = /usr/local/lib/libunit_cv_monotonic.so
+
 test-x86-in-docker:
+	@grep -rnE '(->|\.)(wait_for|wait_until)[[:space:]]*\(' src; [ $$? -eq 1 ] || { \
+		echo "FAIL: std::condition_variable timed waits hang on iDrive 7 (CLOCK_MONOTONIC libstdc++)" >&2; exit 1; }
 	$(MAKE) -j$(JOBS) test-bin
-	$(MAKE) test-cpp
+	LD_PRELOAD=$(UNIT_CV_PRELOAD) $(MAKE) test-cpp
 
 test-firmware:
 	@test -n "$(ROOTFS)" || { echo "set ROOTFS (a copy of the unit's root file system)"; exit 2; }

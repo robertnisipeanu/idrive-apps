@@ -21,11 +21,12 @@
 #ifndef WOC_PACKET_QUEUE_H
 #define WOC_PACKET_QUEUE_H
 
+#include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <time.h>
 
 #include <chrono>
-#include <condition_variable>
 #include <mutex>
 #include <vector>
 
@@ -109,7 +110,7 @@ public:
         if (timeout_ms < 0)
             cv_.wait(lock, ready);
         else
-            cv_.wait_for(lock, std::chrono::milliseconds(timeout_ms), ready);
+            cv_.wait_for_ms(lock, timeout_ms, ready);
         woken_ = false;
         if (closed_ || count_ == 0)
             return false;
@@ -217,8 +218,81 @@ private:
         }
     }
 
+    /* The iDrive 7 unit's libstdc++ creates std::condition_variable on
+     * CLOCK_MONOTONIC, while the build toolchain's <condition_variable>
+     * passes a CLOCK_REALTIME deadline to pthread_cond_timedwait. Configure a
+     * pthread_cond_t directly on CLOCK_MONOTONIC (or relative waits on macOS,
+     * which lacks pthread_condattr_setclock) so wait and clock agree. */
+    class MonotonicCond {
+    public:
+        MonotonicCond()
+        {
+#ifdef __APPLE__
+            pthread_cond_init(&cond_, nullptr);
+#else
+            pthread_condattr_t attr;
+            pthread_condattr_init(&attr);
+            pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
+            pthread_cond_init(&cond_, &attr);
+            pthread_condattr_destroy(&attr);
+#endif
+        }
+        ~MonotonicCond() { pthread_cond_destroy(&cond_); }
+        MonotonicCond(const MonotonicCond &) = delete;
+        MonotonicCond &operator=(const MonotonicCond &) = delete;
+
+        void notify_one() { pthread_cond_signal(&cond_); }
+        void notify_all() { pthread_cond_broadcast(&cond_); }
+
+        template <typename Pred>
+        void wait(std::unique_lock<std::mutex> &lock, Pred pred)
+        {
+            pthread_mutex_t *m = lock.mutex()->native_handle();
+            while (!pred())
+                pthread_cond_wait(&cond_, m);
+        }
+
+        template <typename Pred>
+        void wait_for_ms(std::unique_lock<std::mutex> &lock, int timeout_ms, Pred pred)
+        {
+            if (pred() || timeout_ms <= 0)
+                return;
+            pthread_mutex_t *m = lock.mutex()->native_handle();
+#ifdef __APPLE__
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+            while (!pred()) {
+                const auto rem = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                    deadline - std::chrono::steady_clock::now()).count();
+                if (rem <= 0)
+                    break;
+                struct timespec rel;
+                rel.tv_sec = (time_t)(rem / 1000000000LL);
+                rel.tv_nsec = (long)(rem % 1000000000LL);
+                if (pthread_cond_timedwait_relative_np(&cond_, m, &rel) != 0)
+                    break;
+            }
+#else
+            struct timespec ts;
+            clock_gettime(CLOCK_MONOTONIC, &ts);
+            ts.tv_sec += timeout_ms / 1000;
+            ts.tv_nsec += (long)(timeout_ms % 1000) * 1000000L;
+            if (ts.tv_nsec >= 1000000000L) {
+                ts.tv_sec += 1;
+                ts.tv_nsec -= 1000000000L;
+            }
+            while (!pred()) {
+                if (pthread_cond_timedwait(&cond_, m, &ts) != 0)
+                    break;
+            }
+#endif
+        }
+
+    private:
+        pthread_cond_t cond_;
+    };
+
     mutable std::mutex mutex_;
-    std::condition_variable cv_;
+    MonotonicCond cv_;
     std::vector<Packet> slots_;
     std::vector<std::vector<uint8_t>> free_;
     const size_t max_bytes_;

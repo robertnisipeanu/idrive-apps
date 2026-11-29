@@ -71,7 +71,7 @@ UNIT8_SRC = src/main.cpp src/settings.cpp src/head_unit.cpp src/refused.cpp src/
 LAUNCH_SRC = src/main.cpp src/settings.cpp src/head_unit.cpp src/refused.cpp src/holds.cpp src/launch.cpp src/generation.cpp src/config.cpp client/protocol.cpp src/log.cpp src/ceiling_memory.cpp
 CLIENT_SRC = client/client.cpp client/protocol.cpp client/text.cpp
 
-.PHONY: all test test-cpp test-js test-kit test-kit-bin test-x86 test-x86-in-docker test-kit-x86 image target target-in-docker \
+.PHONY: all test test-cpp test-js test-kit test-kit-bin test-x86 test-x86-in-docker test-kit-x86 test-kit-x86-in-docker image target target-in-docker \
 	test-ramses test-ramses27 test-dlt clean
 
 KIT_TESTS = $(H)/map_upload_test $(H)/yuv_atlas_test $(H)/frame_clock_test $(H)/block_pack_test
@@ -126,19 +126,27 @@ test-kit-bin: $(KIT_TESTS)
 test-kit: $(KIT_TESTS)
 	$(MAKE) -j$(RUN_JOBS) --output-sync=target $(KIT_RUNS)
 
+UNIT_CV_PRELOAD = /usr/local/lib/libunit_cv_monotonic.so
+
 test-x86:
 	$(DOCKER_IMAGE)
 	docker run --rm --platform linux/amd64 --user "$$(id -u):$$(id -g)" -v "$(CURDIR):/w/cluster-render" -w /w/cluster-render $(IMAGE) \
 		make -s BUILD=$(BUILD)/x86 CXX=g++ JOBS=$(JOBS) CXXFLAGS="$(CXXFLAGS) -msse4.2 -mpopcnt -mtune=intel" test-x86-in-docker
 
 test-x86-in-docker:
+	@grep -rnE '(->|\.)(wait_for|wait_until)[[:space:]]*\(' src kit dcsm client include; [ $$? -eq 1 ] || { \
+		echo "FAIL: std::condition_variable timed waits hang on iDrive 7 (CLOCK_MONOTONIC libstdc++)" >&2; exit 1; }
 	$(MAKE) -j$(JOBS) $(KIT_TESTS) $(CPP_TESTS)
-	$(MAKE) -j$(RUN_JOBS) --output-sync=target $(KIT_RUNS) $(CPP_RUNS)
+	LD_PRELOAD=$(UNIT_CV_PRELOAD) $(MAKE) -j$(RUN_JOBS) --output-sync=target $(KIT_RUNS) $(CPP_RUNS)
 
 test-kit-x86:
 	$(DOCKER_IMAGE)
 	docker run --rm --platform linux/amd64 --user "$$(id -u):$$(id -g)" -v "$(CURDIR):/w/cluster-render" -w /w/cluster-render $(IMAGE) \
-		make -s BUILD=$(BUILD)/x86 CXX=g++ JOBS=$(JOBS) CXXFLAGS="$(CXXFLAGS) -msse4.2 -mpopcnt -mtune=intel" test-kit
+		make -s BUILD=$(BUILD)/x86 CXX=g++ JOBS=$(JOBS) CXXFLAGS="$(CXXFLAGS) -msse4.2 -mpopcnt -mtune=intel" test-kit-x86-in-docker
+
+test-kit-x86-in-docker:
+	$(MAKE) -j$(JOBS) $(KIT_TESTS)
+	LD_PRELOAD=$(UNIT_CV_PRELOAD) $(MAKE) -j$(RUN_JOBS) --output-sync=target $(KIT_RUNS)
 
 # ---- host tests -------------------------------------------------------------
 # Each source compiles once into $(H)/obj (the service's include path) and

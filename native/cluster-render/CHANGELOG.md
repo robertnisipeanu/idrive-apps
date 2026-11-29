@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+No runtime change; build checks guard against timed-wait clock mismatches on iDrive 7.
+
 ## 0.8.18
 
 The cluster keeps every app's layers on screen again on iDrive 7, instead of dropping them about 10 seconds after they appear and showing them again 30 seconds later.

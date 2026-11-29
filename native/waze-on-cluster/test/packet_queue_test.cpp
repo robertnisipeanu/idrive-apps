@@ -100,7 +100,12 @@ int main()
         for (uint32_t i = 0; i < 6; i++)
             order = order && q.pop(&p, 0) && id(p) == i && p.dropped == 0 && p.source == (i < 5 ? 1 : 2);
         ok("packets come out in order, with their sizes and sources", order && p.data.size() == 1400);
-        ok("an empty queue times out", !q.pop(&p, 10));
+        const int64_t t0 = PacketQueue::now_us();
+        ok("an empty queue with 0 ms timeout returns at once", !q.pop(&p, 0) && PacketQueue::now_us() - t0 < 50000);
+        const int64_t t1 = PacketQueue::now_us();
+        const bool got = q.pop(&p, 20);
+        const int64_t waited = PacketQueue::now_us() - t1;
+        ok("an empty queue times out on the monotonic clock", !got && waited >= 15000 && waited < 500000);
     }
     {
         /* 8 slots, 12 pushed: the 4 oldest go, and packet 4 says so. */
