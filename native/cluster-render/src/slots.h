@@ -577,6 +577,10 @@ public:
     /* True when the target is requested (Acquiring, Parked, Shown,
      * Lingering): its layers are staged and flushed. */
     bool requested(int target) const { return t_[target].requested; }
+    /* The target's last mapping event (our request of it, or the display's
+     * first showing after that), as on_availability logs it; kNoMapping:
+     * none since the display service last went away after one. */
+    int64_t mapping_ms(int target) const { return t_[target].mapped_ms; }
     /* Its scene is fetched, or being fetched, with no map (Loading,
      * Loaded, or Waiting to be mapped): its layers are staged and flushed. */
     bool loaded(int target) const { return t_[target].loaded; }
@@ -630,6 +634,11 @@ public:
     /* The upload cap and ceiling for incident lines ("cap 5000 ceiling
      * 5500"). Unset: left out. */
     std::function<std::string()> budget_text;
+    /* The display service going away (up false) or coming back (true),
+     * called before anything of it is taken down, so the targets' requests
+     * and mapping events are still as they were (the loss guard,
+     * loss_guard.h). Unset: none. */
+    std::function<void(bool up, int64_t now_ms)> on_display;
     /* The unit reconnects its RAMSES framework: a participant session the display no longer serves (one it kept
      * over a restart of this side, or one whose fetches it stopped completing). Called at every kReconnectAfter-th
      * recovery in a row of a target whose renderer never subscribes, or of a stalled fetch (above), at most once per

@@ -38,6 +38,31 @@ const int kSendFlags = MSG_NOSIGNAL;
 const int kSendFlags = 0;   /* the process ignores SIGPIPE */
 #endif
 
+/* The uid of the process at the other end of a connected socket; -1: not
+ * known. */
+uid_t peer_uid(int fd)
+{
+#ifdef SO_PEERCRED
+    struct ucred cr;
+    socklen_t len = sizeof cr;
+    if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cr, &len) == 0)
+        return cr.uid;
+#else
+    uid_t uid;
+    gid_t gid;
+    if (getpeereid(fd, &uid, &gid) == 0)
+        return uid;
+#endif
+    return (uid_t)-1;
+}
+
+/* The ops that make something: a blocked client's are refused, with why (server.h). */
+bool makes(const std::string &op)
+{
+    static const char *const ops[] = {"layer", "asset", "canvas", "value", "font", "scene", "cutout", "host"};
+    return std::find(std::begin(ops), std::end(ops), op) != std::end(ops);
+}
+
 bool num(const cr::Json &j, const char *key, double lo, double hi, double *out, std::string *err)
 {
     auto it = j.find(key);
@@ -582,6 +607,7 @@ void Server::accept_client(int64_t)
         Client c;
         c.fd = fd;
         c.id = next_client_++;
+        c.uid = peer_uid(fd);
         clients_.push_back(std::move(c));
         status_gen_++;
     }
@@ -601,6 +627,237 @@ void Server::drop_client(size_t i)
     close(c.fd);
     clients_.erase(clients_.begin() + i);
     status_gen_++;
+}
+
+void Server::block(Client &c, const std::string &state, const std::string &why)
+{
+    const size_t layers = c.refs.size(), assets = c.assets.size();
+    comp_->remove_owner(c.id);
+    for (auto &kv : c.shm)
+        unmap(&kv.second);
+    c.shm.clear();
+    c.refs.clear();
+    c.assets.clear();
+    c.layer_sent.clear();
+    c.frame_error.clear();
+    c.hosting_sent.clear();
+    c.blocked = state;
+    c.blocked_why = why;
+    c.held = false;
+    status_gen_++;
+    log_info("client %llu (%s) %s: %zu layers and scenes and %zu assets dropped", (unsigned long long)c.id,
+             c.app.c_str(), state.c_str(), layers, assets);
+    send(c, cr::json_object({{"ev", cr::json_quote("quarantine")},
+                             {"state", cr::json_quote(state)},
+                             {"reason", cr::json_quote(why)}}));
+}
+
+std::vector<int> Server::targets_of(const Client &c) const
+{
+    std::vector<bool> on(slots_->targets().size(), false);
+    for (const auto &kv : c.refs) {
+        const Layer *l = comp_->layer(c.id, kv.second);
+        const int t = l ? l->target() : comp_->scene_target(kv.second);
+        if (t >= 0)
+            on[t] = true;
+    }
+    std::vector<int> out;
+    for (size_t t = 0; t < on.size(); t++)
+        if (on[t])
+            out.push_back((int)t);
+    return out;
+}
+
+void Server::on_display(bool up, int64_t now_ms)
+{
+    if (!guard_.on())
+        return;
+    if (!up) {
+        /* Each app's closest mapping event, letting go or layer made within
+         * the window: a layer made, or the app let go, counts on a target
+         * asked for (so its objects reached the display), a mapping on a
+         * target the app has something on. A held app draws nothing. */
+        const int64_t window = guard_.config().window_ms;
+        std::map<std::string, LossGuard::Suspect> by_app;
+        for (const Client &c : clients_) {
+            if (c.closing || c.app.empty() || !c.blocked.empty() || c.held)
+                continue;
+            LossGuard::Suspect s;
+            s.app = c.app;
+            s.after_ms = -1;
+            const std::vector<int> on = targets_of(c);
+            bool asked = false;
+            for (int t : on)
+                asked = asked || slots_->requested(t);
+            if (c.made_ms >= 0 && c.made_target >= 0 && now_ms - c.made_ms <= window &&
+                slots_->requested(c.made_target)) {
+                s.after_ms = now_ms - c.made_ms;
+                s.what = "a layer made on " + slots_->targets()[c.made_target].name;
+            }
+            if (c.let_go_ms >= 0 && now_ms - c.let_go_ms <= window && asked &&
+                (s.after_ms < 0 || now_ms - c.let_go_ms < s.after_ms)) {
+                s.after_ms = now_ms - c.let_go_ms;
+                s.what = "its layers drawn again";
+            }
+            for (int t : on) {
+                const int64_t after = now_ms - slots_->mapping_ms(t);
+                if (after >= 0 && after <= window && (s.after_ms < 0 || after < s.after_ms)) {
+                    s.after_ms = after;
+                    s.what = "the mapping of " + slots_->targets()[t].name;
+                }
+            }
+            if (s.after_ms < 0)
+                continue;
+            auto it = by_app.find(c.app);
+            if (it == by_app.end() || s.after_ms < it->second.after_ms)
+                by_app[c.app] = s;
+        }
+        std::vector<LossGuard::Suspect> suspects;
+        for (const auto &kv : by_app)
+            suspects.push_back(kv.second);
+        guard_.gone(suspects, now_ms);
+        return;
+    }
+    const LossGuard::Verdict v = guard_.back(now_ms);
+    status_gen_++;
+    for (Client &c : clients_) {
+        if (c.closing)
+            continue;
+        if (std::find(v.quarantined.begin(), v.quarantined.end(), c.app) != v.quarantined.end() &&
+            c.blocked.empty())
+            block(c, "quarantined", guard_.why(c.app));
+        else if (c.blocked == "quarantined" &&
+                 std::find(v.released.begin(), v.released.end(), c.app) != v.released.end())
+            c.closing = true;   /* it reconnects and makes everything again */
+    }
+    if (v.stagger) {
+        stagger(now_ms);
+    } else if (v.ignition && stagger_until_ms_ >= 0) {
+        stagger_until_ms_ = -1;
+        turns_.clear();
+        turn_.clear();
+        for (Client &c : clients_)
+            hold(c, false, -1);
+    }
+}
+
+void Server::hold(Client &c, bool on, int64_t now_ms)
+{
+    if (c.held == on)
+        return;
+    c.held = on;
+    c.let_go_ms = on ? -1 : now_ms;
+    comp_->hold_owner(c.id, on);
+    status_gen_++;
+}
+
+void Server::stagger(int64_t now_ms)
+{
+    stagger_until_ms_ = now_ms + guard_.config().span_ms;
+    turns_.clear();
+    turn_.clear();
+    turn_ms_ = -1;
+    /* fewer strikes first, then in the order they connected */
+    std::vector<std::pair<int, std::string>> order;
+    for (Client &c : clients_) {
+        if (c.closing || c.app.empty() || !c.blocked.empty())
+            continue;
+        hold(c, true, now_ms);
+        bool listed = false;
+        for (const auto &o : order)
+            listed = listed || o.second == c.app;
+        if (!listed)
+            order.push_back(std::make_pair(guard_.strikes(c.app, now_ms), c.app));
+    }
+    std::stable_sort(order.begin(), order.end(),
+                     [](const std::pair<int, std::string> &a, const std::pair<int, std::string> &b) {
+                         return a.first < b.first;
+                     });
+    std::string names;
+    for (const auto &o : order) {
+        turns_.push_back(o.second);
+        names += (names.empty() ? "" : ", ") + o.second;
+    }
+    if (!names.empty())
+        log_info("loss guard: the apps drawn again one at a time for %lld s, each after the one before has been up "
+                 "%lld ms: %s",
+                 (long long)(guard_.config().span_ms / 1000), (long long)guard_.config().window_ms, names.c_str());
+}
+
+void Server::tick(int64_t now_ms)
+{
+    if (stagger_until_ms_ < 0 || !slots_->port().available())
+        return;
+    if (now_ms >= stagger_until_ms_) {
+        stagger_until_ms_ = -1;
+        turns_.clear();
+        turn_.clear();
+        for (Client &c : clients_)
+            hold(c, false, now_ms);
+        log_info("loss guard: no loss for %lld s: every app drawn again at once",
+                 (long long)(guard_.config().span_ms / 1000));
+        return;
+    }
+    if (!turn_.empty()) {
+        /* The app let go last: up longer than the window since then and
+         * since its targets' last mapping, none of them still asked for. */
+        int64_t last = turn_ms_;
+        for (const Client &c : clients_) {
+            if (c.app != turn_ || c.closing)
+                continue;
+            for (int t : targets_of(c)) {
+                const TargetState st = slots_->status(t).state;
+                if (st == TargetState::Acquiring || st == TargetState::Unavailable || st == TargetState::Loading)
+                    return;
+                last = std::max(last, slots_->mapping_ms(t));
+            }
+        }
+        if (now_ms - last <= guard_.config().window_ms)
+            return;
+        turn_.clear();
+    }
+    while (!turns_.empty()) {
+        const std::string app = turns_.front();
+        turns_.pop_front();
+        bool any = false;
+        for (Client &c : clients_)
+            if (c.app == app && c.held && !c.closing) {
+                hold(c, false, now_ms);
+                any = true;
+            }
+        if (!any)
+            continue;
+        turn_ = app;
+        turn_ms_ = now_ms;
+        log_info("loss guard: %s drawn again%s", app.c_str(),
+                 turns_.empty() ? "" : (", then " + std::to_string(turns_.size()) + " more").c_str());
+        return;
+    }
+}
+
+void Server::op_admin(Client &c, const std::string &op)
+{
+    if (c.uid != admin_uid_) {
+        log_warn("client %llu (%s): %s refused: root only", (unsigned long long)c.id, c.app.c_str(), op.c_str());
+        error(c, op, 0, "root only");
+        return;
+    }
+    status_gen_++;
+    if (op == "pause") {
+        if (!paused_)
+            log_warn("paused by root: every client's layers dropped until resume");
+        paused_ = true;
+        for (Client &o : clients_)
+            if (&o != &c && !o.closing && !o.app.empty() && o.blocked.empty())
+                block(o, "paused", "paused by root");
+        return;
+    }
+    if (paused_)
+        log_warn("resumed by root: the paused clients reconnect");
+    paused_ = false;
+    for (Client &o : clients_)
+        if (o.blocked == "paused")
+            o.closing = true;   /* it reconnects and makes everything again */
 }
 
 void Server::read_client(Client &c, int64_t now_ms)
@@ -903,6 +1160,8 @@ void Server::op_layer(Client &c, const cr::Json &j, int64_t now_ms)
         return;
     }
     c.refs[ref] = id;
+    c.made_ms = now_ms;
+    c.made_target = target;
     log_info("client %llu (%s): %s layer %u on %s (%s, z %d)", (unsigned long long)c.id, c.app.c_str(), kind.c_str(),
              id, spec.name.c_str(), klass_name(lp.klass), lp.z);
 }
@@ -949,6 +1208,7 @@ void Server::on_json(Client &c, const std::string &body, int64_t now_ms)
                                  {"scene_anim", comp_->sequences() ? "1" : "0"},
                                  {"over_order", "1"},
                                  {"cutout", comp_->cutouts() ? "1" : "0"},
+                                 {"quarantine", "1"},
 #ifdef __linux__
                                  {"shm_frames", "1"},
                                  {"bin_slot", "1"},
@@ -960,6 +1220,42 @@ void Server::on_json(Client &c, const std::string &body, int64_t now_ms)
         c.hosting_sent.clear();
         c.host_gen = 0;
         log_info("client %llu: %s", (unsigned long long)c.id, c.app.c_str());
+        if (!c.blocked.empty())
+            send(c, cr::json_object({{"ev", cr::json_quote("quarantine")},
+                                     {"state", cr::json_quote(c.blocked)},
+                                     {"reason", cr::json_quote(c.blocked_why)}}));
+        else if (paused_)
+            block(c, "paused", "paused by root");
+        else if (guard_.quarantined(c.app))
+            block(c, "quarantined", guard_.why(c.app));
+        else if (stagger_until_ms_ >= 0) {
+            /* The apps drawn again one at a time: it waits its turn, unless
+             * its app has had it (another of its connections let go). */
+            bool let_go = c.app == turn_;
+            for (const Client &o : clients_)
+                let_go = let_go || (&o != &c && o.app == c.app && !o.held && o.blocked.empty() && !o.closing &&
+                                    std::find(turns_.begin(), turns_.end(), c.app) == turns_.end());
+            if (!let_go) {
+                hold(c, true, now_ms);
+                if (std::find(turns_.begin(), turns_.end(), c.app) == turns_.end())
+                    turns_.push_back(c.app);
+            }
+        }
+        return;
+    }
+    if (op == "pause" || op == "resume") {
+        op_admin(c, op);
+        return;
+    }
+    if (!c.blocked.empty() && op != "status") {
+        /* Nothing it sends reaches the display; what would make something
+         * is refused, the rest (sets, uniforms, drops of what is gone) is
+         * ignored without a word. */
+        double ref = 0;
+        std::string err;
+        num(j, "ref", 0, 4294967295.0, &ref, &err);
+        if (makes(op))
+            error(c, op, (uint32_t)ref, c.blocked + ": " + c.blocked_why);
         return;
     }
     if (op == "layer") {
@@ -987,7 +1283,7 @@ void Server::on_json(Client &c, const std::string &body, int64_t now_ms)
         return;
     }
     if (op == "scene") {
-        op_scene(c, j);
+        op_scene(c, j, now_ms);
         return;
     }
     if (op == "cutout") {
@@ -1194,6 +1490,8 @@ void Server::op_slot(Client &c, uint32_t ref, Layer *l, const cr::Json &j, int64
 
 void Server::on_slot(Client &c, const char *body, size_t n, int64_t now_ms)
 {
+    if (!c.blocked.empty())
+        return;
     uint32_t ref = 0, k = 0;
     if (!cr::parse_slot(body, n, &ref, &k)) {
         error(c, "slot", 0, "malformed slot");
@@ -1440,7 +1738,7 @@ void Server::op_asset(Client &c, const cr::Json &j)
              slots_->targets()[target].name.c_str(), tex_format_name(ap.format), ap.w, ap.h, ap.levels());
 }
 
-void Server::op_scene(Client &c, const cr::Json &j)
+void Server::op_scene(Client &c, const cr::Json &j, int64_t now_ms)
 {
     double ref_d = 0, contend = 0;
     std::string err;
@@ -1495,6 +1793,8 @@ void Server::op_scene(Client &c, const cr::Json &j)
     layers.over = (int32_t)over;
     comp_->set_layers(id, layers);
     c.refs[ref] = id;
+    c.made_ms = now_ms;
+    c.made_target = target;
     c.layer_sent.erase(ref);   /* its state again, even unchanged: send the values again then */
     log_info("client %llu (%s): scene %u %s%s", (unsigned long long)c.id, c.app.c_str(), id,
              comp_->scene_text(id).c_str(), again ? " (replaced)" : "");
@@ -1830,6 +2130,8 @@ void Server::op_uniform(Client &c, uint32_t ref, Layer *l, const cr::Json &j)
 }
 void Server::on_frame(Client &c, const char *body, size_t n, int64_t now_ms)
 {
+    if (!c.blocked.empty())
+        return;
     cr::FrameHeader h;
     if (!cr::parse_frame(body, n, &h)) {
         error(c, "frame", 0, "malformed frame");
@@ -1892,6 +2194,8 @@ void floats_le(const uint8_t *src, size_t n, std::vector<float> *out)
 
 void Server::on_mesh(Client &c, const char *body, size_t n, int64_t now_ms)
 {
+    if (!c.blocked.empty())
+        return;
     cr::MeshHeader h;
     std::string err;
     if (!cr::parse_mesh(body, n, &h, &err)) {
@@ -2150,6 +2454,18 @@ std::string Server::format_status(int64_t now_ms, bool live) const
         s += app_of(kv.second.owner) + " " + layer_host_text(kv.first.first, kv.first.second) + "\n";
     for (const std::string &d : drop_ins_)
         s += "drop-in " + d + "\n";
+    if (paused_)
+        s += "paused by root: every client's layers dropped until `cluster-render resume`\n";
+    s += guard_.status_text(now_ms);
+    if (stagger_until_ms_ >= 0) {
+        std::string waiting;
+        for (const std::string &app : turns_)
+            waiting += (waiting.empty() ? "" : ", ") + app;
+        s += "loss guard: the apps drawn again one at a time" +
+             (live ? " for " + std::to_string((stagger_until_ms_ - now_ms + 999) / 1000) + " s more" : std::string()) +
+             (turn_.empty() ? std::string() : "; let go last: " + turn_) +
+             (waiting.empty() ? std::string() : "; waiting: " + waiting) + "\n";
+    }
     s += live ? slots_->renderer_text(now_ms) : slots_->renderer_state(now_ms);
     s += live ? slots_->port().status_text(now_ms) : slots_->port().status_state();
     s += slots_->table_text();

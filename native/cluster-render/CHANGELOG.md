@@ -6,6 +6,8 @@
 
 Build checks guard against timed-wait clock mismatches on iDrive 7.
 On iDrive 7, apps can open windows through every layer on the cluster with the new `cutout` op, so the cluster's own pop-ups (Check Control messages) show through a layout that covers the panel.
+An app whose layers keep making the cluster's display restart (the cluster and the HUD lost every 8 to 15 seconds) is kept off the cluster until the next ignition cycle after its second such restart within two minutes, while every other app keeps drawing; after each restart the apps come back one at a time, so the restart is pinned on the right app; the app is told, and the log names it (`loss_guard_*` settings, README.md "Loss guard").
+As root, `cluster-render pause` takes every app's content off the cluster and the HUD without stopping the service, and `cluster-render resume` brings it back.
 
 ## 0.8.18
 

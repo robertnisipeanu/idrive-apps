@@ -491,6 +491,15 @@ public:
     unsigned fps_cap = 0;
     std::string fps_cap_app;
     std::function<void(unsigned fps, const std::string &app)> on_fps_cap;
+    /* "quarantined" (the service's loss guard keeps this app off the
+     * display until the next ignition cycle) or "paused" (root paused every
+     * app), from the service's quarantine event, with why; empty while
+     * neither. Meanwhile nothing of the client's is drawn and what it makes
+     * is refused; when it ends the service closes the connection and the
+     * client makes everything again (PROTOCOL.md "quarantine").
+     * on_quarantine: it began, and again empty when the connection goes. */
+    std::string quarantine, quarantine_reason;
+    std::function<void(const std::string &state, const std::string &reason)> on_quarantine;
     void request_status();
     /* The service's hello: its backend ("id7", "id8") and targets ("map:1088x480,..."). */
     std::string backend, targets;

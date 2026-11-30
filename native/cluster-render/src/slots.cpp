@@ -953,6 +953,8 @@ void SlotManager::drop_kept(const char *why, int64_t now_ms)
 
 void SlotManager::on_availability(bool up, int64_t now_ms)
 {
+    if (on_display)
+        on_display(up, now_ms);
     if (!slots_.empty())
         status_gen_++;
     slots_.clear();

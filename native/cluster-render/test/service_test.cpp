@@ -24,7 +24,14 @@
  * the seat-belt panel parked there; released with the map and at stop; the
  * map's layer choosing it with guide_hold, and a client without the field
  * getting it. Cluster restarts right after the hold's mapping, again and
- * again: the map and the hold shown again after each. A video frame repeated: a few bytes
+ * again, the loss guard off: the map and the hold shown again after each.
+ * The loss guard on: a map app and a theme the KOMBI cannot take, started
+ * together: the first loss ambiguous, then the apps drawn again one at a
+ * time, the theme alone quarantined, the map app never struck and drawing
+ * (loss_guard_two_apps); a lone app quarantined after two losses, an
+ * ignition cycle letting it back, slot locks and ignition cycles no strike
+ * (loss_guard_one_app). Root's pause and
+ * resume, refused from another uid (pause_resume). A video frame repeated: a few bytes
  * that keep the layer from stalling, to a service that takes repeats; the
  * last frame whole again to one that does not, to one that restarted and
  * after the service refuses the layer; a refused layer's still map answered
@@ -66,6 +73,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -517,13 +525,15 @@ static void kombi_restart(Rig &r)
     r.port.set_up(true);
 }
 
-/* Cluster restarts right after the hold's mapping, again and again: each
- * logged naming the target mapped last, and the map and the hold shown
- * again after each; the map's client never told either is disabled, the
- * status has no line about it; after a service restart the same. */
+/* Cluster restarts right after the hold's mapping, again and again, with
+ * the loss guard off (loss_guard_two_apps() has it on): each logged
+ * naming the target mapped last, and the map and the hold shown again after
+ * each; the map's client never told either is disabled, the status has no
+ * line about it; after a service restart the same. */
 static void display_drops()
 {
     Rig r;
+    r.sc.loss_guard.window_ms = 0;
     hold_rig(r);
     cr::Client a("waze", r.path);
     Events ea;
@@ -566,6 +576,274 @@ static void display_drops()
     }
     ours = r.port.row(0x105, kGuide);
     ok("a service restart: the map and the hold shown", ea.target["map"] == "shown" && ours && ours->map_status == 1);
+}
+
+/* The display service away for away_ms, then back. */
+static void display_away(Rig &r, int64_t away_ms)
+{
+    r.port.watchdog();
+    r.port.set_up(false);
+    r.pump(away_ms, away_ms > 5000 ? 100 : 5);
+    r.port.set_up(true);
+}
+
+/* The lines logged since *seq, one string. */
+static std::string log_since(uint64_t *seq)
+{
+    std::vector<std::string> lines;
+    cld::log_lines_since(seq, &lines);
+    std::string s;
+    for (const std::string &l : lines)
+        s += l + "\n";
+    return s;
+}
+
+static bool logged(uint64_t *seq, const std::string &part)
+{
+    return has(log_since(seq), part);
+}
+
+/* A KOMBI that cannot take the panel's layers: its display service goes
+ * away 2 s after the panel is shown, back after away_ms. Pumps ms; returns
+ * the losses. */
+static int heavy_panel(Rig &r, int64_t ms, const std::function<bool()> &stop, int64_t away_ms = 8000)
+{
+    int losses = 0;
+    int64_t shown_at = -1;
+    const int64_t end = r.now + ms;
+    while (r.now < end && !stop()) {
+        r.pump(50);
+        if (r.svc->slots().status(1).state != TargetState::Shown) {
+            shown_at = -1;
+            continue;
+        }
+        if (shown_at < 0)
+            shown_at = r.now;
+        if (r.now - shown_at >= 2000) {
+            display_away(r, away_ms);
+            losses++;
+            shown_at = -1;
+        }
+    }
+    return losses;
+}
+
+static const cr::EffectOptions kWhite{"#version 100\nvoid main(){gl_FragColor=vec4(1.0);}", "", 0};
+
+/* The loss guard (loss_guard.h) over the socket, the car's case: a map app
+ * and a theme whose panel the KOMBI cannot take, started together. The
+ * first loss has both in the window: ambiguous, no strike; then the apps
+ * are drawn again one at a time, the one waiting its turn told why, so each
+ * loss falls in the theme's window alone: two strikes quarantine it, it is
+ * told, its layer dropped and what it makes refused; the map app is never
+ * struck and keeps drawing. Either app connected first. */
+static void loss_guard_two_apps(bool map_first)
+{
+    Rig r;
+    r.port.stock_map(0x100, kHmiMap);
+    std::unique_ptr<cr::Client> first(new cr::Client(map_first ? "carplay" : "theme", r.path));
+    r.clients = {first.get()};
+    r.pump(20);
+    std::unique_ptr<cr::Client> second(new cr::Client(map_first ? "theme" : "carplay", r.path));
+    cr::Client &a = map_first ? *second : *first, &b = map_first ? *first : *second;
+    Events ea, eb;
+    ea.wire(a);
+    eb.wire(b);
+    std::vector<std::string> told;
+    a.on_quarantine = [&](const std::string &state, const std::string &why) { told.push_back(state + ": " + why); };
+    r.clients = {first.get(), second.get()};
+    r.pump(50);
+    {
+        Raw probe(r.path);
+        probe.send("{\"op\":\"hello\",\"app\":\"probe\",\"proto\":1}");
+        r.pump(20);
+        ok("loss guard: the hello says the service tells a quarantine",
+           probe.events().find("\"quarantine\":1") != std::string::npos);
+    }
+    uint64_t seq = 0;
+    logged(&seq, "");
+    cr::LayerOptions ml;
+    ml.target = "map";
+    ml.contend = true;
+    cr::VideoOptions vo;
+    vo.stall_ms = 600000;
+    const uint32_t map = b.video(ml, vo);
+    const std::vector<uint8_t> f = atlas(1);
+    b.frame(map, f.data(), f.size(), 1);
+    cr::LayerOptions pl;
+    pl.target = "panel";
+    a.effect(pl, kWhite);
+    int losses = heavy_panel(r, 3000, [] { return false; });
+    std::string text = r.svc->server().status_text(r.now);
+    ok("both mapped at once, then a loss: ambiguous, logged, no strike",
+       losses == 1 && logged(&seq, "more than one app in the window (carplay ") &&
+           !has(text, "strike") && told.empty());
+    r.pump(300);
+    text = r.svc->server().status_text(r.now);
+    if (map_first)
+        ok("then one at a time: the map app first (connected first), the theme waiting, told why",
+           has(text, "loss guard: the apps drawn again one at a time") && has(text, "waiting: theme") &&
+               has(text, "effect of theme on panel, content z 0: waiting - loss guard: after the display service "
+                         "went away the apps are drawn again one at a time"));
+    else
+        ok("then one at a time: the theme first (connected first), the map app waiting, told why",
+           has(text, "loss guard: the apps drawn again one at a time") && has(text, "waiting: carplay") &&
+               has(text, "video of carplay on map, content z 0: waiting - loss guard: after the display service "
+                         "went away the apps are drawn again one at a time") &&
+               eb.layer[map] == "waiting");
+    losses += heavy_panel(r, 60000, [&] { return !a.quarantine.empty(); });
+    text = r.svc->server().status_text(r.now);
+    ok("each loss then in the theme's window alone: struck twice and quarantined, three losses in all",
+       losses == 3 && a.quarantine == "quarantined" && told.size() == 1 &&
+           told[0].find("quarantined: the display service went away") == 0 &&
+           logged(&seq, "loss guard: theme quarantined until the next ignition cycle"));
+    ok("the map app never struck", !has(text, "loss guard: carplay") && b.quarantine.empty());
+    r.pump(10000);
+    text = r.svc->server().status_text(r.now);
+    ok("the theme's layer dropped and its panel released; the map app let go in turn and drawing",
+       !has(text, "of theme") && r.svc->slots().status(1).state == TargetState::Idle && eb.target["map"] == "shown" &&
+           eb.layer[map] == "shown");
+    const size_t errors = ea.errors.size();
+    a.effect(pl, kWhite);
+    r.pump(500);
+    ok("what the theme makes is refused, the panel stays idle",
+       ea.errors.size() == errors + 1 &&
+           ea.errors.back().find("layer: quarantined: the display service went away") == 0 &&
+           r.svc->slots().status(1).state == TargetState::Idle);
+    r.pump(130000, 100);
+    ok("no loss for the span: every app drawn at once again", logged(&seq, "every app drawn again at once") &&
+                                                                 !has(r.svc->server().status_text(r.now),
+                                                                      "one at a time"));
+}
+
+/* The loss guard with one app: two losses right after its panel is
+ * shown quarantine it; an absence of 60 s, an ignition cycle, ends the
+ * quarantine, and the app reconnects and is drawn again, all at once. Slot
+ * locks right after a mapping, and absences as long as an ignition cycle,
+ * are no strike. */
+static void loss_guard_one_app()
+{
+    Rig r;
+    cr::Client a("theme", r.path);
+    Events ea;
+    ea.wire(a);
+    r.clients = {&a};
+    r.pump(50);
+    uint64_t seq = 0;
+    logged(&seq, "");
+    cr::LayerOptions pl;
+    pl.target = "panel";
+    const uint32_t fx = a.effect(pl, kWhite);
+    const int losses = heavy_panel(r, 60000, [&] { return !a.quarantine.empty(); });
+    const std::string log = log_since(&seq);
+    ok("a lone app: struck at each loss, quarantined at the second",
+       losses == 2 && a.quarantine == "quarantined" && has(log, "strike 1 of 2 against theme") &&
+           has(log, "loss guard: theme quarantined"));
+    r.pump(5000);
+    ok("its panel released", ea.target["panel"] == "idle");
+    const int reconnects = ea.ready;
+    display_away(r, 61000);
+    r.pump(6000);
+    ok("away 61 s, an ignition cycle: the quarantine ended, logged; the app reconnects and is shown at once",
+       logged(&seq, "an ignition cycle: no strike, every strike forgotten, quarantine ended for theme") &&
+           !has(r.svc->server().status_text(r.now), "loss guard") && ea.ready > reconnects && a.quarantine.empty() &&
+           ea.target["panel"] == "shown" && ea.layer[fx] == "shown");
+
+    Rig q;
+    cr::Client c("theme", q.path);
+    Events ec;
+    ec.wire(c);
+    q.clients = {&c};
+    q.pump(50);
+    c.effect(pl, kWhite);
+    q.pump(2000);
+    seq = 0;
+    logged(&seq, "");
+    for (int k = 0; k < 2; k++) {
+        q.port.lock(0x203, true);
+        q.pump(3000);
+        q.port.lock(0x203, false);
+        q.pump(2000);
+    }
+    ok("two slot locks right after the mapping: the loss logged as a slot lock, no strike, the panel shown",
+       logged(&seq, "INCIDENT target panel lost: slot locked") &&
+           !has(q.svc->server().status_text(q.now), "loss guard") && ec.target["panel"] == "shown" &&
+           c.quarantine.empty());
+    for (int k = 0; k < 2; k++) {
+        q.pump(2000);
+        display_away(q, 60000);
+        q.pump(2000);
+    }
+    ok("two absences of 60 s, each 2 s after the mapping: no strike, the panel shown",
+       !has(q.svc->server().status_text(q.now), "loss guard") && ec.target["panel"] == "shown" &&
+           c.quarantine.empty());
+}
+
+/* Root's pause and resume over the socket: refused from another uid; paused,
+ * every client's layers dropped and each told, the targets released and the
+ * stock map shown again, a client connecting meanwhile told too and what it
+ * makes refused, the status saying so; resumed, every client reconnects and
+ * is drawn again. */
+static void pause_resume()
+{
+    Rig r;
+    r.sc.admin_uid = getuid() + 1;
+    r.start();
+    r.port.stock_map(0x100, kHmiMap);
+    cr::Client a("theme", r.path), b("carplay", r.path);
+    Events ea, eb;
+    ea.wire(a);
+    eb.wire(b);
+    r.clients = {&a, &b};
+    r.pump(50);
+    cr::LayerOptions ml;
+    ml.target = "map";
+    ml.contend = true;
+    const uint32_t map = show_map(r, b, ml);
+    cr::LayerOptions pl;
+    pl.target = "panel";
+    const uint32_t fx = a.effect(pl, kWhite);
+    r.pump(500);
+    ok("pause: the map and the panel shown", eb.target["map"] == "shown" && ea.target["panel"] == "shown");
+    {
+        Raw other(r.path);
+        other.send("{\"op\":\"pause\"}");
+        r.pump(50);
+        ok("pause from a uid not root's: refused, nothing paused",
+           other.events().find("root only") != std::string::npos && !r.svc->server().paused() &&
+               a.quarantine.empty() && ea.target["panel"] == "shown");
+    }
+    r.svc->server().set_admin_uid(getuid());
+    Raw root(r.path);
+    root.send("{\"op\":\"pause\"}");
+    r.pump(5000);
+    const SlotInfo *hmi = r.port.row(0x100, kHmiMap);
+    std::string text = r.svc->server().status_text(r.now);
+    ok("paused: both apps told, their layers dropped, both targets released, the stock map shown again",
+       r.svc->server().paused() && a.quarantine == "paused" && b.quarantine == "paused" &&
+           a.quarantine_reason == "paused by root" && ea.target["panel"] == "idle" && eb.target["map"] == "idle" &&
+           hmi && hmi->map_status == 1 && !has(text, "of theme") && !has(text, "of carplay") &&
+           has(text, "paused by root"));
+    cr::Client c("late", r.path);
+    Events ec;
+    ec.wire(c);
+    r.clients = {&a, &b, &c};
+    r.pump(500);
+    c.effect(pl, kWhite);
+    r.pump(500);
+    ok("a client connecting while paused: told, what it makes refused",
+       c.quarantine == "paused" && !ec.errors.empty() && ec.errors.back() == "layer: paused: paused by root" &&
+           ea.target["panel"] == "idle");
+    root.send("{\"op\":\"resume\"}");
+    r.pump(1000);
+    const std::vector<uint8_t> f = atlas(2);
+    b.frame(map, f.data(), f.size(), 2);   /* a producer's next frame: a video sends none again by itself */
+    r.pump(4000);
+    text = r.svc->server().status_text(r.now);
+    ok("resumed: every client reconnects and is drawn again, the status clear",
+       !r.svc->server().paused() && a.quarantine.empty() && b.quarantine.empty() && c.quarantine.empty() &&
+           ea.target["panel"] == "shown" && ea.layer[fx] == "shown" && eb.target["map"] == "shown" &&
+           !has(text, "paused"));
 }
 
 /* A service that answers the hello as told and keeps what the client
@@ -4583,6 +4861,10 @@ int main()
     guide_hold_choice();
     hud_yield_choice();
     display_drops();
+    loss_guard_two_apps(false);
+    loss_guard_two_apps(true);
+    loss_guard_one_app();
+    pause_resume();
     repeats();
     fresh_frames();
     fresh_frames_give_way();

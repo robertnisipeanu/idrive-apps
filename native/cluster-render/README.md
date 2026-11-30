@@ -159,6 +159,56 @@ Every client's layers on a target are drawn in that target's scene.
   be accepted and never fetched. When the service restarts with the car
   running, the KOMBI already shows the HMI's content and the request goes
   at once.
+- **Loss guard.** An app whose layers keep taking the KOMBI's display
+  service down is kept off the display until the next ignition cycle; the
+  other apps keep drawing (`src/loss_guard.h`). Seen on an iDrive 7 car:
+  layers too heavy for the KOMBI's GPU take the display service (Dcsm2)
+  away 2-3 s after they are mapped, it comes back 8-60 s later, the targets
+  are mapped again and it goes again, every 8-15 s, for as long as the app
+  runs, the cluster and the HUD lost each time.
+  - An app's events: a target it has layers on mapped (asked for, or first
+    shown), a layer or scene made on a target that is asked for, its layers
+    drawn again (below). The display service going away within
+    `loss_guard_window_ms` (6 s) of one app's event, and coming back within
+    `loss_guard_ignition_ms` (60 s), is a strike against that app. With
+    more than one app's event in the window (two apps started together)
+    the loss is ambiguous: logged, no strike.
+  - After every loss that was not an ignition cycle, and for
+    `loss_guard_span_ms` after it, the apps are drawn again one at a time,
+    so the next loss falls in one app's window: when the display service
+    is back every app is held (its layers wait, `reason` `loss guard: after
+    the display service went away the apps are drawn again one at a time`,
+    and want no target), then let go in turn, those with fewer strikes
+    first, then in the order they connected; the next once the one before
+    has been up longer than the window since it was let go and since its
+    targets' last mapping. An app connecting meanwhile waits its turn. A
+    span with no loss draws every app at once again. Without a recent loss
+    nothing is held. A held app's objects stay in a scene another app
+    shows; whether the KOMBI takes them in without drawing them is
+    CAR-ONLY.
+  - `loss_guard_strikes` (2) strikes within `loss_guard_span_ms` (120 s)
+    quarantine the app: the layers, scenes and assets of each of its
+    connections are dropped (a layer merely hidden would keep its shader in
+    the scene), what it makes is refused, the rest it sends is ignored, it
+    is told (`quarantine` event, PROTOCOL.md), and one log line names it
+    and the timings (`loss guard: <app> quarantined until the next
+    ignition cycle: the display service went away 2117 ms after the
+    mapping of panel and 2301 ms after the mapping of panel within 10 s`).
+    Its targets are released when nothing else wants them, so the stock
+    content shows. Apps are known by the `app` of their hello.
+  - Not strikes: a slot lock (a warning, a door open, a call), a pop-up, a
+    take-over or any other loss with the display service up, and a
+    display service away `loss_guard_ignition_ms` or longer: that is an
+    ignition cycle, which forgets every strike, ends every quarantine (the
+    service closes the app's connections; the app reconnects and makes its
+    layers again) and draws every app at once.
+  - Kept in memory only: a restart of the service starts with no strike.
+    `cluster-render status` lists strikes, quarantines and the apps
+    waiting their turn (`loss guard: ...`). `loss_guard_window_ms = 0` or `loss_guard_strikes = 0` turns it
+    off.
+  - This is not the mapping guard of 0.5.x and older, which disabled a
+    target's mapping for every app and kept its strikes on disk across
+    boots.
 - **Stalled fetches** (iDrive 7). A fetch the KOMBI accepts and does not
   complete within 5 s, or a request after one that gets no answer, is asked
   for again on the retry steps. From the second in a row the scene is published again, and every third in a row
@@ -399,7 +449,18 @@ each key there replaces the shipped value, and `key += a,b` adds to a list.
 file, local_conf or the command line stops the service (exit 2).
 
 `cluster-render status` prints the targets, the display service's state,
-every client's layers and the upload cap. The log is in
+every client's layers, the loss guard's strikes and quarantines and the
+upload cap.
+
+As root, `cluster-render pause` drops every client's layers, so the
+cluster and the HUD show the stock content, without stopping the service
+(for a watchdog, or when something drawn makes the cluster misbehave):
+each client is told (`quarantine` event, `state` `paused`), what it makes
+is refused, and so for clients that connect meanwhile.
+`cluster-render resume` ends it: the service closes the paused clients'
+connections, and they reconnect and make their layers again. Both print
+the status after; from any other user they are refused (`root only`). A
+pause lasts until `resume` or the service's next start. The log is in
 `/var/opt/cluster-render/log/cluster-render.log` (and `.log.1`), in UTC.
 
 ### iDrive 8

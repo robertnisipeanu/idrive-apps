@@ -33,7 +33,9 @@
  * that takes them; a shared value a layer's uniform follows, set and
  * animated; a pivot, a part following it and an eased animation; a font
  * and text layers drawn by the service, a line of 64 glyphs one message of
- * its string; close() and connect() in one tick making one connection. */
+ * its string; root's pause telling every client (quarantine 'paused') and
+ * resume reconnecting them, drawn again; close() and connect() in one tick
+ * making one connection. */
 'use strict';
 
 const assert = require('assert');
@@ -750,6 +752,30 @@ async function main() {
         show.close();
         ok('showcase: the geometry page draws 16 instances where the hello says the service draws them',
             asked && seen.some((m) => m.op === 'part' && m.instances === 16));
+    }
+
+    {
+        const told = [];
+        waze.on('quarantine', (state, reason) => told.push(state + (reason ? ': ' + reason : '')));
+        const admin = net.connect(sock);
+        const send = (obj) => {
+            const body = Buffer.from(JSON.stringify(obj));
+            const head = Buffer.alloc(5);
+            head.writeUInt32LE(body.length + 1, 0);
+            head[4] = 0x4a;
+            admin.write(Buffer.concat([head, body]));
+        };
+        admin.on('error', () => {});
+        send({ op: 'pause' });
+        ok('paused by root: the client told, its target released',
+            await until(() => told[0] === 'paused: paused by root' && waze.quarantine === 'paused' &&
+                ew.target.map === 'idle', 4000));
+        const readies = ew.ready;
+        send({ op: 'resume' });
+        ok('resumed: the connection closed, the client reconnects and is shown again',
+            await until(() => ew.ready > readies && waze.quarantine === '' && told.indexOf('') >= 0 &&
+                ew.layer[map] === 'shown' && ew.target.map === 'shown', 6000));
+        admin.destroy();
     }
 
     clearInterval(feed);
