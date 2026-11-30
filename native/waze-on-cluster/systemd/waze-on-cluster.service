@@ -42,7 +42,11 @@ ExecStartPre=-+/bin/sh -c 'mkdir -p /var/opt/waze-on-cluster/log /var/opt/waze-o
 # with its geometry here, a line WOC_SRC_CROP=-s src_crop=<crop>, which
 # overrides the conf's. Read at each start.
 EnvironmentFile=-/var/opt/waze-on-cluster/aa-crop.env
-ExecStart=/var/opt/waze-on-cluster/current/waze-on-cluster -c /var/opt/waze-on-cluster/current/waze-on-cluster.conf $WOC_SRC_CROP
+# With CarPlay's patch advertising another map size (an apply with `res`),
+# patchd writes it here, a line WOC_TEX_SIZE=-s tex_size=<WxH>, which
+# overrides the conf's. Read at each start.
+EnvironmentFile=-/var/opt/waze-on-cluster/map-size.env
+ExecStart=/var/opt/waze-on-cluster/current/waze-on-cluster -c /var/opt/waze-on-cluster/current/waze-on-cluster.conf $WOC_SRC_CROP $WOC_TEX_SIZE
 # The head unit's slice for its standard services, where carplay and the
 # AVB stream handler run: level with the HMI, not ahead of it.
 Slice=standard.slice

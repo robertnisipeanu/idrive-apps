@@ -191,6 +191,13 @@ upload budget is cluster-render's: set it with `upload_kb_per_s` in
 
 The map covers the cluster's central map area, 1088x480 on the 1920x720
 panel. The patch advertises exactly that, so `tex_size` must equal it.
+An app that hosts the map in a window of its own can ask for a map of that
+window's size instead, up to the whole 1920x720 panel: patchd's `apply` with
+`res` (and `safe`, `mm`) makes CarPlay advertise it and writes
+`/var/opt/waze-on-cluster/map-size.env`, which sets the render's `tex_size`
+at its next start; the host then shows the phone's pixels 1:1. On the map
+slot such a map is fitted into the 1088x480 area. A larger map costs more
+upload for the same motion (1920x720 is 2.65 times 1088x480).
 `src_crop` takes part of a picture of one size and scales it to `tex_size`
 (Android Auto's 1280x720 stream has its map in the top 1280x564).
 `map_rect` draws the map stretched into a rect of the map slot.

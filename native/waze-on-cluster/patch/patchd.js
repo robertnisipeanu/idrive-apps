@@ -32,6 +32,12 @@
  *                    applies; the render joins the media bus); udp = udp://
  *                    stream sink (the bridge accepts a stream where it rejects a
  *                    file); fifo = file:// FIFO sink
+ *                    With "res":"WxH" (64x32 to 1920x720, the width a multiple
+ *                    of 4), "safe":"WxH+X+Y"|"full" and "mm":"density" (high
+ *                    panel only), CarPlay advertises that map size, safe area
+ *                    and physical size (carplay_patch.js --res, --safe, --mm)
+ *                    and the render decodes at that size from its next start
+ *                    (TEX_ENV). An apply without them goes back to 1088x480.
  *                  {"cmd":"revert"}
  *                  {"cmd":"aa-apply"} | {"cmd":"aa-revert"}   the Android Auto patch
  *                  {"cmd":"aa-density","value":n} | {"cmd":"aa-card","value":"shown"|"hidden"}
@@ -212,6 +218,13 @@ var AA_CARD_FILE = path.join(STATE_DIR, 'aa-card');
  * render (EnvironmentFile): the card's rows grow with the density. The
  * shipped waze-on-cluster.conf holds the crop for the card shown. */
 var AA_CROP_ENV = path.join(STATE_DIR, 'aa-crop.env');
+/* The render's map size when CarPlay's patch advertises another than the
+ * default 1088x480 (an apply with `res`): a line WOC_TEX_SIZE=-s
+ * tex_size=WxH, which waze-on-cluster.service passes on its command line, so
+ * the render decodes the phone's picture at the size the phone draws it.
+ * Read when the render starts; written from the arguments a plan was made
+ * with, removed with them. */
+var TEX_ENV = path.join(STATE_DIR, 'map-size.env');
 var REBOOTS_FILE = path.join(STATE_DIR, 'reboots.json');
 /* The targets the HIGH F reset is done with (highfReset): { carplay, aa },
  * each "applied", "left" or "user". */
@@ -1927,11 +1940,65 @@ function revert(noRestart, dropBackup, done) { revertFile(CP, noRestart, dropBac
 /* The plan's arguments for the patcher: the panel, the coding it checks
  * and the sink of the mode (avb: the stock sink; udp: the stream sink this
  * tool receives; fifo: the file:// FIFO). */
-function planArgs(panel, mode) {
+function planArgs(panel, mode, size) {
     var args = ['--panel', panel, '--coding', CODING];
     if (mode === 'udp') args.push('--sink', 'udp://127.0.0.1:' + UDP_PORT + '?mime_type=video/H264');
     else if (mode !== 'avb') args.push('--capture', FIFO);
+    if (size && size.res) args.push('--res', size.res);
+    if (size && size.safe) args.push('--safe', size.safe);
+    if (size && size.mm) args.push('--mm', size.mm);
     return args;
+}
+
+/* An apply's map size, from its message: { res, safe, mm } (each optional),
+ * or { err }. `res` is a size the render can decode the map at as well as
+ * one the patch advertises (TEX_MAX, the width a multiple of 4, both even);
+ * `safe` and `mm` go to the patcher as they are, which checks them against
+ * the frame. Only for the high panel. */
+var TEX_MAX = { w: 1920, h: 720 };
+function sizeOf(msg, panel) {
+    var size = {};
+    if (msg.res !== undefined && msg.res !== null) {
+        var m = /^([0-9]{2,4})x([0-9]{2,4})$/.exec(String(msg.res));
+        if (!m) return { err: 'res must be WxH' };
+        var w = parseInt(m[1], 10), h = parseInt(m[2], 10);
+        if (w < 64 || h < 32 || w > TEX_MAX.w || h > TEX_MAX.h || w % 4 || h % 2)
+            return { err: 'res ' + msg.res + ' out of range: 64x32 to ' + TEX_MAX.w + 'x' + TEX_MAX.h + ', the width a multiple of 4, the height even' };
+        size.res = w + 'x' + h;
+    }
+    if (msg.safe !== undefined && msg.safe !== null) {
+        if (!/^([0-9]+x[0-9]+\+[0-9]+\+[0-9]+|full)$/.test(String(msg.safe))) return { err: 'safe must be WxH+X+Y or full' };
+        size.safe = String(msg.safe);
+    }
+    if (msg.mm !== undefined && msg.mm !== null) {
+        if (msg.mm !== 'density') return { err: 'mm must be density' };
+        size.mm = 'density';
+    }
+    if ((size.res || size.safe || size.mm) && panel !== 'high') return { err: 'res, safe and mm go with panel high' };
+    return size;
+}
+
+/* The render's map size for a carplay plan's arguments: the --res it was
+ * made with, or null for the default (no --res, or one the render does not
+ * take). */
+function texOfArgs(args) {
+    var i = Array.isArray(args) ? args.indexOf('--res') : -1;
+    var res = i >= 0 ? args[i + 1] : null;
+    var m = res ? /^([0-9]+)x([0-9]+)$/.exec(res) : null;
+    if (!m) return null;
+    var w = parseInt(m[1], 10), h = parseInt(m[2], 10);
+    if (w < 64 || h < 32 || w > TEX_MAX.w || h > TEX_MAX.h || w % 4 || h % 2 || (w === 1088 && h === 480)) return null;
+    return w + 'x' + h;
+}
+
+/* TEX_ENV as the plan's arguments say (null: removed). Whether it changed. */
+function syncTexEnv(args) {
+    var tex = args ? texOfArgs(args) : null, text = tex ? 'WOC_TEX_SIZE=-s tex_size=' + tex + '\n' : null;
+    if (readText(TEX_ENV) === text) return false;
+    if (text === null) { unlinkQuiet(TEX_ENV); log('map size: the render decodes at the default 1088x480 from its next start'); return true; }
+    saveFile(TEX_ENV, text);
+    log('map size: the render decodes at ' + tex + ' from its next start (' + TEX_ENV + ')');
+    return true;
 }
 
 /* Android Auto's: aapd.conf, the coding and the owner's density and
@@ -2192,11 +2259,13 @@ function inmemHook(which, cb) {
          * whose sites the patcher finds and verifies is planned, on trial
          * until it ran healthy on this car. */
         var keep = rec && rec.enabled === true && Array.isArray(rec.args) && rec.args.length ? rec.args : null;
-        inmemApply(CP, keep || planArgs('high', 'avb'), true, function (err, roErr, activation, conflict2, why) {
+        var installArgs = keep || planArgs('high', 'avb');
+        inmemApply(CP, installArgs, true, function (err, roErr, activation, conflict2, why) {
             if (roErr) log('WARNING: ' + roErr.message + ' — the next head-unit start mounts / read-only again');
             if (conflict2) { out(0, 'carplay left as it is: ' + conflict2, conflict2); return; }
             if (err) { out(1, 'applying the map patch failed: ' + err.message); return; }
             if (why) { out(0, why); return; }
+            try { syncTexEnv(installArgs); } catch (e) { log('WARNING: writing ' + TEX_ENV + ': ' + e.message); }
             settle();
             out(0, activation === 'deferred' ? 'map patch armed in memory; takes effect at the next carplay start' : 'map patch armed in memory; carplay runs it already', null, reset);
         }, undefined, st);
@@ -2639,11 +2708,17 @@ function handle(line, sock) {
     if (msg.cmd === 'apply' || msg.cmd === 'revert') {
         var panel = msg.panel;
         var mode = (msg.mode === 'avb' || msg.mode === 'udp') ? msg.mode : 'fifo';   /* capture mode; default fifo */
+        var size = msg.cmd === 'apply' ? sizeOf(msg, panel) : {};
+        if (size.err) { refuse(size.err); return; }
         operate('carplay', msg.cmd === 'apply' ? 'applying' : 'reverting',
             msg.cmd === 'apply' ? function (cb) {
                 if (panel !== 'high' && panel !== 'mid') { cb(new Error('panel must be high or mid')); return; }
-                inmemApply(CP, planArgs(panel, mode), false, function (e, r, a, conflict, why) { cb(e || (conflict || why ? new Error(conflict || why) : null), r, a); });
-            } : function (cb) { inmemRevert(CP, false, false, cb); });
+                var args = planArgs(panel, mode, size);
+                inmemApply(CP, args, false, function (e, r, a, conflict, why) {
+                    if (!e && !conflict && !why) try { syncTexEnv(args); } catch (x) { e = new Error('writing ' + TEX_ENV + ': ' + x.message); }
+                    cb(e || (conflict || why ? new Error(conflict || why) : null), r, a);
+                });
+            } : function (cb) { inmemRevert(CP, false, false, function (e, r, a) { if (!e) try { syncTexEnv(null); } catch (x) {} cb(e, r, a); }); });
     } else if (msg.cmd === 'aa-apply') {
         operate('aa', 'applying', aaEnable);
     } else if (msg.cmd === 'aa-revert') {

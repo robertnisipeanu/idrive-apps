@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+The kit's map texture check takes sizes up to the 1920x720 panel (it was the 1088x480 map area), for waze-on-cluster's larger map sizes.
+
 No runtime change; build checks guard against timed-wait clock mismatches on iDrive 7.
 
 ## 0.8.18

@@ -535,6 +535,10 @@ try {
     ok('plan --res 800x360: at 138x61mm with the safe area scaled', r.code === 0 && /res:\s+PATCHED \(IC_HIGH advertises 800x360 at 138x61mm, safe 371x276 at 210,54\)/.test(r.out), r.out);
     r = overlaid(pt, ['--panel', 'high', '--res', '1920x1080']);
     ok('plan --res 1920x1080: labelled by its size, not stock', r.code === 0 && /res:\s+PATCHED \(IC_HIGH advertises 1920x1080 at 138x61mm/.test(r.out), r.out);
+    r = overlaid(pt, ['--panel', 'high', '--res', '840x608', '--mm', 'density']);
+    ok('plan --res 840x608 --mm density: at the map area\'s pixel density, read as patched', r.code === 0 && /res:\s+PATCHED \(IC_HIGH advertises 840x608 at 107x77mm, safe 389x466 at 221,91\)/.test(r.out), r.out);
+    r = overlaid(pt, ['--panel', 'high', '--mm', 'density']);
+    ok('plan --mm density at the default size: the default 138x61mm', r.code === 0 && /res:\s+PATCHED \(IC_HIGH advertises 1088x480 at 138x61mm/.test(r.out), r.out);
     r = overlaid(pt, ['--panel', 'high', '--safe', 'full']);
     ok('plan --safe full: the full-frame safe area', r.code === 0 && /safe 1088x480 at 0,0/.test(r.out), r.out);
     r = overlaid(pt, ['--panel', 'high', '--safe', '600x400+244+40']);
@@ -544,7 +548,11 @@ try {
      [['--panel', 'high', '--res'], /--res needs/, '--res without a value'],
      [['--panel', 'high', '--safe', '600x400+500+40'], /out of range/, '--safe outside the frame'],
      [['--panel', 'high', '--safe', '600x400'], /--safe needs/, 'malformed --safe'],
-     [['--panel', 'mid', '--safe', 'full'], /--panel high/, '--safe with --panel mid']].forEach(function (t) {
+     [['--panel', 'mid', '--safe', 'full'], /--panel high/, '--safe with --panel mid'],
+     [['--panel', 'high', '--mm', '100x50'], /--mm needs/, '--mm with a size'],
+     [['--panel', 'high', '--mm'], /--mm needs/, '--mm without a value'],
+     [['--panel', 'mid', '--mm', 'density'], /--panel high/, '--mm with --panel mid'],
+     [['--panel', 'high', '--res', 'stock', '--mm', 'density'], /--res stock/, '--mm with --res stock']].forEach(function (t) {
         r = plan(pt, t[0]);
         ok(t[2] + ': plan refused, no plan', r.code !== 0 && t[1].test(r.out) && !r.plan && sha256(pt) === ORIG_SHA, r.out);
     });
