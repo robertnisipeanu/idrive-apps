@@ -13,6 +13,7 @@
  *   cr.on('target', (name, state, holder, reason, guideDisabled, disabled) => { ... });
  *   cr.on('budget', (capKb, maxKb, reason) => { ... });
  *   cr.on('fps_cap', (fps, app) => { ... });   // another app holds this one's videos (0: released)
+ *   cr.on('quarantine', (state, reason) => { ... });   // 'quarantined' or 'paused': nothing drawn ('': gone)
  *   cr.on('ready', () => cr.pixels(badge, null, rgba));   // after every (re)connect
  *   cr.connect();
  *   ...
@@ -203,6 +204,7 @@ class ClusterRender extends EventEmitter {
         this.backend = '';
         this.targets = '';
         this.fpsCap = 0;        /* another app's others_fps holding this one's videos (fps_cap); 0: none */
+        this.quarantine = '';   /* 'quarantined' or 'paused' (quarantine event); '': neither */
         this.fpsCapApp = '';
         this.hostLayers = false;
         this.hostHide = false;
@@ -370,6 +372,12 @@ class ClusterRender extends EventEmitter {
             const lh = ev.op === 'host' && 'into' in ev ? this.layerHosts.get(ev.target) : null;
             if (lh && lh.into === ev.into) this.layerHosts.delete(ev.target);
             this.emit('refused', ev.op, ev.ref, ev.reason, ev.line);
+        } else if (ev.ev === 'quarantine') {
+            /* the service's loss guard keeps this app off the display until the next ignition cycle
+             * ('quarantined'), or root paused every app ('paused'); when it ends the service closes
+             * the connection, and the reconnect makes everything again */
+            this.quarantine = ev.state || '';
+            this.emit('quarantine', this.quarantine, ev.reason || '');
         } else if (ev.ev === 'status') {
             this.emit('status', ev.text);
         } else if (ev.ev === 'hosting') {
@@ -379,8 +387,13 @@ class ClusterRender extends EventEmitter {
         }
     }
 
-    /* The connection gone: no other app's request holds this one any more. */
+    /* The connection gone: no other app's request holds this one any more, and the service's
+     * quarantine or pause, if any, is over for this connection. */
     _releaseFpsCap() {
+        if (this.quarantine) {
+            this.quarantine = '';
+            this.emit('quarantine', '', '');
+        }
         if (!this.fpsCap) return;
         this.fpsCap = 0;
         this.fpsCapApp = '';

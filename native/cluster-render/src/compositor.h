@@ -167,6 +167,7 @@
 
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -473,6 +474,13 @@ public:
     void changed(Layer *l);
     void remove(uint64_t owner, uint32_t id);
     void remove_owner(uint64_t owner);
+    /* While owner is held (the loss guard drawing the apps again one at a
+     * time, server.h), none of its layers is drawn and its scene content
+     * wants no target: its layers wait with reason kHeldReason. Its
+     * objects stay in their scenes. */
+    void hold_owner(uint64_t owner, bool on);
+    bool held(uint64_t owner) const { return held_owners_.count(owner) != 0; }
+    static const char *const kHeldReason;
     /* Whether layer l may take params p (before they are set and
      * changed()): a video's display buffers and memory stay within the
      * limits; false with *err. */
@@ -1007,6 +1015,7 @@ private:
     uint64_t host_serial_ = 0;
     uint64_t status_gen_ = 1;
     bool arrangement_dirty_ = true;
+    std::set<uint64_t> held_owners_;
     int64_t now_ms_ = 0;
     std::vector<FpsRequest> fps_requests_;
     bool capped_ = false;   /* a video's clock may be held: cap_videos() has work */

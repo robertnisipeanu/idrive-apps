@@ -47,6 +47,10 @@ Service::Service(Gpu *gpu, Port *port, const ServiceConfig &cfg) : cfg_(cfg), sl
     server_->ceiling_text = [memory]() { return memory->status_text(); };
     server_->set_scene_files(cfg_.scene_files);
     server_->set_drop_ins(cfg_.drop_ins);
+    server_->set_loss_guard(cfg_.loss_guard);
+    server_->set_admin_uid((uid_t)cfg_.admin_uid);
+    Server *server = server_.get();
+    slots_.on_display = [server](bool up, int64_t now_ms) { server->on_display(up, now_ms); };
 #ifdef __GLIBC__
     release_memory = [] { malloc_trim(0); };
 #endif
@@ -94,6 +98,7 @@ int Service::timeout_ms(int64_t now_ms) const
 void Service::after_poll(const std::vector<pollfd> &fds, size_t first, int64_t now_ms)
 {
     server_->handle(fds, first, now_ms);
+    server_->tick(now_ms);
     comp_->arrange(now_ms);
     slots_.follow(now_ms);
     slots_.tick(now_ms);

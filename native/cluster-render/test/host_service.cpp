@@ -10,7 +10,9 @@
  *   steal <target>   the stock HMI maps its content over the target's slot
  *   free <target>    the slot is free again
  *   down / up        the display service goes away / comes back
- *   budget           prints the upload cap */
+ *   budget           prints the upload cap
+ *
+ * Its own user may pause and resume every client (root's on the unit). */
 #include <poll.h>
 #include <signal.h>
 #include <unistd.h>
@@ -50,6 +52,7 @@ int main(int argc, char **argv)
     }
     sc.socket_path = argv[1];
     sc.backend = "host";
+    sc.admin_uid = getuid();
     Service svc(&gpu, &port, sc);
     port.m = &svc.slots();
     std::string err;

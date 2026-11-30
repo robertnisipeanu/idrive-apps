@@ -5,7 +5,9 @@
  *
  * Each pass, after poll():
  *   1. the display's reports reach the slot manager (the caller drains them),
- *   2. clients' messages and frames are taken (server),
+ *   2. clients' messages and frames are taken (server), and the loss
+ *      guard lets the next app go while the apps are drawn again one at a
+ *      time (server.h),
  *   3. each target's layers are arranged and its demand is set (compositor),
  *   4. targets are published, requested, kept or released (slot manager),
  *   5. each requested target's layers are staged and flushed once,
@@ -29,6 +31,7 @@
 #include "compositor.h"
 #include "governor.h"
 #include "link_trace.h"
+#include "loss_guard.h"
 #include "server.h"
 #include "slots.h"
 
@@ -59,6 +62,11 @@ struct ServiceConfig {
     /* The TCP tables the send queue is read from (link_trace.h); empty:
      * not read. */
     std::vector<std::string> tcp_tables;
+    /* The loss guard (loss_guard.h). */
+    LossGuardConfig loss_guard;
+    /* The uid whose connections may pause and resume every client: root
+     * (server.h). */
+    unsigned admin_uid = 0;
 };
 
 class Service {

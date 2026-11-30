@@ -185,6 +185,12 @@ void Client::disconnect(int64_t now_ms)
         if (on_fps_cap)
             on_fps_cap(0, "");
     }
+    if (!quarantine.empty()) {
+        quarantine.clear();
+        quarantine_reason.clear();
+        if (on_quarantine)
+            on_quarantine("", "");
+    }
     cur_.clear();
     cur_px_.clear();
     cur_off_ = 0;
@@ -333,6 +339,11 @@ void Client::read_events()
             fps_cap_app = fps_cap ? j["app"] : std::string();
             if (on_fps_cap)
                 on_fps_cap(fps_cap, fps_cap_app);
+        } else if (ev == "quarantine") {
+            quarantine = j["state"];
+            quarantine_reason = j["reason"];
+            if (on_quarantine)
+                on_quarantine(quarantine, quarantine_reason);
         } else if (ev == "status" && on_status) {
             on_status(j["text"]);
         } else if (ev == "hosting") {

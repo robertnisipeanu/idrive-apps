@@ -62,6 +62,8 @@ lacks.
 | `shm` | `ref` (a video layer), `slots` (1-4), with a descriptor passed on the message (SCM_RIGHTS): the layer's [shared frame buffer](#shared-frames); answered by a `shm` event; to a service whose hello has `shm_frames` 1 |
 | `slot` | `ref`, `slot`: the frame in that slot of the layer's shared buffer is its next frame, as an `F` frame would be |
 | `status` | — (answered by a `status` event) |
+| `pause` | — from root only (else refused: `root only`): every client's layers, scenes and assets dropped and each told (`quarantine`, `paused`), until `resume`; `cluster-render pause` sends it ([below](#quarantine-and-pause)) |
+| `resume` | — from root only: the pause ends; the service closes each paused client's connection ([below](#quarantine-and-pause)) |
 
 A client has at most 64 layers and all clients together 96 (past either, a
 layer is refused with `too many layers`); a client has at most 16 assets,
@@ -1127,13 +1129,14 @@ Every JSON message has `ev`.
 
 | ev | Fields | When |
 |---|---|---|
-| `hello` | `proto`, `backend` (`id7`, or `id8` on iDrive 8), `targets` (`map:1088x480,panel:1920x720,hud:800x480`; on iDrive 8 `map:874x749,hud:353x203,guide:702x213,widget:2240x896,popup:2240x896`, then any a drop-in adds, README.md "iDrive 8"), `repeat` (1: takes `repeat`), `always_packed` (1: takes a video layer's `always_packed`; absent from older services), `host_edge` (1: takes a `host`'s `edge_*`; absent from older services), `preload` (1: knows a layer's `preload`; absent from older services), `others_fps` (1: knows a layer's `others_fps`; absent from older services), `render_state` (1: takes the [render state](#render-state) fields), `samplers` (1: takes the [mipmaps and samplers](#mipmaps-and-samplers) fields), `host_layers` (1: takes `host` with `into`, `unhost` and a layer's `hosted`; absent from older services), `host_hide` (1: takes a host's `hide`, [Hosting from layers](#hosting-from-layers); absent from older services), `fresh_ms` (1: takes a video layer's `fresh_ms`; absent from older services), `canvas` (1: takes [canvases](#canvases) and the stencil fields), `curves` (1: takes the eased `interp`s, [above](#animations)), `nodes` (1: takes [pivots and parents](#part-hierarchies)), `draw` (1: takes [draw modes](#draw-modes-and-instances)), `instances` (1: takes instances above 1, [same place](#draw-modes-and-instances)), `cube` (1: takes [cube maps](#cube-maps)), `values` (1: takes [shared values](#shared-values)), `text` (1: takes [fonts and text layers](#text); 0 where the renderer refused their shaders; absent from older services), `shm_frames` (1: takes [shared frames](#shared-frames); absent from older services and off Linux), `scene_anim` (1: takes the [edit lines](#scene-edits) `--play` and `--skip`, the display able to play a file's animation sequences; 0 where it cannot; absent from older services), `over_order` (1: takes a `scene`'s `over_order`; absent from older services), `cutout` (1: takes [cut-outs](#cut-outs); 0 where the display can't cut layers (iDrive 8); absent from older services, which answer `unknown op`) | after the client's hello |
+| `hello` | `proto`, `backend` (`id7`, or `id8` on iDrive 8), `targets` (`map:1088x480,panel:1920x720,hud:800x480`; on iDrive 8 `map:874x749,hud:353x203,guide:702x213,widget:2240x896,popup:2240x896`, then any a drop-in adds, README.md "iDrive 8"), `repeat` (1: takes `repeat`), `always_packed` (1: takes a video layer's `always_packed`; absent from older services), `host_edge` (1: takes a `host`'s `edge_*`; absent from older services), `preload` (1: knows a layer's `preload`; absent from older services), `others_fps` (1: knows a layer's `others_fps`; absent from older services), `render_state` (1: takes the [render state](#render-state) fields), `samplers` (1: takes the [mipmaps and samplers](#mipmaps-and-samplers) fields), `host_layers` (1: takes `host` with `into`, `unhost` and a layer's `hosted`; absent from older services), `host_hide` (1: takes a host's `hide`, [Hosting from layers](#hosting-from-layers); absent from older services), `fresh_ms` (1: takes a video layer's `fresh_ms`; absent from older services), `canvas` (1: takes [canvases](#canvases) and the stencil fields), `curves` (1: takes the eased `interp`s, [above](#animations)), `nodes` (1: takes [pivots and parents](#part-hierarchies)), `draw` (1: takes [draw modes](#draw-modes-and-instances)), `instances` (1: takes instances above 1, [same place](#draw-modes-and-instances)), `cube` (1: takes [cube maps](#cube-maps)), `values` (1: takes [shared values](#shared-values)), `text` (1: takes [fonts and text layers](#text); 0 where the renderer refused their shaders; absent from older services), `shm_frames` (1: takes [shared frames](#shared-frames); absent from older services and off Linux), `scene_anim` (1: takes the [edit lines](#scene-edits) `--play` and `--skip`, the display able to play a file's animation sequences; 0 where it cannot; absent from older services), `over_order` (1: takes a `scene`'s `over_order`; absent from older services), `cutout` (1: takes [cut-outs](#cut-outs); 0 where the display can't cut layers (iDrive 8); absent from older services, which answer `unknown op`), `quarantine` (1: sends the `quarantine` event, [below](#quarantine-and-pause); absent from older services) | after the client's hello |
 | `layer` | `ref`, `state`, `reason` | the layer's state changed |
 | `target` | `target`, `state`, `holder`, `reason`, `retry_in_ms`, `rendering`, `guide_disabled`, `disabled` | a target's state changed |
 | `budget` | `cap_kb_per_s`, `max_kb_per_s`, `floor_kb_per_s`, `reason` | the upload cap changed |
 | `fps_cap` | `fps` (0: not held any more), `app` (the client whose layer holds it; empty with 0) | another client's `others_fps` holds this client's video layers to `fps` updates a second, at another rate, or no longer ([above](#bandwidth-for-a-layer)) |
 | `shm` | `ref`, `ok` (1: the layer's frames may go through its shared buffer), `reason` (why not, with 0) | the answer to `shm` |
 | `error` | `op`, `ref`, `reason`; `line` for an edit line; `target` for a `host`, and `into` for one with `into` | a message was refused, or an edit line changed nothing |
+| `quarantine` | `state` (`quarantined` or `paused`), `reason` | the service dropped everything this client made and refuses what it makes ([below](#quarantine-and-pause)); after the hello of a client connecting meanwhile too |
 | `status` | `text` | after a status request; among its lines, one for each slot the KOMBI's latest reports name: `slot 0x203 status 2: 0x1000400 class 0 map 1, ...` (each row's content, class and map status) |
 | `hosting` | `target`, `into`, `state` (`live` or `waiting`), `reason` (waiting: why), `by` (the client whose host from layers is live in its place; else empty) | to a client with a host from layers, when its state or reason changes ([above](#hosting-from-layers)) |
 | `host` | `target`, `into` (the hosting scene's or layers' target; empty: `target` is not hosted any more), `shown`, `x`, `y`, `w`, `h`, `src_x`, `src_y`, `src_w`, `src_h` | after the client's hello for each hosted target, and to every client when a host comes, changes or ends ([above](#hosting-another-target)); the same for a scene's host and a host from layers |
@@ -1161,6 +1164,40 @@ subscribed yet; after 1.5 s shown the service asks for the slot again),
 ever turned off for good. A client treats a target or layer state it does not
 know as not shown: states are added as the service learns new ones, and
 `loading` and `loaded` occur only on a target some client preloads.
+
+### Quarantine and pause
+
+The service's loss guard (README.md "Loss guard") quarantines an app
+whose layers keep taking the cluster's display service down: the display
+service going away within 6 s of its layers being mapped or made (and of
+no other app's), twice within 120 s, keeps it off the display until the
+next ignition cycle. For 120 s after such a loss the apps are drawn again
+one at a time: an app waiting its turn has its layers `waiting` with
+`reason` `loss guard: after the display service went away the apps are
+drawn again one at a time`, and nothing else changes for it. Root
+can pause every client (`pause`, `cluster-render pause`). Either way, each
+of the app's connections gets `quarantine` with `state` `quarantined`
+(`reason`: the timings, `the display service went away 2117 ms after the
+mapping of panel and 2301 ms after the mapping of panel within 10 s`) or
+`paused` (`paused by root`), and:
+
+- every layer, scene, asset, canvas, value, font, cut-out and host it made
+  is dropped, as when it disconnects, with no `layer` event for them;
+- `layer`, `asset`, `canvas`, `value`, `font`, `scene`, `cutout` and `host`
+  are refused (`error` with `reason` `quarantined: ...` or `paused: ...`),
+  and everything else it sends (frames, sets, uniforms, drops) is ignored;
+  `status` is answered;
+- a target nothing else wants is released, so the stock content shows;
+  every other client keeps drawing (pause: none does).
+
+The quarantine ends with an ignition cycle (the display service away 60 s
+or more) or the service's next start, the pause with `resume`: the
+service then closes the client's connection, and the client reconnects
+and makes everything again (both clients do it by themselves). Apps are
+known by the `app` of their hello: a quarantined app's new connections are
+told at their hello. The C++ client has `quarantine`, `quarantine_reason`
+and `on_quarantine`; the Node client the `quarantine` event and property
+(`''` again when the connection goes).
 
 On a head unit that refuses the service (README.md "Supported head
 units") no `hello` comes: a `status` request gets `text` `not supported on

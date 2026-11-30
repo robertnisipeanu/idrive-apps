@@ -1950,9 +1950,24 @@ bool Compositor::apply_cuts(Target &t)
     return t.graph->cutout(cut_fx_, rects);
 }
 
+const char *const Compositor::kHeldReason =
+    "loss guard: after the display service went away the apps are drawn again one at a time";
+
+void Compositor::hold_owner(uint64_t owner, bool on)
+{
+    if (on == held(owner))
+        return;
+    if (on)
+        held_owners_.insert(owner);
+    else
+        held_owners_.erase(owner);
+    mark_arrangement_dirty();
+}
+
 void Compositor::remove_owner(uint64_t owner)
 {
     mark_arrangement_dirty();
+    held_owners_.erase(owner);
     for (Target &t : targets_) {
         const size_t n = t.cuts.size();
         for (auto it = t.cuts.begin(); it != t.cuts.end();)
@@ -2094,7 +2109,7 @@ void Compositor::arrange(int64_t now_ms)
             it.klass = p.klass;
             it.z = p.z;
             it.seq = l.seq();
-            it.visible = p.visible && e.error.empty() && !s.refused && !s.aref;
+            it.visible = p.visible && e.error.empty() && !s.refused && !s.aref && !held(e.owner);
             it.ready = s.ready && s.have;
             it.exclusive = p.exclusive;
             it.prewarm = p.prewarm;
@@ -2113,14 +2128,17 @@ void Compositor::arrange(int64_t now_ms)
         held_into_.clear();
     for (size_t ti = 0; ti < targets_.size(); ti++) {
         Target &t = targets_[ti];
-        if (const uint32_t sc = content((int)ti)) {
+        const uint32_t sc = content((int)ti);
+        if (sc) {
             /* The target's scene is the content's file: it wants the
-             * target, and every layer waits (state()) unless they are
-             * drawn over the file. */
+             * target (unless its client is held), and every layer waits
+             * (state()) unless they are drawn over the file. */
             if (layers_wait((int)ti))
                 t.arr.drawn.clear();
-            t.arr.wanted = true;
-            t.arr.contend = t.arr.contend || scenes_[sc].contend;
+            if (!held(scenes_[sc].owner)) {
+                t.arr.wanted = true;
+                t.arr.contend = t.arr.contend || scenes_[sc].contend;
+            }
         }
         fade((int)ti, t, now_ms);
         slots_->want((int)ti, t.arr.wanted, t.arr.contend, t.arr.guide_hold, t.arr.yield, t.arr.preload);
@@ -3222,6 +3240,10 @@ LayerState Compositor::state(uint32_t id, std::string *reason) const
             *reason = s.error;
             return LayerState::Error;
         }
+        if (held(s.owner)) {
+            *reason = kHeldReason;
+            return LayerState::Waiting;
+        }
         const TargetStatus &ts = slots_->status(s.target);
         const Target &t = targets_[s.target];
         const bool loaded = t.file && t.file_of == id && t.file_serial == s.serial;
@@ -3279,6 +3301,10 @@ LayerState Compositor::state(uint32_t id, std::string *reason) const
     }
     if (!l.params.visible)
         return LayerState::Hidden;
+    if (held(e.owner)) {
+        *reason = kHeldReason;
+        return LayerState::Waiting;
+    }
     if (!l.ready(now_ms_) || !assets_have(e))
         return LayerState::Stalled;
     if (layers_wait(l.target())) {

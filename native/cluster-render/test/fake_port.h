@@ -11,7 +11,8 @@
  * each arbitration. A release is confirmed confirm_ms after it (the car:
  * about 35 ms). A load (preload) is fetched after grant_ms and kept
  * unmapped; an unmap keeps the fetch; a remap maps a kept fetch after
- * grant_ms. */
+ * grant_ms. A slot locked (a warning, a door open) has every mapping in it
+ * unmapped and kept fetched, and is reported disabled until it unlocks. */
 #ifndef CRS_FAKE_PORT_H
 #define CRS_FAKE_PORT_H
 
@@ -40,6 +41,7 @@ public:
     std::vector<uint64_t> promoted;        /* scenes of ours shown since, told at the next tick */
     std::map<uint64_t, uint64_t> slot_of;  /* scene -> the slot it was asked for */
     std::vector<SlotInfo> table;           /* one row per mapping, oldest first */
+    std::set<uint64_t> locked;             /* slots reported disabled */
 
     bool available() const override { return up; }
     void request(const TargetSpec &t) override
@@ -174,6 +176,29 @@ public:
             if (slot_of.count(s.content))
                 unmap(s.slot, s.content);
     }
+    /* The KOMBI locks slot: every mapping in it unmapped, ours kept
+     * fetched and told lost; or unlocks it (nothing mapped again). */
+    void lock(uint64_t slot, bool on)
+    {
+        std::vector<uint64_t> lost;
+        if (on) {
+            locked.insert(slot);
+            for (SlotInfo &s : table)
+                if (s.slot == slot && s.map_status) {
+                    if (slot_of.count(s.content)) {
+                        fetched.insert(s.content);
+                        lost.push_back(s.content);
+                    }
+                    s.map_status = 0;
+                }
+        } else {
+            locked.erase(slot);
+        }
+        status(slot);
+        report();
+        for (uint64_t scene : lost)
+            m->on_lost(scene, "unmapped", now);
+    }
     void set_up(bool on)
     {
         up = on;
@@ -257,7 +282,7 @@ private:
     }
     void status(uint64_t slot)
     {
-        const uint32_t st = shows(slot) ? 2 : 1;
+        const uint32_t st = locked.count(slot) ? 0 : shows(slot) ? 2 : 1;
         for (SlotInfo &s : table)
             if (s.slot == slot)
                 s.status = st;
