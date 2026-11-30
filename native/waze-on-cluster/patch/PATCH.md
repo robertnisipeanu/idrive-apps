@@ -311,7 +311,11 @@ them (`0x2078f1`) is what `SetVideoParams` and the view-area report carry.
 The IC_MID builder (`0x20caa0`) is never written: `--panel mid` advertises
 stock 1920x720, and switching high → mid restores the IC_HIGH immediates, so
 the binary carries one panel's geometry at a time. `--res WxH` (even, up to
-1920x1080) picks another pixel size at the same physical size; `--res stock`
+1920x1080) picks another pixel size at the same physical size; `--mm density`
+with it puts that size at the map area's pixel density instead (1088 px over
+138 mm, 480 over 61: 840x608 is 107x77 mm), so a frame of another shape keeps
+square pixels and the map's text its size, and a geometry at that physical
+size reads as patched as one at 138x61 mm does; `--res stock`
 keeps stock. The size is negotiated at phone connection, so it applies from
 the next CarPlay session after CarPlay restarts.
 

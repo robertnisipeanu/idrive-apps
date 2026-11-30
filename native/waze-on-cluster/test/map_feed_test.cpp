@@ -355,6 +355,8 @@ static void show_off()
     fc.guide_hold = true;
     MapFeeds feeds(fc, true, false, 10);
     feeds.set_stream(true, false, Picture::Shown);
+    ok("status: the map's decode size, for a host to show it 1:1",
+       feeds.status("decode").map_w == fc.video.w && feeds.status("decode").map_h == fc.video.h && fc.video.w > 0);
     std::vector<uint8_t> spare;
     bool asked = false;
     const auto pump = [&](int64_t ms, const std::vector<uint8_t> *frame) {

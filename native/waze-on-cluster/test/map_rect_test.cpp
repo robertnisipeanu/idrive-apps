@@ -56,6 +56,9 @@ int main()
                      &p) &&
                c.x == 0 && c.y == 0 && c.w == 1088 && c.h == 480 && p.x == 308 && p.y == 110 && p.w == 544 && p.h == 240,
            "host: the whole panel into a half-size rect: the centred map whole, as the centred 544x240 at 208,60");
+    expect(host_crop(MapRect{212, 0, 663, 480}, 840, 608, MapRect{212, 0, 663, 480}, MapRect{0, 36, 840, 608}, &c, &p) &&
+               c.x == 0 && c.y == 0 && c.w == 840 && c.h == 608 && p.x == 0 && p.y == 36 && p.w == 840 && p.h == 608,
+           "host: an 840x608 frame (fitted in the slot) hosted whole in an 840x608 rect: every pixel, 1:1");
     expect(host_crop(MapRect{0, 0, 544, 240}, 1088, 480, MapRect{100, 50, 100, 50}, at, &c, &p) && c.x == 200 &&
                c.y == 100 && c.w == 200 && c.h == 100 && p.x == 700 && p.y == 160 && p.w == 560 && p.h == 400,
            "host: a map drawn at half size, the frame's part twice as large");

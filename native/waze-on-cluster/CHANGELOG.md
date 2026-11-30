@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+CarPlay's cluster map can be drawn at another size than 1088x480, up to the whole 1920x720 panel, so a cluster theme that shows the map in a window of its own can show it pixel for pixel instead of enlarged. patchd's `apply` takes `res`, `safe` and `mm` (`density`: the map area's pixel density, so the map's text keeps its size and the pixels stay square), CarPlay advertises that size, and the render decodes at it from its next start (`map-size.env`); the status file reports the size as `map_w` and `map_h`. An apply without them, such as the app's Patch button, goes back to 1088x480.
+
 ## 0.14.23
 
 The cluster and HUD map flush late paced frames and idle frames on time on iDrive 7 instead of waiting for the next packet to arrive.

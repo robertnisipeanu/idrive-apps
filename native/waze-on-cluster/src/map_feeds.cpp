@@ -249,6 +249,8 @@ FeedStatus MapFeeds::status(const std::string &decode, const std::string &stream
     }
     s.cluster = cluster_on_;
     s.hud = hud_on_;
+    s.map_w = base_.video.w;
+    s.map_h = base_.video.h;
     if (!hud_) {
         s.hud_state = "off";
     } else {
