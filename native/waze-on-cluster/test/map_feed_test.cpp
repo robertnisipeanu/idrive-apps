@@ -1281,8 +1281,8 @@ static void renderer_hud_resized()
     run();
     unsigned right = 0, bottom = 0;
     const bool first = extent(r.layer_op(), &right, &bottom);
-    ok("HUD resized: the layer first made for 800x480 (wider than 480)", first && right > 480 && right <= 800 &&
-                                                                          bottom <= 480);
+    ok("HUD resized: the layer first made for 800x480, the kit's fitted box (452x200 at 173,140)",
+       first && right == 625 && bottom == 340);
     r.targets = "map:1088x480,panel:1920x720,hud:480x240";
     r.hang_up();
     run();
@@ -1307,6 +1307,16 @@ static void renderer_hud_resized()
     });
     ok("HUD resized: the same size in the next hello: the layer sent once, as it was",
        again == 1 && extent(r.layer_op(), &right, &bottom) && right <= 480 && bottom <= 240 && layers >= 1);
+    r.targets = "map:1088x480,panel:1920x720,hud:800x480";
+    r.hang_up();
+    run();
+    ok("HUD resized back to 800x480: the kit's fitted box as before (452x200 at 173,140)",
+       extent(r.layer_op(), &right, &bottom) && right == 625 && bottom == 340);
+    r.targets = "map:1088x480,panel:1920x720,hud:353x203";
+    r.hang_up();
+    run();
+    ok("HUD of another size (353x203): the kit's fitted box, the whole width (352x156 at 0,23)",
+       extent(r.layer_op(), &right, &bottom) && right == 352 && bottom == 179);
 }
 
 /* An exclusive alert of another app over a target: every layer under it

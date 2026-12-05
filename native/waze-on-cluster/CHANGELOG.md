@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-On the smaller HUD (seen on a Z4 G29 and a 1 Series F40), the HUD map is the same share of the picture as on the larger HUD, centred with room around it: not cut off at the edges, Position moves it in every direction and Size makes it larger and smaller.
+On the F Series HUD (480x240, seen on a Z4 G29 and a 1 Series F40), the HUD map's Standard size is 57 % of the HUD's width, centred with room around it: not cut off at the edges, Position moves it in every direction and Size makes it larger and smaller.
 
 ## 0.14.30
 
