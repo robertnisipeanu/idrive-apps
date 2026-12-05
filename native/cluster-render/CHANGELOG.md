@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+On iDrive 8, widgets that opt in can remember the last selection for each
+cluster layout and request it again at startup or when the layout changes.
+
 ## 0.8.24
 
 The remembered upload ceiling is kept per head-unit software version only.
