@@ -274,9 +274,9 @@ void MapFeed::remake_layer()
 }
 
 /* Where the map goes on a target of tw x th: the kit's fitted rect, or on
- * the HUD with a size set (or a HUD other than 800x480), that width (the picture's shape kept, at most the
- * HUD's height), centred; on the HUD then moved by the offset, held inside
- * the scene. */
+ * the HUD with a size set (or a HUD other than 800x480), that width (the
+ * picture's shape kept, at most the HUD's height), centred; on the HUD then
+ * moved by the offset, held inside the scene. */
 crk::QuadRect MapFeed::quad(uint32_t tw, uint32_t th) const
 {
     if (cfg_.target != "hud" || !cfg_.video.w || !cfg_.video.h)
