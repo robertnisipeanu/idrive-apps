@@ -1250,7 +1250,7 @@ static void renderer_fresh_changed()
 /* cluster-render's HUD found to be the F Series one: the HUD feed's
  * connection closed, its next hello with hud:480x240 instead of 800x480:
  * the layer made again inside 480x240; a hello with the same size again
- * leaves it as it is. */
+ * leaves it as it is. On 480x240 the map has room to move. */
 static void renderer_hud_resized()
 {
     OldRenderer r;
@@ -1288,6 +1288,15 @@ static void renderer_hud_resized()
     run();
     const bool second = extent(r.layer_op(), &right, &bottom);
     ok("HUD resized: after the reconnect made again inside 480x240", second && right <= 480 && bottom <= 240);
+    ok("HUD resized: 480x240's default box 57 % wide, centred with room around it (273x120 at 103,60, shown "
+       "272x120)",
+       second && right == 375 && bottom == 180);
+    feed.set_hud_offset(-30, 20);
+    ok("HUD resized: the map moves on 480x240", feed.hud_offset_x() == -30 && feed.hud_offset_y() == 20);
+    feed.set_hud_offset(-800, 800);
+    ok("HUD resized: held inside 480x240 (103 left, 60 down at most)",
+       feed.hud_offset_x() == -103 && feed.hud_offset_y() == 60);
+    feed.set_hud_offset(0, 0);
     const size_t layers = std::count_if(r.ops.begin(), r.ops.end(), [](const std::string &o) {
         return o.find("\"layer\"") != std::string::npos && o.find("\"kind\"") != std::string::npos;
     });

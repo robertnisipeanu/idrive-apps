@@ -96,6 +96,11 @@ namespace woc {
 /* The HUD map's widest size, % of the HUD's width: wider is cut off at its
  * edges. A larger hud_width_pct is held to it. */
 const unsigned kHudMaxPct = 85;
+/* The HUD map's default width, % of the HUD's width, on a HUD other than the
+ * 800x480 one (the F Series HUD's 480x240): about the share the kit's fitted
+ * box takes of the 800x480 HUD, so it sits inside what the windshield shows
+ * with room to move. */
+const unsigned kHudStandardPct = 57;
 
 struct FeedConfig {
     std::string socket = "/dev/shm/cluster-render/render.sock";
@@ -105,7 +110,7 @@ struct FeedConfig {
     bool guide_hold = true;   /* the layer's guide_hold: BMW's turn box hidden while the map shows */
     /* On the HUD: the map's width in percent of the HUD's (its height follows
      * the picture's shape, at most the HUD's), centred. 0: the kit's fitted
-     * box (about 57 %). */
+     * box on the 800x480 HUD (about 57 %), kHudStandardPct on another. */
     unsigned hud_width_pct = 0;
     /* On the HUD: the map moved from its centred place, in the HUD scene's
      * pixels (+x right, +y down), held inside the HUD's scene. */
