@@ -644,6 +644,18 @@ test('an older full-frame safe area prompts CarPlay\'s Patch button, which write
     c.close();
 });
 
+test('the HUD map size on iDrive 8: Standard counts as the render\'s 85 %, the widest step', async (render, patch) => {
+    render.hud = 1; patch.map.hud = 1;
+    render.hudStandard = 85;
+    const c = control();
+    c.open();
+    await until('connected', () => c.connectedRender() && c.connectedPatch());
+    render.stream(true);
+    await until('on', () => c.renderStatus && c.canChangeHudSize());
+    assert.deepStrictEqual([c.hudSizeText(), c.hudSizeStep()], ['Size: Standard', HUD_SIZE_STEPS]);
+    c.close();
+});
+
 test('a patch with the cluster map URL without the arrival-time card prompts CarPlay\'s Patch button, which writes it', async (render, patch) => {
     const c = control();
     c.open();

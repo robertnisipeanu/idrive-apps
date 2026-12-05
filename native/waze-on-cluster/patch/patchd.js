@@ -840,10 +840,10 @@ function statusStatKey(t) {
     var ip = inmem.paths(t.name);
     var files = [t.target, t.target + '.woc-orig', record.recordPath(t.target), t.pending,
         ip.record, ip.plan, ip.env, ip.result, ip.err];
-    if (t === AA) {
-        files.push(AAPD_CONF, AAPD_CONF + '.woc-orig', AA_DPI_FILE, AA_CARD_FILE, AA_CROP_ENV);
-        if (ip.copies && ip.copies[0]) files.push(ip.copies[0].state, ip.copies[0].run);
-    }
+    if (t === AA) files.push(AAPD_CONF, AAPD_CONF + '.woc-orig', AA_DPI_FILE, AA_CARD_FILE, AA_CROP_ENV);
+    /* each copy and the file it is made from (aapd.conf, carplay.conf) */
+    (ip.copies || []).forEach(function (c) { files.push(c.state, c.run); });
+    files = files.concat(inmem.TARGETS[t.name].inputs);
     return statKey(files) + '|' + require('./coding.js').folderKey(KOMBI);
 }
 function cacheHit(t, entry) {
@@ -965,7 +965,7 @@ function inmemOverlay(t, st, cb) {
             return;
         }
         var args = t === AA ? ['overlay'].concat(AA_FILES, ['--plan', inmem.paths('aapd').plan, '--conf-copy', inmem.paths('aapd').copies[0].state])
-            : ['overlay', '--target', TARGET, '--plan', inmem.paths('carplay').plan];
+            : ['overlay', '--target', TARGET, '--plan', inmem.paths('carplay').plan].concat(cpCopyArgs());
         cp.execFile(process.execPath, [t.patcher].concat(args), { timeout: tmo(15000) }, function (err, out) {
             var text = (out || '') + '';
             if (err || !/^overlay:\s+ok$/m.test(text)) {
@@ -1007,6 +1007,13 @@ function inmemOverlay(t, st, cb) {
             cb();
         });
     });
+}
+
+/* The overlay's arguments naming carplay's copies of carplay.conf. */
+function cpCopyArgs() {
+    var out = [];
+    inmem.paths('carplay').copies.forEach(function (c) { out.push('--' + c.key + '-copy', c.state); });
+    return out;
 }
 
 /* What the edit lines of carplay's overlay say: the state, and the fields
