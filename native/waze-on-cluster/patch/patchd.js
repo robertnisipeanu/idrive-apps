@@ -61,19 +61,22 @@
  *                  {"cmd":"hud-size","hud_width_pct":0|20..100}   (over 85 saved as 85)
  *                  {"cmd":"hud-pos","hud_x":-800..800,"hud_y":-800..800}
  *                  {"cmd":"hud-keep-shown","on":0|1}
+ *                  {"cmd":"cluster-view","on":0|1}
  *                                   the map on the cluster on or off, on the HUD on
  *                                   or off, the HUD's size
  *                                   (0: the default box), where it is moved from
- *                                   the centre (HUD pixels) and whether it stays
- *                                   shown over BMW's pop-ups, saved for the render's
+ *                                   the centre (HUD pixels), whether it stays
+ *                                   shown over BMW's pop-ups and whether the app
+ *                                   shows it on the whole cluster, saved for the render's
  *                                   next start as "cluster", "hud", "hud_width_pct",
  *                                   "hud_offset_x", "hud_offset_y" and
- *                                   "hud_keep_shown" in MAP_STATE
+ *                                   "hud_keep_shown" in MAP_STATE, and
+ *                                   "cluster_view" there for the app's full view
  *                                   (the app changes the running render itself).
  *                                   Changes are written together MAP_SAVE_MS
  *                                   after the last one; the reply (cluster-reply,
  *                                   hud-reply, hud-size-reply, hud-pos-reply,
- *                                   hud-keep-shown-reply)
+ *                                   hud-keep-shown-reply, cluster-view-reply)
  *                                   follows the write and carries ok, the values
  *                                   saved, reason and the settings in effect.
  *                                   With "profile":"<id>"|null and "own":0|1
@@ -286,7 +289,9 @@ var LOCAL_CONF = process.env.WOC_LOCAL_CONF || '/var/opt/waze-on-cluster/waze-on
  * configuration. Not in LOCAL_CONF, which waze-on-cluster 0.8 refuses to
  * start with any of MAP_KEYS in. */
 var MAP_STATE = path.join(STATE_DIR, 'map.state.conf');
-var MAP_KEYS = ['cluster', 'hud', 'hud_width_pct', 'hud_offset_x', 'hud_offset_y', 'hud_keep_shown'];
+var MAP_KEYS = ['cluster', 'hud', 'hud_width_pct', 'hud_offset_x', 'hud_offset_y', 'hud_keep_shown', 'cluster_view'];
+/* Keys a set saved before them may lack: their default then. */
+var MAP_LATER_KEYS = ['hud_keep_shown', 'cluster_view'];
 /* The opt-in settings: the render reads this file (its features_file) over
  * its configuration. Not in LOCAL_CONF, which every release up to 0.10.7
  * refuses to start with any of FEATURE_KEYS in; no release before 0.10.9
@@ -459,7 +464,7 @@ function saveLater(settings, withProfiles) {
 var PROFILES_FILE = path.join(STATE_DIR, 'profiles.json');
 var PROFILE_ID = /^[A-Za-z0-9][A-Za-z0-9._:@+={}-]{0,127}$/;
 var MAX_OWN = 16;
-var MAP_DEFAULTS = { cluster: 1, hud: 0, hud_width_pct: 0, hud_offset_x: 0, hud_offset_y: 0, hud_keep_shown: 0 };
+var MAP_DEFAULTS = { cluster: 1, hud: 0, hud_width_pct: 0, hud_offset_x: 0, hud_offset_y: 0, hud_keep_shown: 0, cluster_view: 0 };
 var profiles = null;          /* PROFILES_FILE as read at the start, and changed since */
 var currentProfile;           /* the profile the app last told (null: none; undefined: not told since the start) */
 var restored = false;         /* MAP_STATE written from PROFILES_FILE at the start, not yet told to the app */
@@ -474,13 +479,13 @@ function profilesKept(p) { return profilesInUse(p) || !!p.shared; }
 /* The settings in effect as PROFILES_FILE keeps them. */
 function profileEntry(p) { return p.active ? p.own[p.active] : p.shared; }
 /* Settings as PROFILES_FILE holds them, or null when any key is missing or
- * out of range; hud_keep_shown missing (a set saved before it) is its default. */
+ * out of range; one of MAP_LATER_KEYS missing (a set saved before it) is its default. */
 function profileSettings(o) {
     if (!o || typeof o !== 'object') return null;
     var s = {};
     for (var i = 0; i < MAP_KEYS.length; i++) {
         var k = MAP_KEYS[i];
-        var v = typeof o[k] === 'number' ? String(o[k]) : k === 'hud_keep_shown' && !(k in o) ? String(MAP_DEFAULTS[k]) : null;
+        var v = typeof o[k] === 'number' ? String(o[k]) : MAP_LATER_KEYS.indexOf(k) >= 0 && !(k in o) ? String(MAP_DEFAULTS[k]) : null;
         if (v === null || !mapValueOk(k, v)) return null;
         s[k] = Number(v);
     }
@@ -614,7 +619,7 @@ function profileCmd(msg, sock) {
  * null. A write without "profile" (an app before it, or one while no
  * driver has own settings) is saved only while no driver has own settings:
  * the shared settings are then the only ones. */
-var MAP_CMDS = ['cluster', 'hud', 'hud-size', 'hud-pos', 'hud-keep-shown'];
+var MAP_CMDS = ['cluster', 'hud', 'hud-size', 'hud-pos', 'hud-keep-shown', 'cluster-view'];
 function ownSettings() { return !!profiles && profilesInUse(profiles); }
 function mapWriteRefusal(msg) {
     if (!('profile' in msg)) return ownSettings() ? 'drivers have their own map settings: update Maps on cluster' : null;
@@ -2667,6 +2672,11 @@ function handle(line, sock) {
     if (msg.cmd === 'hud-keep-shown') {
         if (msg.on !== 0 && msg.on !== 1) { reply(sock, { ev: 'hud-keep-shown-reply', ok: false, reason: 'on must be 0 or 1' }); return; }
         saveMapSettings(sock, 'hud-keep-shown-reply', { hud_keep_shown: msg.on }, 'the HUD map over pop-ups');
+        return;
+    }
+    if (msg.cmd === 'cluster-view') {
+        if (msg.on !== 0 && msg.on !== 1) { reply(sock, { ev: 'cluster-view-reply', ok: false, reason: 'on must be 0 or 1' }); return; }
+        saveMapSettings(sock, 'cluster-view-reply', { cluster_view: msg.on }, 'the map on the whole cluster');
         return;
     }
     /* The driver profile and its own settings: not operations on carplay either. */

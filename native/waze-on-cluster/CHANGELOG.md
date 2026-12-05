@@ -44,6 +44,7 @@ Save logs adds `kombi-net.txt`: the head unit's link to the cluster as it was wh
 ## 0.14.31
 
 On the F Series HUD (480x240, seen on a Z4 G29 and a 1 Series F40), the HUD map's Standard size is 57 % of the HUD's width, centred with room around it: not cut off at the edges, Position moves it in every direction and Size makes it larger and smaller.
+patchd saves Maps on cluster's Map on the whole cluster (`cluster-view`, kept as `cluster_view` with the other map settings and per driver profile). The render leaves that setting to the app.
 
 ## 0.14.30
 

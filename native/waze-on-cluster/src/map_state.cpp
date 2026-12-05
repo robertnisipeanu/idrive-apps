@@ -15,6 +15,7 @@ namespace woc {
 
 const char *const kMapStateKeys[6] = {"cluster",      "hud",          "hud_width_pct",
                                       "hud_offset_x", "hud_offset_y", "hud_keep_shown"};
+const char *const kAppViewKey = "cluster_view";
 
 namespace {
 
@@ -56,6 +57,9 @@ void load_map_state(cld::Config *cfg, const std::string &path)
             continue;
         const size_t eq = line.find('=');
         const std::string key = trim(line.substr(0, eq)), value = eq == std::string::npos ? "" : trim(line.substr(eq + 1));
+        /* the map on the whole cluster: Maps on cluster's, which hosts it there (cluster-render's host) */
+        if (key == kAppViewKey)
+            continue;
         const bool known = std::find_if(std::begin(kMapStateKeys), std::end(kMapStateKeys),
                                         [&](const char *k) { return key == k; }) != std::end(kMapStateKeys);
         if (!known || !valid(key, value) || !cfg->set_pair(key + "=" + value, &err)) {
