@@ -3086,6 +3086,59 @@ static void hosting_from_layers()
     a.host(h);
     r.pump(100);
 
+    /* The mask: the hosted picture's own quads drawn by the mask's effect,
+     * with the mode, the feather and the quad's rect on the panel. */
+    auto masked_quads = [&](std::string *uni) {
+        int n = 0;
+        const auto *mg = r.gpu.graph("panel");
+        for (int q : mg->visible()) {
+            const auto &fq = mg->shown.quads.at(q);
+            if (!fq.uniforms.count("u_mask"))
+                continue;
+            n++;
+            if (uni) {
+                char t[200];
+                const std::vector<float> &m = fq.uniforms.at("u_mask"), &s = fq.uniforms.at("u_mask_sz");
+                std::snprintf(t, sizeof t, "%g %g %d %d %u %u", m[0], m[1], (int)m[2] - fq.r.x, (int)m[3] - fq.r.y,
+                              (unsigned)s[0] - fq.r.w, (unsigned)s[1] - fq.r.h);
+                *uni = t;
+            }
+        }
+        return n;
+    };
+    cr::Host mh = h;
+    mh.mask_mode = 1;
+    mh.mask_feather = 84;
+    a.host(mh);
+    r.pump(100);
+    std::string mu;
+    const int masked = masked_quads(&mu);
+    ok("layer hosts: a mask draws the hosted video faded, with its mode, feather and rect",
+       masked == 1 && mu == "1 84 0 0 0 0" && b.hosts.count("map") && b.hosts["map"].shown);
+    mh.mask_feather = 0;   /* the default */
+    a.host(mh);
+    r.pump(100);
+    masked_quads(&mu);
+    ok("layer hosts: a mask without mask_feather: 52 px", mu == "1 52 0 0 0 0");
+    a.host(h);
+    r.pump(100);
+    ok("layer hosts: the mask ended: the video drawn by its own effect again",
+       masked_quads(nullptr) == 0 && b.hosts.count("map") && b.hosts["map"].shown);
+    {
+        Raw raw(r.path);
+        raw.send("{\"op\":\"hello\",\"app\":\"raw\",\"proto\":1}");
+        raw.send("{\"op\":\"host\",\"into\":\"panel\",\"target\":\"map\",\"x\":0,\"y\":0,\"w\":100,\"h\":50,"
+                 "\"mask_mode\":2}");
+        raw.send("{\"op\":\"host\",\"into\":\"panel\",\"target\":\"map\",\"x\":0,\"y\":0,\"w\":100,\"h\":50,"
+                 "\"mask_mode\":1,\"mask_feather\":200}");
+        r.pump(100);
+        const std::string got = raw.events();
+        ok("layer hosts: refused: mask_mode past 1, a feather past 160",
+           got.find("mask_mode must be") != std::string::npos && got.find("mask_feather must be") != std::string::npos);
+    }
+    a.host(h);
+    r.pump(100);
+
     /* Refusals; a host with no layer drawn waits and blocks nobody. */
     cr::Host own = h;
     own.target = "panel";

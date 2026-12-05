@@ -121,6 +121,138 @@ void main() {
     gl_FragColor = vec4(c * dim, a * u_opacity);
 })";
 
+/* A host's mask (VideoEdge mask 1): the picture fades out, over feather px
+ * inside the curve, along the KOMBI4 cluster's dial bezels, the top of the
+ * panel and the bottom strip, so the gauges under the panel show through.
+ * The curve is in the 1920x720 panel's pixels (centred on x 960), the shape
+ * Hyperionism's Cockpit+ fitted on the car (github.com/Hyperionism/
+ * idrive7-cockpit-plus, native/fullview-patch.js, GPL-3.0), without its
+ * per-pixel brightness term, so a moving map's edge stays still. u_mask:
+ * mode, feather, the quad's x and y on its target; u_mask_sz: its w and h.
+ * Each is the picture shader of its kind (yuv_atlas.cpp, block_pack.cpp)
+ * with its alpha times mask_alpha(). */
+const char *const kMaskAtlasFragmentShader = R"(#version 100
+precision highp float;
+uniform sampler2D u_image;
+uniform vec2 u_size;
+uniform float u_opacity;
+varying vec2 v_uv;
+uniform vec4 u_mask;
+uniform vec2 u_mask_sz;
+float smin_m(float a, float b, float k) {
+    float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+    return mix(b, a, h) - k * h * (1.0 - h);
+}
+float mask_alpha() {
+    float wx = u_mask.z + v_uv.x * u_mask_sz.x;
+    float wy = u_mask.w + v_uv.y * u_mask_sz.y;
+    float ax = abs(wx - 960.0);
+    float f = clamp(u_mask.y, 28.0, 160.0);
+    if (ax < 620.0 - f * 1.4 && wy > 112.0 + f * 1.2 && wy < 598.0 - f)
+        return 1.0;
+    float half_w;
+    float inv_sec;
+    if (wy <= 360.0) {
+        float t = clamp((360.0 - wy) * (1.0 / 237.0), 0.0, 1.4);
+        half_w = 808.0 + t * (-42.11 + t * (-230.84 + t * (172.68 - 157.64 * t)));
+        inv_sec = clamp(0.9935 + t * (-0.4654 - 0.1617 * t), 0.25, 1.0);
+    } else {
+        float t = clamp((wy - 360.0) * (1.0 / 239.0), 0.0, 1.4);
+        half_w = 808.0 + t * (-30.44 + t * (-144.06 + 18.44 * t));
+        inv_sec = clamp(1.0045 + t * (-0.3488 + 0.0061 * t), 0.60, 1.0);
+    }
+    float sd_side = (ax - half_w) * inv_sec;
+    float t_top = clamp(ax * (1.0 / 560.0), 0.0, 1.4);
+    float sd_top = 86.0 + 26.0 * t_top * t_top - wy;
+    float t_bot = clamp(ax * (1.0 / 560.0), 0.0, 1.0);
+    float sd_bot = wy - (606.0 - 8.0 * t_bot * t_bot);
+    float f_top = clamp(f * 0.85, 24.0, 92.0);
+    float f_bot = clamp(f * 0.85, 28.0, 64.0);
+    float nd = -smin_m(-(sd_side / f), -(sd_top / f_top), 0.45);
+    nd = -smin_m(-nd, -(sd_bot / f_bot), 0.45);
+    return 1.0 - smoothstep(-1.0, 0.0, nd);
+}
+void main() {
+    vec2 l = v_uv * u_size;
+    vec2 inv = 1.0 / vec2(u_size.x, u_size.y * 1.5);
+    vec2 c = clamp(vec2(l.x * 0.5 + 0.25, l.y * 0.5), vec2(0.5), u_size * 0.5 - 0.5);
+    float cx = c.x * inv.x;
+    float cy = (u_size.y + c.y) * inv.y;
+    float y = texture2D(u_image, vec2(v_uv.x, clamp(l.y, 0.5, u_size.y - 0.5) * inv.y)).r;
+    float u = texture2D(u_image, vec2(cx, cy)).r - 128.0 / 255.0;
+    float v = texture2D(u_image, vec2(0.5 + cx, cy)).r - 128.0 / 255.0;
+    vec3 rgb = vec3(y + 1.402 * v, y - 0.344136 * u - 0.714136 * v, y + 1.772 * u);
+    gl_FragColor = vec4(clamp(rgb, 0.0, 1.0), u_opacity * mask_alpha());
+})";
+
+const char *const kMaskBlockFragmentShader = R"(#version 100
+precision highp float;
+uniform sampler2D u_image;
+uniform vec2 u_size;
+uniform float u_opacity;
+varying vec2 v_uv;
+uniform vec4 u_mask;
+uniform vec2 u_mask_sz;
+float smin_m(float a, float b, float k) {
+    float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+    return mix(b, a, h) - k * h * (1.0 - h);
+}
+float mask_alpha() {
+    float wx = u_mask.z + v_uv.x * u_mask_sz.x;
+    float wy = u_mask.w + v_uv.y * u_mask_sz.y;
+    float ax = abs(wx - 960.0);
+    float f = clamp(u_mask.y, 28.0, 160.0);
+    if (ax < 620.0 - f * 1.4 && wy > 112.0 + f * 1.2 && wy < 598.0 - f)
+        return 1.0;
+    float half_w;
+    float inv_sec;
+    if (wy <= 360.0) {
+        float t = clamp((360.0 - wy) * (1.0 / 237.0), 0.0, 1.4);
+        half_w = 808.0 + t * (-42.11 + t * (-230.84 + t * (172.68 - 157.64 * t)));
+        inv_sec = clamp(0.9935 + t * (-0.4654 - 0.1617 * t), 0.25, 1.0);
+    } else {
+        float t = clamp((wy - 360.0) * (1.0 / 239.0), 0.0, 1.4);
+        half_w = 808.0 + t * (-30.44 + t * (-144.06 + 18.44 * t));
+        inv_sec = clamp(1.0045 + t * (-0.3488 + 0.0061 * t), 0.60, 1.0);
+    }
+    float sd_side = (ax - half_w) * inv_sec;
+    float t_top = clamp(ax * (1.0 / 560.0), 0.0, 1.4);
+    float sd_top = 86.0 + 26.0 * t_top * t_top - wy;
+    float t_bot = clamp(ax * (1.0 / 560.0), 0.0, 1.0);
+    float sd_bot = wy - (606.0 - 8.0 * t_bot * t_bot);
+    float f_top = clamp(f * 0.85, 24.0, 92.0);
+    float f_bot = clamp(f * 0.85, 28.0, 64.0);
+    float nd = -smin_m(-(sd_side / f), -(sd_top / f_top), 0.45);
+    nd = -smin_m(-nd, -(sd_bot / f_bot), 0.45);
+    return 1.0 - smoothstep(-1.0, 0.0, nd);
+}
+float byte_of(float s) { return floor(s * 255.0 + 0.5); }
+vec3 rgb565(float lo, float hi) {
+    float r = floor(hi * 0.125);
+    float g_hi = hi - r * 8.0;
+    float g_lo = floor(lo * 0.03125);
+    float b = lo - g_lo * 32.0;
+    float g = g_hi * 8.0 + g_lo;
+    return vec3(r * (1.0 / 31.0), g * (1.0 / 63.0), b * (1.0 / 31.0));
+}
+void main() {
+    vec2 p = clamp(floor(v_uv * u_size), vec2(0.0), u_size - 1.0);
+    vec2 blk = floor(p * 0.25);
+    vec2 q = p - blk * 4.0;
+    vec2 inv_tex = vec2(2.0, 4.0) / u_size;
+    float ty = (blk.y + 0.5) * inv_tex.y;
+    vec4 e = texture2D(u_image, vec2((blk.x * 2.0 + 0.5) * inv_tex.x, ty));
+    vec4 s = texture2D(u_image, vec2((blk.x * 2.0 + 1.5) * inv_tex.x, ty));
+    vec3 c0 = rgb565(byte_of(e.r), byte_of(e.g));
+    vec3 c1 = rgb565(byte_of(e.b), byte_of(e.a));
+    float row = byte_of(q.y < 1.0 ? s.r : q.y < 2.0 ? s.g : q.y < 3.0 ? s.b : s.a);
+    float mul = q.x < 1.0 ? 1.0 : q.x < 2.0 ? 0.25 : q.x < 3.0 ? 0.0625 : 0.015625;
+    float shifted = floor(row * mul);
+    float sel = shifted - floor(shifted * 0.25) * 4.0;
+    float w = sel < 0.5 ? 0.0 : sel < 1.5 ? 1.0 : sel < 2.5 ? (1.0 / 3.0) : (2.0 / 3.0);
+    gl_FragColor = vec4(mix(c0, c1, w), u_opacity * mask_alpha());
+})";
+
 VideoLayer::VideoLayer(uint32_t id, int target, uint64_t seq, crk::UploadPacer &pacer, int atlas_effect,
                        int block_effect, const VideoParams &p, int64_t now_ms)
     : Layer(id, target, seq, pacer), p_(p), atlas_effect_(atlas_effect), block_effect_(block_effect),
@@ -269,8 +401,9 @@ void VideoLayer::occluded(const Coverage &cov, const Shown &s)
 
 void VideoLayer::occlude(Coverage *cov, const Shown &s)
 {
-    /* Drawn at u_opacity, 0 until its first frame is written. */
-    if (g_ && s.drawn && opaque_ && s.opacity * s.fade >= 1.0f && !s.turned)
+    /* Drawn at u_opacity, 0 until its first frame is written; a masked
+     * picture is see-through at its edges. */
+    if (g_ && s.drawn && opaque_ && s.opacity * s.fade >= 1.0f && !s.turned && !masked_quads_)
         cov->add(box_of(s.rect));
 }
 
@@ -413,19 +546,72 @@ bool VideoLayer::ensure_block_resources()
 bool VideoLayer::make_atlas_quads(Graph *g)
 {
     const float size[2] = {(float)p_.w, (float)p_.h}, zero = 0.0f;
-    atlas_quad_ = g->quad(atlas_effect_, drawn_params().rect);
+    const bool masked = mask_on();
+    atlas_quad_ = g->quad(masked ? mask_fx_[0] : atlas_effect_, drawn_params().rect);
+    masked_quads_ = masked;
     return atlas_quad_ && g->turn(atlas_quad_, drawn_params().turn()) && g->texture(atlas_quad_, "u_image", atlas_buf_) &&
            g->uniform(atlas_quad_, "u_size", size, 2) && g->uniform(atlas_quad_, "u_opacity", &zero, 1) &&
-           g->show(atlas_quad_, false) && g->order(atlas_quad_, order_);
+           g->show(atlas_quad_, false) && g->order(atlas_quad_, order_) && (!masked || mask_uniforms_of(atlas_quad_));
 }
 
 bool VideoLayer::make_block_quads(Graph *g)
 {
     const float size[2] = {(float)p_.w, (float)p_.h}, zero = 0.0f;
-    block_quad_ = g->quad(block_effect_, drawn_params().rect);
+    const bool masked = mask_on();
+    block_quad_ = g->quad(masked ? mask_fx_[1] : block_effect_, drawn_params().rect);
+    masked_quads_ = masked;
     return block_quad_ && g->turn(block_quad_, drawn_params().turn()) && g->texture(block_quad_, "u_image", block_buf_[0]) &&
            g->uniform(block_quad_, "u_size", size, 2) && g->uniform(block_quad_, "u_opacity", &zero, 1) &&
-           g->show(block_quad_, false) && g->order(block_quad_, order_ + 1);
+           g->show(block_quad_, false) && g->order(block_quad_, order_ + 1) && (!masked || mask_uniforms_of(block_quad_));
+}
+
+/* The mask's mode and feather, and the quad's rect on its target (the
+ * curve is in the target's pixels). */
+bool VideoLayer::mask_uniforms_of(int quad)
+{
+    const Rect r = drawn_params().rect;
+    const float mask[4] = {(float)edge_.mask, (float)edge_.feather, (float)r.x, (float)r.y};
+    const float size[2] = {(float)r.w, (float)r.h};
+    return g_->uniform(quad, "u_mask", mask, 4) && g_->uniform(quad, "u_mask_sz", size, 2);
+}
+
+void VideoLayer::mask_uniforms()
+{
+    if (!g_ || !masked_quads_)
+        return;
+    if (atlas_quad_)
+        mask_uniforms_of(atlas_quad_);
+    if (block_quad_)
+        mask_uniforms_of(block_quad_);
+}
+
+/* The mask turned on or off: the picture's quads are made again with the
+ * other effects, as they were (texture, bank, shown, order, opacity). */
+void VideoLayer::remake_picture_quads()
+{
+    if (atlas_quad_) {
+        g_->drop_quad(atlas_quad_);
+        atlas_quad_ = 0;
+    }
+    if (block_quad_) {
+        g_->drop_quad(block_quad_);
+        block_quad_ = 0;
+    }
+    if (atlas_buf_ && !make_atlas_quads(g_) && atlas_quad_) {
+        g_->drop_quad(atlas_quad_);
+        atlas_quad_ = 0;
+    }
+    if (block_buf_[0]) {
+        if (!make_block_quads(g_) && block_quad_) {
+            g_->drop_quad(block_quad_);
+            block_quad_ = 0;
+        }
+        if (block_quad_ && block_bank_)
+            g_->texture(block_quad_, "u_image", block_buf_[block_bank_]);
+    }
+    masked_quads_ = mask_on();
+    show_quads(blocks_shown_);
+    set_opacity();
 }
 
 void VideoLayer::drop_quads()
@@ -435,14 +621,21 @@ void VideoLayer::drop_quads()
     drop_edge_quads();
 }
 
-bool VideoLayer::set_edge(const VideoEdge &e, int atlas_effect, int block_effect)
+bool VideoLayer::set_edge(const VideoEdge &e, int atlas_effect, int block_effect, int mask_atlas, int mask_block)
 {
-    if (e == edge_ && (!e.on() || (atlas_effect == edge_fx_[0] && block_effect == edge_fx_[1])))
+    if (e == edge_ && (!e.on() || (atlas_effect == edge_fx_[0] && block_effect == edge_fx_[1])) &&
+        (!e.masked() || (mask_atlas == mask_fx_[0] && mask_block == mask_fx_[1])))
         return false;
     edge_ = e;
     edge_fx_[0] = atlas_effect;
     edge_fx_[1] = block_effect;
+    mask_fx_[0] = mask_atlas;
+    mask_fx_[1] = mask_block;
     if (g_) {
+        if (mask_on() != masked_quads_)
+            remake_picture_quads();
+        else
+            mask_uniforms();
         drop_edge_quads();
         make_edge_quads();
     }
@@ -517,7 +710,7 @@ void VideoLayer::detach(bool drop)
     atlas_buf_ = atlas_quad_ = block_quad_ = 0;
     edge_quad_[0][0] = edge_quad_[0][1] = edge_quad_[1][0] = edge_quad_[1][1] = 0;
     block_buf_[0] = block_buf_[1] = 0;
-    blocks_shown_ = parked_ = false;
+    blocks_shown_ = parked_ = masked_quads_ = false;
     drawn_ = false;
     refine_due_ms_ = -1;
     staged_ = Staged();
@@ -598,6 +791,7 @@ void VideoLayer::place()
         drop_edge_quads();
         make_edge_quads();
     }
+    mask_uniforms();   /* the curve stays where it is on the target */
     set_opacity();
 }
 

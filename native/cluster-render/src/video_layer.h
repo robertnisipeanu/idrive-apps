@@ -86,17 +86,29 @@ struct VideoParams {
  * dim) (dim 0: not); the picture's own rows fade into them over fade px
  * inside the rect. top and bottom 0: none. */
 struct VideoEdge {
+    static const uint32_t kFeather = 52;   /* a mask's feather by default, px */
     uint32_t top = 0, bottom = 0, fade = 0, dim = 0, blur = 0;
+    /* The host's mask: 1 fades the picture out along the cluster's dials
+     * (kMaskAtlasFragmentShader) over feather px (28 to 160); 0: none. The
+     * picture is drawn by the mask's effects in place of its own. */
+    uint32_t mask = 0, feather = kFeather;
     bool on() const { return top || bottom; }
+    bool masked() const { return mask != 0; }
+    /* an edge, a mask or both */
+    bool any() const { return on() || masked(); }
     bool operator==(const VideoEdge &o) const
     {
-        return top == o.top && bottom == o.bottom && fade == o.fade && dim == o.dim && blur == o.blur;
+        return top == o.top && bottom == o.bottom && fade == o.fade && dim == o.dim && blur == o.blur &&
+               mask == o.mask && feather == o.feather;
     }
     bool operator!=(const VideoEdge &o) const { return !(*this == o); }
 };
 /* The edge quads' effects: the atlas's colour and the packed blocks'. */
 extern const char *const kEdgeAtlasFragmentShader;
 extern const char *const kEdgeBlockFragmentShader;
+/* The mask's effects: the atlas's picture and the packed blocks', faded. */
+extern const char *const kMaskAtlasFragmentShader;
+extern const char *const kMaskBlockFragmentShader;
 
 class VideoLayer : public Layer {
 public:
@@ -157,8 +169,13 @@ public:
     /* Its edge (none by default), within its target (the caller clamps
      * it), drawn by these effects of the edge shaders above: two quads a
      * kind, over the picture, shown with the atlas or the packed one. True
-     * when it changed. A turned layer's edge is drawn unturned. */
-    bool set_edge(const VideoEdge &e, int atlas_effect, int block_effect);
+     * when it changed. A turned layer's edge is drawn unturned. Its mask,
+     * by mask_atlas and mask_block (both, or the picture is drawn
+     * unmasked): the picture's quads are made again with them when the
+     * mask turns on or off, and only their uniforms change otherwise. */
+    bool set_edge(const VideoEdge &e, int atlas_effect, int block_effect, int mask_atlas = 0, int mask_block = 0);
+    /* Its quads drawn faded by a mask now. */
+    bool masked() const { return masked_quads_; }
     const VideoEdge &edge() const { return edge_; }
     static const uint32_t kEdgeInset = 2;
 
@@ -295,6 +312,12 @@ private:
     Rect edge_at_;                               /* the rect they were made for */
     void make_edge_quads();
     void drop_edge_quads();
+    int mask_fx_[2] = {0, 0};      /* kMaskAtlasFragmentShader, kMaskBlockFragmentShader */
+    bool masked_quads_ = false;    /* the picture's quads were made with them */
+    bool mask_on() const { return edge_.masked() && mask_fx_[0] && mask_fx_[1]; }
+    bool mask_uniforms_of(int quad);
+    void mask_uniforms();
+    void remake_picture_quads();
     /* parked_: a failed exact write left the atlas unlike any frame; the
      * target holds its flushes until the next whole write. first_: the
      * scene's first write is still to go. source_: drawn by the composite. */

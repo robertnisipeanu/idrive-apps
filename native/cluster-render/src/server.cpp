@@ -1321,6 +1321,7 @@ void Server::on_json(Client &c, const std::string &body, int64_t now_ms)
                                  {"repeat", "1"},
                                  {"always_packed", "1"},
                                  {"host_edge", "1"},
+                                 {"host_mask", "1"},
                                  {"preload", "1"},
                                  {"others_fps", "1"},
                                  {"render_state", "1"},
@@ -1963,6 +1964,12 @@ void Server::op_host(Client &c, uint32_t ref, const cr::Json &j)
             refuse(err);
             return;
         }
+    /* the optional mask (PROTOCOL.md "host"): 1 fades the picture out along the dials */
+    double mask = 0, feather = VideoEdge::kFeather;
+    if (!num(j, "mask_mode", 0, 1, &mask, &err) || !num(j, "mask_feather", 28, 160, &feather, &err)) {
+        refuse(err);
+        return;
+    }
     Host h;
     h.rect = Rect{(int32_t)v[0], (int32_t)v[1], (uint32_t)v[2], (uint32_t)v[3]};
     h.src = Rect{(int32_t)v[4], (int32_t)v[5], (uint32_t)v[6], (uint32_t)v[7]};
@@ -1973,6 +1980,8 @@ void Server::op_host(Client &c, uint32_t ref, const cr::Json &j)
     h.edge.fade = (uint32_t)ev[2];
     h.edge.dim = (uint32_t)ev[3];
     h.edge.blur = (uint32_t)ev[4];
+    h.edge.mask = (uint32_t)mask;
+    h.edge.feather = (uint32_t)feather;
     if (from_layers ? !comp_->host_layers(c.id, into, hosted, h, &err) : !comp_->host(c.id, scene, hosted, h, &err)) {
         refuse(err);
         return;
@@ -2016,6 +2025,10 @@ std::string Server::layer_host_text(int hosted, uint64_t owner) const
     if (h.edge.on()) {
         std::snprintf(b, sizeof b, ", its edge %u up and %u down (fade %u, dim %u, blur %u)", h.edge.top,
                       h.edge.bottom, h.edge.fade, h.edge.dim, h.edge.blur);
+        text += b;
+    }
+    if (h.edge.masked()) {
+        std::snprintf(b, sizeof b, ", masked along the dials (feather %u)", h.edge.feather);
         text += b;
     }
     if (lh.live)

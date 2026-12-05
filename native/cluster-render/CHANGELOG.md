@@ -28,6 +28,7 @@ When the cluster keeps failing to load the map or HUD (as after the cluster rest
 The remembered upload ceiling is kept per head-unit software version only.
 
 On head-unit software without vsomeip 3 (2019 software), the service stays idle and answers every app with Not supported, instead of failing at each start.
+A host can fade the hosted picture out along the KOMBI4 cluster's dials (`mask_mode` 1 and `mask_feather`, 28 to 160 px; the hello's `host_mask`): a map hosted on the panel then covers the middle of the cluster while the dial rings and the bottom strip show through its edge. The shape is the one Hyperionism's Cockpit+ fitted on the car, with an edge that stays still on a moving map.
 
 ## 0.8.23
 
