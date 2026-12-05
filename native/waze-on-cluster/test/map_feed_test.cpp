@@ -92,7 +92,10 @@
  *   (renderer_fresh_changed);
  * - the HUD's size changing in the hello (cluster-render's HUD found to be
  *   the F Series one): the layer made again inside the new size, and left
- *   as it is when a hello has the same size (renderer_hud_resized). */
+ *   as it is when a hello has the same size (renderer_hud_resized);
+ * - iDrive 8 (idrive8_hud): the HUD map alone, by default 85 % of the
+ *   353x203 HUD, the status native for the cluster with the HUD's part as
+ *   the HUD feed's, no layer on the cluster. */
 #include <poll.h>
 #include <signal.h>
 #include <sys/socket.h>
@@ -103,6 +106,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <fstream>
+#include <functional>
 #include <cstdio>
 #include <memory>
 #include <string>
@@ -118,6 +122,7 @@
 #include "../src/map_feed.h"
 #include "src/log.h"
 #include "../src/map_feeds.h"
+#include "../src/id8_hud.h"
 #include "../src/atlas_scale.h"
 
 using namespace woc;
@@ -1062,6 +1067,7 @@ struct OldRenderer {
     std::vector<std::string> ops;
     bool packed = false, fresh = false;
     std::string targets = "map:1088x480,panel:1920x720";   /* its hello's */
+    std::string backend = "id7";
 
     OldRenderer()
     {
@@ -1105,7 +1111,7 @@ struct OldRenderer {
             cr::Json j;
             if (cr::parse_json(ops.back(), &j) && j["op"] == "hello") {
                 std::vector<std::pair<std::string, std::string>> kv = {
-                    {"ev", cr::json_quote("hello")}, {"proto", "1"}, {"backend", cr::json_quote("id7")},
+                    {"ev", cr::json_quote("hello")}, {"proto", "1"}, {"backend", cr::json_quote(backend)},
                     {"targets", cr::json_quote(targets)}, {"repeat", "1"}};
                 if (packed)
                     kv.push_back({"always_packed", "1"});
@@ -1317,6 +1323,97 @@ static void renderer_hud_resized()
     run();
     ok("HUD of another size (353x203): the kit's fitted box, the whole width (352x156 at 0,23)",
        extent(r.layer_op(), &right, &bottom) && right == 352 && bottom == 179);
+}
+
+/* iDrive 8 (the hello's backend id8): the HUD map alone, from the HUD's
+ * part of the cluster display (612x352); on the 353x203 HUD its default size
+ * is the widest, 85 % of the HUD's width, which the status says. The status
+ * as the app reads it there: the cluster's part the cluster's own map
+ * (native, the turn box not held), the HUD's part the HUD feed's, and no
+ * layer on the cluster. iDrive 7's status says no default size. */
+static void idrive8_hud()
+{
+    auto run = [](OldRenderer &r, const std::function<void(int64_t)> &poll) {
+        int64_t now = 100000;
+        for (int i = 0; i < 400; i++) {
+            now += 5;
+            r.poll();
+            poll(now);
+            r.poll();
+        }
+    };
+    auto field = [](const std::string &op, const char *k) {
+        cr::Json j;
+        return op.empty() || !cr::parse_json(op, &j) ? std::string() : j[k];
+    };
+    {
+        OldRenderer r;
+        r.backend = "id8";
+        r.targets = "map:874x749,hud:353x203,guide:702x213,widget:2240x896,popup:2240x896";
+        FeedConfig fc;
+        fc.socket = r.path;
+        fc.target = "hud";
+        fc.video.w = 612;
+        fc.video.h = 352;
+        fc.hud_round_corners = false;
+        MapFeed feed(fc);
+        feed.set_stream(true, false, Picture::Shown);
+        run(r, [&](int64_t now) { feed.poll(now); });
+        const std::string op = r.layer_op();
+        /* 85 % of 353: 300 wide, 172 high (the picture's shape, even), centred */
+        ok("iDrive 8's HUD: by default 85 % of its width, centred",
+           field(op, "target") == "hud" && field(op, "w") == "300" && field(op, "h") == "172" && field(op, "x") == "26" &&
+               field(op, "y") == "15");
+        ok("iDrive 8's HUD: the status says its default is 85 %", feed.status("d", "").hud_standard_pct == 85);
+    }
+    {
+        OldRenderer r;
+        r.backend = "id8";
+        r.targets = "map:874x749,hud:353x203,guide:702x213,widget:2240x896,popup:2240x896";
+        FeedConfig fc;
+        fc.socket = r.path;
+        fc.video.w = 612;
+        fc.video.h = 352;
+        MapFeeds feeds(fc, false, true, 10);
+        feeds.set_stream(true, false, Picture::Shown);
+        run(r, [&](int64_t now) { feeds.poll(now); });
+        FeedStatus st = feeds.status("decode", "");
+        const std::string hud_state = st.hud_state;
+        native_cluster(&st);
+        ok("iDrive 8, the HUD on: the HUD's part the HUD feed's", st.hud && hud_state != "off" && st.hud_state == hud_state);
+        const bool on_map = std::any_of(r.ops.begin(), r.ops.end(), [&](const std::string &o) {
+            return o.find("\"layer\"") != std::string::npos && field(o, "target") == "map";
+        });
+        ok("iDrive 8, the HUD on: no layer on the cluster", !on_map && field(r.layer_op(), "target") == "hud");
+        feeds.set_hud(false);
+        run(r, [&](int64_t now) { feeds.poll(now); });
+        st = feeds.status("decode", "");
+        native_cluster(&st);
+        ok("iDrive 8, the HUD off: the HUD's part off", !st.hud && st.hud_state == "off");
+    }
+    {
+        FeedConfig fc;
+        fc.socket = "/nonexistent/render.sock";
+        fc.target = "hud";
+        MapFeed feed(fc);
+        FeedStatus st = feed.status("d", "");
+        const unsigned away = st.hud_standard_pct;
+        native_cluster(&st);
+        ok("iDrive 8, the renderer not connected: the HUD's default still its widest", away == 0 && st.hud_standard_pct == 85);
+    }
+    {
+        OldRenderer r;
+        r.targets = "map:1088x480,panel:1920x720,hud:800x480";
+        FeedConfig fc;
+        fc.socket = r.path;
+        fc.target = "hud";
+        fc.video.w = 1088;
+        fc.video.h = 480;
+        MapFeed feed(fc);
+        feed.set_stream(true, false, Picture::Shown);
+        run(r, [&](int64_t now) { feed.poll(now); });
+        ok("iDrive 7's HUD: the status says no default size", feed.status("d", "").hud_standard_pct == 0);
+    }
 }
 
 /* An exclusive alert of another app over a target: every layer under it
@@ -1563,6 +1660,7 @@ int main()
     renderer_changed();
     renderer_fresh_changed();
     renderer_hud_resized();
+    idrive8_hud();
     unseen_map();
     Rig r;
     r.pump(100);

@@ -65,7 +65,9 @@ const { LOGS_PATH } = require('../src/logs_control.js');
 
 const MANIFEST = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'mgu-app.json'), 'utf8'));
 const PKG = path.join(__dirname, '..', MANIFEST.tree);
-const UI_DIR = path.join(PKG, 'rhmiData', 'uiDescriptions', 'ID7');
+/* WOC_PAGE_HMI=ID8: the same fakes with iDrive 8's description (mainId8) */
+const HMI = process.env.WOC_PAGE_HMI === 'ID8' ? 'ID8' : 'ID7';
+const UI_DIR = path.join(PKG, 'rhmiData', 'uiDescriptions', HMI);
 const UI = JSON.parse(fs.readFileSync(path.join(UI_DIR, 'uiDescription.json'), 'utf8'));
 const XML = fs.readFileSync(path.join(UI_DIR, 'application.xml'), 'utf8');
 const APP_JSON = JSON.parse(fs.readFileSync(path.join(PKG, 'rhmiData', 'application.json'), 'utf8'));
@@ -112,13 +114,15 @@ class FakeComponent extends EventEmitter {
         if (type === 'label') {
             this.setEnabled = undefined;   /* the HMI greys no label */
         }
-        /* the oap-sdk's DropDown and Slider: no setEnabled or setVisible, only
-         * setProperty; the HMI moves their value itself, the SDK writing it */
-        if (type === 'dropDownMenu' || type === 'slider') {
+        /* the oap-sdk's DropDown, Slider and Preview: no setEnabled or setVisible,
+         * only setProperty on DropDown/Slider; the HMI moves their value itself,
+         * the SDK writing it */
+        if (type === 'dropDownMenu' || type === 'slider' || type === 'preview') {
             this.setEnabled = this.setVisible = undefined;
         }
         if (type === 'dropDownMenu') {
-            this.on('action', ({ row }) => { this.cells.SelectedItem = row; });
+            this.closedLabel = null;
+            this.on('action', ({ row }) => { this.cells.SelectedItem = row; this.closedLabel = this.cells[`${row}:ItemText`]; });
         }
         if (type === 'slider') {
             this._step = 0;
@@ -129,7 +133,9 @@ class FakeComponent extends EventEmitter {
     setValue(...args) {
         const [row, cell, value] = args.length === 3 ? [null, ...args] : args;
         this.cells[row == null ? cell : `${row}:${cell}`] = value;
-        if (cell === 'eParam_RowSelected') {
+        if (cell === 'SelectedItem') {
+            this.closedLabel = this.cells[`${value}:ItemText`];
+        } else if (cell === 'eParam_RowSelected') {
             this.selected = value;
             this.ticks.push(value);
         } else if (this.desc.type !== 'dropDownMenu' && (this.desc.type !== 'slider' || cell === 'TextDescription')) {
@@ -207,7 +213,8 @@ const logger = {};
 class OnlineApp extends EventEmitter {
     constructor() {
         super();
-        this._packageJson = JSON.parse(fs.readFileSync(path.join(PKG, 'package.json'), 'utf8'));
+        /* the oap-sdk's: _packageJson on iDrive 7, packageJson on iDrive 8 */
+        this[HMI === 'ID8' ? 'packageJson' : '_packageJson'] = JSON.parse(fs.readFileSync(path.join(PKG, 'package.json'), 'utf8'));
         this.appDescription = APP_JSON;
         this.rhmiApplication = rhmi;
         this.startReason = 'ENTRY_POINT';
@@ -900,8 +907,108 @@ async function main() {
     }
 }
 
+/* iDrive 8: its description made from iDrive 7's (tools/gen_rhmi_id8.js) as
+ * shipped, the same containers, ids, names and cells, with iDrive 8's widgets
+ * and no ParentState; Show on a real drop-down (SelectedItem re-written when
+ * the chosen row's text changes so the closed label refreshes), Size a real
+ * stepped slider, checkboxes real checkBox components, and the Logs QR code
+ * in LT_State_ListTable's ContentPreview (LT_PreviewTable_QRCode). */
+async function mainId8() {
+    const gen = require('./gen_rhmi_id8.js').generate();
+    assert.strictEqual(XML, gen.xml, 'ID8/application.xml as tools/gen_rhmi_id8.js writes it');
+    assert.strictEqual(JSON.stringify(UI, null, 2) + '\n', gen.ui, 'ID8/uiDescription.json as tools/gen_rhmi_id8.js writes it');
+    const ui7 = JSON.parse(fs.readFileSync(path.join(PKG, 'rhmiData', 'uiDescriptions', 'ID7', 'uiDescription.json'), 'utf8'));
+    Object.keys(ui7.containers).forEach((cid) => {
+        const names = (c) => Object.entries(c.components).map(([id, d]) => `${id} ${d.name}`).sort();
+        assert.deepStrictEqual(names(UI.containers[cid]), names(ui7.containers[cid]), `container ${cid}: iDrive 7's ids and names`);
+        const props = UI.containers[cid].properties || {};
+        assert(!props.ParentState, `container ${cid}: no ParentState`);
+    });
+    assert.deepStrictEqual(UI.containers['2'].properties, { Preview: { value: 83, type: 'UInt' } }, 'Logs state links its ContentPreview QR component');
+    assert.strictEqual(UI.containers['2'].components['83'].type, 'preview', 'QR code is a preview component');
+    assert(!UI.containers['2'].components['83'].properties, 'preview component has no properties');
+    const widgets = new Set([...XML.matchAll(/widget="(\w+)"/g)].map((m) => m[1]));
+    assert.deepStrictEqual([...widgets].sort(), [
+        'LT_Button_1Row', 'LT_Button_Checkbox', 'LT_Button_Dropdown',
+        'LT_Label_1Row', 'LT_Label_Header_1Row', 'LT_PreviewTable_QRCode',
+        'LT_ScrollLabel', 'LT_Slider_LeftJustified_Fill_Steps',
+        'LT_State_ListTable', 'LT_State_Wide_List'
+    ], 'only iDrive 8 widgets');
+    assert(APP_JSON.application.uiDescriptions.some((d) => d.hmi.includes('ID8') && /ID8\/application\.xml$/.test(d.applicationFilePath)) &&
+        APP_JSON.application.variantGroups[0].hmi.includes('ID8'), 'application.json names iDrive 8\'s description and texts');
+    console.log('ok   iDrive 8\'s description: iDrive 7\'s ids and names with real iDrive 8 widgets, ContentPreview QR, no ParentState');
+
+    const render = new FakeRender(RSOCK);
+    const patch = new FakePatch(PSOCK);
+    const lserver = new FakeLogs(LSOCK);
+    await render.listen();
+    await patch.listen();
+    await lserver.listen();
+    patch.res = null;
+    patch.safe = null;
+    patch.announce('patched', 'high', null);
+    render.idrive8();
+    try {
+        process.exit = (code) => { throw new Error(`process.exit(${code})`); };
+        runSource();
+        await until('page shows the cluster\'s own map', () => byName.wocMap.cells['0:Text'] === 'Cluster map: Shown by the cluster' &&
+            byName.wocStatus.cells['0:Text'] === 'Status: Patched');
+        assert(!logs.some((l) => /^error/.test(l)), logs.filter((l) => /^error/.test(l)).join('\n'));
+        assert.strictEqual(byName.wocEnable.cells['0:Text'], 'Patch', 'button text in Text');
+        assert.strictEqual(byName.wocHeadGeneral.cells['0:Text'], 'General', 'header text in Text');
+        const showOn = byName.wocShowOn;
+        const rows = Object.values(UI.containers).map((c) => Object.values(c.components).find((d) => d.name === 'wocShowOn')).find(Boolean).rows;
+        assert.deepStrictEqual(rows.map((r) => r.ItemText.value), ['Cluster', 'Cluster and HUD (experimental)'], 'Show on: two choices');
+        await until('Show on: Cluster (closed label refreshed)', () => showOn.shown() === 'Show on: Cluster' &&
+            showOn.closedLabel === 'Cluster' && showOn.enabled === true && showOn.cells['1:ItemText'] === 'Cluster and HUD (experimental)' &&
+            showOn.cells['2:ItemText'] === undefined);
+        const size = byName.wocHudSize, keep = byName.wocHudKeep, guide = byName.wocGuide;
+        assert(size.enabled === false && byName.wocHud.cells['0:Text'] === 'HUD map: Off', 'the HUD off: its rows greyed');
+        showOn.pick(1);
+        await until('the HUD picked beside the cluster', () => render.hud === 1 && render.cluster === 1 && patch.map.hud === 1 &&
+            showOn.shown() === 'Show on: Cluster and HUD (experimental)' && showOn.closedLabel === 'Cluster and HUD (experimental)' &&
+            byName.wocHud.cells['0:Text'] === 'HUD map: Showing');
+        assert(!render.received.some((m) => m.cmd === 'cluster' && m.on === '0'), 'no cluster off sent');
+        console.log('ok   iDrive 8: Show on offers Cluster, and Cluster and HUD; the HUD picked beside the cluster\'s own map, its closed label refreshed');
+        await until('Size slider enabled at Standard', () => size.enabled === true && size.cells['0:TextDescription'] === 'Size: Standard' &&
+            size.cells['0:Value'] === HUD_SIZE_STEPS);
+        size.turn(-1);
+        await until('slider step saved', () => patch.received.some((m) => m.cmd === 'hud-size') && render.hudWidth === 80);
+        byName.wocHudRight.press();
+        await until('moved right', () => render.hudX === 10);
+        assert(keep.enabled === false && guide.enabled === false && guide.selected === false,
+            'Keep HUD map over BMW\'s pop-ups and Hide BMW\'s turn box unavailable');
+        console.log('ok   iDrive 8: Size from Standard (the widest step) and Position act; Keep over pop-ups and the turn box greyed');
+        await sleep(400);
+        showOn.pick(0);
+        await until('the HUD off again', () => render.hud === 0 && render.cluster === 1 && showOn.shown() === 'Show on: Cluster' &&
+            size.enabled === false);
+        /* the checkbox widget itself: its tick in eParam_RowSelected, greyed while unavailable */
+        render.hide = 1;
+        render.guideDisabled = 0;
+        render.stream(true);
+        await until('ticked', () => guide.selected === true && guide.enabled === true);
+        render.guideDisabled = 1;
+        render.stream(true);
+        await until('unavailable', () => guide.selected === false && guide.enabled === false);
+        console.log('ok   iDrive 8: checkBox uses eParam_RowSelected and greys when unavailable');
+
+        /* Logs page: QR code written as Graphic ResourceId on preview component */
+        byName.ST_OnlineApps_WazeCluster.emit('visible', { visible: false });
+        byName.ST_OnlineApps_WazeClusterLogs.emit('visible', { visible: true });
+        await until('logs QR rendered', () => typeof byName.wocLogsQr.cells['0:Graphic'] === 'string' &&
+            rhmi.handles.has(byName.wocLogsQr.cells['0:Graphic']));
+        console.log('ok   iDrive 8: Logs ContentPreview QR writes Graphic ResourceId');
+    } finally {
+        await lserver.close();
+        await render.close();
+        await patch.close();
+        [RSOCK, PSOCK, PENDING, LSOCK].forEach((p) => { try { fs.unlinkSync(p); } catch (e) { /* gone */ } });
+    }
+}
+
 /* The app's sockets keep retrying, so the run ends here. */
-main().then(() => {
+(HMI === 'ID8' ? mainId8 : main)().then(() => {
     console.log('all passed');
     exit(0);
 }, (err) => {

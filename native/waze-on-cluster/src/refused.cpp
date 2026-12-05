@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <poll.h>
+#include <sys/stat.h>
 
 #include "control.h"
 #include "log.h"
@@ -36,6 +37,12 @@ std::string refused_status(const std::string &why)
 {
     return "{\"ev\":\"status\",\"state\":\"unsupported\",\"target\":\"\",\"page\":\"\",\"reason\":\"Unavailable\","
            "\"refused\":" + json_escape("not supported on this car (" + why + ")") + ",\"guide_disabled\":1}";
+}
+
+int head_unit_generation(const std::string &mainapp21)
+{
+    struct stat st;
+    return stat(mainapp21.c_str(), &st) == 0 && S_ISDIR(st.st_mode) ? 8 : 7;
 }
 
 int serve_refused(const cld::Config &cfg, const std::string &why)

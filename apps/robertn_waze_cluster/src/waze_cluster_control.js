@@ -14,11 +14,14 @@
  *     app  -> tool  {"cmd":"guide","hide":0|1}  BMW's turn box hidden while the map shows, or not
  *                   {"cmd":"cluster"|"hud","on":"0"|"1"}, {"cmd":"hud","hud_width_pct"|"hud_x","hud_y"|"hud_keep_shown"}
  *                    the map's settings (patchd saves them)
- *     tool -> app   {"ev":"status","state":"idle"|"starting"|"showing"|"frozen"|"error"|"unsupported",
+ *     tool -> app   {"ev":"status","state":"idle"|"starting"|"showing"|"frozen"|"error"|"unsupported"|"native",
  *                    "target","page","reason","hide_bmw_guidance","guide_disabled","cluster","hud",
- *                    "hud_state","hud_width_pct","hud_x","hud_y","hud_keep_shown"}
- *                   (hud_keep_shown 0|1, absent from a tool before it)
- *                   (unsupported: the head unit refuses the tool, which stays idle)
+ *                    "hud_state","hud_width_pct","hud_standard_pct","hud_x","hud_y","hud_keep_shown"}
+ *                   (hud_keep_shown 0|1, absent from a tool before it; hud_standard_pct:
+ *                    the default size's width where it is not iDrive 7's, as on iDrive 8)
+ *                   (unsupported: the head unit refuses the tool, which stays idle;
+ *                    native: iDrive 8, whose cluster draws the map itself; cluster is
+ *                    always 1 there and the HUD map works as on iDrive 7)
  *                   (idle's reason: why a live stream shows no map; hide_bmw_guidance 0|1,
  *                    absent from a tool before the switch; guide_disabled 1: the cluster
  *                    renderer keeps BMW's turn box shown whatever the switch)
@@ -33,10 +36,13 @@
  *                       {"cmd":"reboot"}  activate a deferred change, CarPlay's or
  *                        Android Auto's, with a normal head-unit restart
  *     daemon -> app     {"ev":"status","state":"original"|"patched"|"unknown"|
- *                        "busy"|"error","panel":"high"|"mid"|null,"mode","res","safe",
+ *                        "busy"|"error","panel":"high"|"mid"|null,"mode","res","safe","res_want","safe_want",
  *                        "carplay","reason","pending","conflict","recovered","busy","restart","aa","wifi"}
  *                       res "WxH" and safe "WxH+X+Y": the advertised size and
  *                       its safe area (a daemon before the safe area omits safe)
+ *                       res_want, safe_want: the same that CarPlay's Patch button
+ *                       gives this carplay build, null where the cluster gives
+ *                       the geometry (iDrive 8); absent from older daemons
  *                       carplay "deferred": the patch is written but takes effect
  *                       only at the next head-unit start (a restart is needed)
  *                       pending "apply" | "revert": which change waits for it
@@ -105,11 +111,14 @@ const SIZE = '1088x480';
  * inside the part of the map the gauges leave visible. */
 const SAFE = '504x368+286+72';
 /* The HUD map's size: HUD_STEP_PCT steps from HUD_MIN_PCT to HUD_MAX_PCT (85 %, the widest the HUD shows
- * whole), HUD_SIZE_STEPS of them. Standard (0) counts as HUD_STANDARD_PCT, about what the fitted box is. */
+ * whole), HUD_SIZE_STEPS of them. Standard (0) counts as the render's hud_standard_pct, else HUD_STANDARD_PCT,
+ * about what iDrive 7's fitted box is. */
 const HUD_MIN_PCT = 30, HUD_MAX_PCT = 85, HUD_STEP_PCT = 5, HUD_STANDARD_PCT = 57;
 const HUD_SIZE_STEPS = (HUD_MAX_PCT - HUD_MIN_PCT) / HUD_STEP_PCT;
 /* Where the map can show, the choices in their order on the page. */
 const SHOWN_ON = ['cluster', 'hud', 'both', 'off'];
+/* iDrive 8's: its cluster always shows the map, so the HUD map is the choice. */
+const SHOWN_ON_ID8 = ['cluster', 'both'];
 /* The HUD map moved from its centre, HUD_MOVE_PX a press, within +-HUD_MOVE_MAX; the render holds it inside the
  * HUD and reports the offset as far as it went. An asked size or place shows until the render's status has it,
  * HUD_ASKED_MS has passed, the render reconnects or patchd fails to save the size; then the render's own. */
@@ -684,14 +693,16 @@ class WazeClusterControl extends EventEmitter {
     }
 
     /* The size as a slider position, 0 (HUD_MIN_PCT) to HUD_SIZE_STEPS
-     * (HUD_MAX_PCT); Standard sits at the step at or below its ~57 %. Null
-     * while the render has not said. */
+     * (HUD_MAX_PCT); Standard sits at the step at or below its width (the
+     * render's hud_standard_pct: 85 % on iDrive 8, else ~57 %). Null while
+     * the render has not said. */
     hudSizeStep() {
         const w = this.hudWidth();
         if (w == null) {
             return null;
         }
-        const pct = Math.max(HUD_MIN_PCT, Math.min(HUD_MAX_PCT, w || HUD_STANDARD_PCT));
+        const rs = this.renderStatus, standard = rs && typeof rs.hud_standard_pct === 'number' ? rs.hud_standard_pct : HUD_STANDARD_PCT;
+        const pct = Math.max(HUD_MIN_PCT, Math.min(HUD_MAX_PCT, w || standard));
         return Math.floor((pct - HUD_MIN_PCT) / HUD_STEP_PCT);
     }
 
@@ -766,9 +777,16 @@ class WazeClusterControl extends EventEmitter {
         const v = this.renderStatus && this.renderStatus.hud_keep_shown;
         return v === 0 || v === 1 ? v === 1 : null;
     }
-    /* Changes as the size and place do. */
+    /* Changes as the size and place do; not on iDrive 8, whose HUD has no
+     * pop-ups the map gives way to. */
     canKeepHud() {
-        return this.canChangeHudSize() && this.hudKeepShown() !== null;
+        return this.canChangeHudSize() && this.hudKeepShown() !== null && !this.native();
+    }
+
+    /* True on iDrive 8, whose cluster draws the map itself (the render's "native"). */
+    native() {
+        const rs = this.renderStatus;
+        return !!(rs && rs.state === 'native');
     }
     /* Flips it: the render at once, patchd saves it; the render's next status shows it. */
     toggleHudKeep() {
@@ -877,6 +895,11 @@ class WazeClusterControl extends EventEmitter {
     }
 
     _mapState() {
+        /* iDrive 8 coded for its IC box (built in): the cluster shows CarPlay's map without a patch */
+        const ps = this.patchStatus, builtIn = !!(ps && /^built in on this cluster/.test(ps.conflict || ''));
+        if (this.native() && builtIn && this.render.link === 'up') {
+            return t('Shown by the cluster');
+        }
         if ((!this._inEffect.carplay && !this._inEffect.androidAuto) || this.clusterOn() === false) {
             return t('Off');
         }
@@ -895,6 +918,8 @@ class WazeClusterControl extends EventEmitter {
             return t('Frozen');
         case 'unsupported':
             return t('Unavailable');
+        case 'native':
+            return t('Shown by the cluster');
         default:
             return (rs && rs.reason) || t('Waiting for the phone');
         }
@@ -902,10 +927,13 @@ class WazeClusterControl extends EventEmitter {
 
     /* A patch other than the one CarPlay's Patch button writes: another capture sink,
      * panel, size or safe area, from an older app, or the cluster map URL without
-     * the arrival-time card. */
+     * the arrival-time card. The size and safe area that button gives this carplay
+     * build are patchd's res_want and safe_want (null where the cluster gives the
+     * geometry, as on iDrive 8); a daemon that does not say has SIZE and SAFE. */
     _outdated(ps) {
+        const res = ps.res_want !== undefined ? ps.res_want : SIZE, safe = ps.safe_want !== undefined ? ps.safe_want : SAFE;
         return !!((ps.mode && ps.mode !== 'avb') || (ps.panel && ps.panel !== 'high') ||
-            (ps.res && ps.res !== SIZE) || (ps.safe && ps.safe !== SAFE) || ps.mapurl === 'no-eta');
+            (ps.res && ps.res !== res) || (ps.safe && ps.safe !== safe) || ps.mapurl === 'no-eta');
     }
 
     /* ---- BMW's turn box ---- */
@@ -1343,5 +1371,5 @@ class WazeClusterControl extends EventEmitter {
 module.exports = {
     WazeClusterControl, LineSocket,
     RENDER_PATH, PATCH_PATH, PENDING_PATH, AA_PENDING_PATH, BOOT_ID_PATH,
-    SIZE, SAFE, ZOOM_STEP, RESTART_FAILED, SHOWN_ON, HUD_SIZE_STEPS, renderCommands
+    SIZE, SAFE, ZOOM_STEP, RESTART_FAILED, SHOWN_ON, SHOWN_ON_ID8, HUD_SIZE_STEPS, renderCommands
 };

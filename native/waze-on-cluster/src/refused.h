@@ -22,6 +22,10 @@ std::string refused_status(const std::string &why);
 /* 0 once stopped (SIGTERM, SIGINT); 1 when the control socket cannot be had. */
 int serve_refused(const cld::Config &cfg, const std::string &why);
 
+/* 8 where MainApp-21's folder is a directory (an iDrive 8 head unit, as
+ * patch/head_unit.js generation tells it), else 7. */
+int head_unit_generation(const std::string &mainapp21 = "/usr/lib/oap-mainapp21");
+
 }  // namespace woc
 
 #endif

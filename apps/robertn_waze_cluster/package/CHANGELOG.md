@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+Installs on iDrive 8 too, with CarPlay: the cluster shows the map itself and Cluster map reads Shown by the cluster, also on a cluster coded for it where CarPlay's Status reads Built in. Show on chooses Cluster, or Cluster and HUD for the head-up display map, with its Size and Position; Hide BMW's turn box and Keep HUD map over BMW's pop-ups are unavailable there.
+
 ## 0.6.21
 
 Starts sooner and uses less memory once the Store's deploy tool builds it with a fast start: half the code to load, and its first steps run side by side.

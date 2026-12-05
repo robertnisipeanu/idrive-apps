@@ -2,7 +2,7 @@
 
 The part of [Maps on cluster](../../apps/robertn_waze_cluster) that runs in
 the background: it puts the CarPlay or Android Auto map on the instrument
-cluster of a BMW with iDrive 7.
+cluster of a BMW with iDrive 7 or iDrive 8.
 
 You don't install or use it on its own. The Store installs it with the
 **Maps on cluster** app, and you control it from that app. Settings, what to
@@ -16,6 +16,15 @@ or Android Auto's (Google Maps), on the instrument cluster of a BMW with an
 iDrive 7 head unit (MGU). It runs as root tools on the head unit and is
 driven from the HMI by the companion app
 [robertn_waze_cluster](../../apps/robertn_waze_cluster).
+
+On an iDrive 8 head unit (MGU21) with CarPlay 23.12.3 and an IC box coded
+`KI_KOMBI_VARIANT` 7, the patch is the variant edit alone: CarPlay then
+offers the cluster display, and BMW's own chain asks for the stream at the
+size and layout the IC box gives its map area, and the IC box decodes and
+draws it, as on cars coded 9 ([patch/PATCH.md](patch/PATCH.md)
+"carplay.conf"); the app shows `Cluster map: Shown by the cluster`. The
+capture and decode below then serve the HUD alone ("The HUD on iDrive 8"
+below). Android Auto on iDrive 8 is refused.
 
 Both send the cluster map only as H.264 video, with no map data, so this is
 a video pipeline:
@@ -153,6 +162,26 @@ HUD map steps aside while BMW's HUD lists and pop-ups show (never for route guid
 unless **Keep HUD map over BMW's pop-ups** is ticked. **Own settings for
 this driver** gives the driver profile in use its own copy of these
 settings.
+
+**The HUD on iDrive 8.** The cluster asks for CarPlay's cluster stream and
+draws the map itself, so the render draws nothing on the cluster there and
+its status reads `native` (`Cluster map: Shown by the cluster`). It joins
+the stream the cluster decodes, AVB stream 15, as one more receiver, as on
+iDrive 7; a receiver only listens, so the stream is started, laid out and
+stopped by the cluster's requests alone. The picture is the cluster
+display, 1920x900, whatever layout the cluster asks for (a layout moves
+where the phone draws inside it, never its size). The HUD shows its part
+around the phone's safe area, 916x526 at 502,192 (`id8_src_crop`, scaled to
+`id8_tex_size`, 612x352), which holds the safe area of `/etc/carplay.conf`
+and of M cars' road layouts in `/etc/carplay_bmw_m.conf`; a picture of
+another size is shown whole. **Show on** offers **Cluster**, and **Cluster
+and HUD**; **Size** (Standard is the widest, 85 % of the 353x203 HUD) and
+**Position** work as on iDrive 7. BMW's turn box has no hold and the HUD
+no pop-ups the map gives way to, so **Hide BMW's turn box** and **Keep HUD
+map over BMW's pop-ups** are unavailable. The cluster asks for the stream
+while it shows CarPlay's map and stops it otherwise; while there is no
+stream the HUD map is down and the HUD shows BMW's own content, as when
+the phone is not connected.
 
 **Inside another app's scene.** An app that shows a scene file on a target
 with `layers` 1 can host the map there (cluster-render PROTOCOL.md

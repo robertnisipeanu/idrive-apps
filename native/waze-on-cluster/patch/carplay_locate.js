@@ -362,6 +362,12 @@ var NAMES = {
     keyframe: ['mCinemoCarPlay->ForceKeyframe(', /^mCinemoCarPlay->ForceKeyframe\(/, 'self-start: ForceKeyframe'],
     ctor: ['ICSafeAreaProvider::ICSafeAreaProvider(', /^(?:\w+::)*ICSafeAreaProvider::ICSafeAreaProvider\(const (?:\w+::)*KombiVariant::Values&\)$/, 'resolution: ICSafeAreaProvider'],
     setShowUi: ['AlternateDisplays::setShowUiUrl(', /^void (?:\w+::)*AlternateDisplays::setShowUiUrl\(\)$/, 'ShowUI URL: setShowUiUrl'],
+    /* a build that reads the cluster geometry and URLs from carplay.conf */
+    ctorConf: ['ICSafeAreaProvider::ICSafeAreaProvider(', /^(?:\w+::)*ICSafeAreaProvider::ICSafeAreaProvider\(const (?:\w+::)*KombiVariant::Values&, (?:\w+::)*IConfigurationManager::Ptr\)$/,
+        'resolution: ICSafeAreaProvider'],
+    store: ['ICSafeAreaProvider::storeICParameters()', /^void (?:\w+::)*ICSafeAreaProvider::storeICParameters\(\)$/, 'resolution: storeICParameters'],
+    confPath: ['/etc/carplay.conf', /^\/etc\/carplay\.conf$/, 'resolution: /etc/carplay.conf'],
+    avbBase: ['avb://media_transport.avb_streaming.15', /^avb:\/\/media_transport\.avb_streaming\.15$/, 'sink: AVB stream 15 base URL'],
 };
 
 /* The function loading `str` at its entry (its logging prologue): an inlined
@@ -401,10 +407,48 @@ function locateSelfstart(im, str, refs) {
     if (!scan(im.buf, Math.max(osu.off, at - 24), at, [0xc7, 0x44, 0x24, null, 0x01, 0x00, 0x00, 0x00]).length)
         return { ok: false, reason: 'self-start: call has no AVAILABLE argument' };
     var next = im.va(at + 5);
+    var original = 'e8' + hex32(im.va(ss.off) - next), patched = 'e8' + hex32(im.va(rs.off) - next);
     return {
         ok: true, offset: at, setStreamStatus: ss.off, requestStream: rs.off, onSuggestUi: osu.off,
-        original: 'e8' + hex32(im.va(ss.off) - next), patched: 'e8' + hex32(im.va(rs.off) - next)
+        original: original, patched: patched, sites: [['selfstart', at, original, patched]]
     };
+}
+
+/* ---- Edit 3 on a build that reads carplay.conf ------------------------- */
+
+/* No site: the cluster's HMI asks for the stream (NavController forwards
+ * DidUi's requestStream with the size the IC box gives its map) and reports
+ * its decoder, as on BMW's own IC-box cars, once Edit 1 makes carplay
+ * offer the display (PATCH.md "carplay.conf"). */
+var CLUSTER_START = { ok: true, config: true, sites: [] };
+
+/* ---- Edits 2 and 4 on a build that reads carplay.conf ------------------- */
+
+/* The cluster geometry comes from carplay.conf: the ICSafeAreaProvider
+ * constructor `(const …KombiVariant::Values&, …IConfigurationManager::Ptr)`,
+ * the function loading its name, calls storeICParameters (the function
+ * loading its name), and /etc/carplay.conf is its own string, loaded.
+ * Nothing is edited: carplay advertises carplay.conf's IC_HIGH display and
+ * takes the size and layout the cluster asks for (requestStream,
+ * resizeStream). */
+function locateConfigRes(im, str, refs) {
+    if (!im.starts.length) return { ok: false, reason: 'resolution: no function table' };
+    var ctor = funcOfString(im, refs, str.ctorConf, NAMES.ctorConf[2]), store = funcOfString(im, refs, str.store, NAMES.store[2]);
+    var err = ctor.err || store.err || str.confPath.err;
+    if (err) return { ok: false, reason: err };
+    if (!im.calls(ctor.off, ctor.end).some(function (c) { return c.to === store.off; })) return { ok: false, reason: 'resolution: ICSafeAreaProvider does not call storeICParameters' };
+    if (!(refs[str.confPath.off] || []).length) return { ok: false, reason: 'resolution: /etc/carplay.conf not referenced' };
+    return { ok: true, config: true, ctor: ctor.off, store: store.off };
+}
+
+/* The second stream goes to AVB stream 15, its URL built from the base
+ * `avb://media_transport.avb_streaming.15` (its own string, loaded) and
+ * carplay.conf's AVB_URL_OPTIONS. Nothing to edit: the render joins that
+ * stream. */
+function locateConfigSink(str, refs) {
+    if (str.avbBase.err) return { ok: false, reason: str.avbBase.err };
+    if (!(refs[str.avbBase.off] || []).length) return { ok: false, reason: 'sink: AVB stream 15 base URL not referenced' };
+    return { ok: true, config: true, offset: str.avbBase.off, len: 0 };
 }
 
 /* ---- Edit 4: the IC_HIGH geometry builder ------------------------------- */
@@ -1005,13 +1049,18 @@ function locate(buf) {
     str.alt = namedString(buf, ALT_URL, /^maps:\/car\/instrumentcluster$/, 'ShowUI URL: alternate display URL');
     if (!str.alt.err) offs.push(str.alt.off);
     var refs = leaRefs(im, offs);
-    var out = { elf: true, buildId: buildId(buf, elf.notes), version: version(buf), variant: locateVariant(im, str, refs), sink: sinkRefs(sink, refs),
-                selfstart: locateSelfstart(im, str, refs), res: locateRes(im, str, refs) };
+    /* A build that reads the cluster geometry from carplay.conf: the
+     * constructor taking the configuration manager, and no other. */
+    var config = !str.ctorConf.err && !!str.ctor.err;
+    var out = { elf: true, config: config, buildId: buildId(buf, elf.notes), version: version(buf), variant: locateVariant(im, str, refs),
+                sink: config ? locateConfigSink(str, refs) : sinkRefs(sink, refs),
+                selfstart: config ? CLUSTER_START : locateSelfstart(im, str, refs),
+                res: config ? locateConfigRes(im, str, refs) : locateRes(im, str, refs) };
     var regions = [];
     if (out.variant.ok) regions.push(['variant', out.variant.slot, 4]);
-    if (out.sink.ok) regions.push(['sink', out.sink.offset, out.sink.len]);
-    if (out.selfstart.ok) regions.push(['selfstart', out.selfstart.offset, 5]);
-    if (out.res.ok) [out.res.mm, out.res.px, out.res.safe1, out.res.safe2].forEach(function (o) { regions.push(['res', o, 8]); });
+    if (out.sink.ok && out.sink.len) regions.push(['sink', out.sink.offset, out.sink.len]);
+    if (out.selfstart.ok) out.selfstart.sites.forEach(function (s) { regions.push(['selfstart', s[1], s[2].length / 2]); });
+    if (out.res.ok && !out.res.config) [out.res.mm, out.res.px, out.res.safe1, out.res.safe2].forEach(function (o) { regions.push(['res', o, 8]); });
     var label = { variant: 'variant', sink: 'sink', selfstart: 'self-start', res: 'resolution', mapurl: 'map URL', showui: 'ShowUI URL' };
     function refuse(hit) {
         Object.keys(label).forEach(function (e) {
@@ -1023,7 +1072,8 @@ function locate(buf) {
     refuse(hit);
     /* The map URL edit builds on the resolution edit's cluster display builder. */
     var inits = stringInits(im);
-    out.mapurl = locateMapUrl(im, out.res, spare, refs, hit.addends, inits);
+    out.mapurl = config ? { ok: false, na: true, reason: 'map URL: not applicable (the build reads the cluster display\'s URL from carplay.conf)' }
+        : locateMapUrl(im, out.res, spare, refs, hit.addends, inits);
     if (out.mapurl.ok) refuse(relocated(im, [['mapurl', out.mapurl.slot, out.mapurl.len], ['mapurl', out.mapurl.lea, 7]]));
     out.showui = locateShowUi(im, str, refs, inits, hit.addends);
     if (out.showui.ok) refuse(relocated(im, [['showui', out.showui.str, out.showui.len], ['showui', out.showui.call, out.showui.callLen]]));
