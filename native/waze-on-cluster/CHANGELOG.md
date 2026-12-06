@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+A turn card shows the next manoeuvre, the arrival time and the time left
+over the cluster map while the BMW navigation guides, CarPlay's guidance
+included: a turn, a fork, a roundabout's exit or the destination, with the
+distance and the road. It is at the top of the map unless the app's Turn
+card says Below the arrow or Off; until a place is chosen there, Android
+Auto's map, which draws its own turn card, gets none. The card never keeps
+the cluster's map slot by itself: it shows only while the map's video does.
+Its font's licence (Apache-2.0) is installed with the tool.
+
+Apple Maps, Google Maps, Waze and Yandex Maps put the car's arrow in the
+middle of the cluster map: CarPlay's patch gives the phone a narrow safe
+area down the middle of the map (8x368 at 534,72) and asks it for the map
+alone, without its own turn card or arrival time. On a carplay build where
+the patch cannot ask for the map alone, the safe area is 504x368 at 286,72.
+An update plans the patch with the safe area for its build; one set with
+`--safe` is kept.
+
 ## 0.14.32
 
 Save logs adds `kombi-net.txt`: the head unit's link to the cluster as it was when the Logs page opened (a ping of the cluster, the IPsec associations and counters, the sockets to it and vsomeipd's lines about its services), so a report of the map going with "display service not available" shows whether the cluster still answers.
