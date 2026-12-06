@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+On iDrive 8, widgets that opt in can remember the last selection for each
+cluster layout and request it again at startup or when the layout changes.
+
 ## 0.9.0
 
 On iDrive 7, the instrument cluster gets new app shaders in bursts of up to 16 and the rest a few at a time, so a theme with many shaders, or the cluster coming back after a restart, no longer stalls it into another restart; an app with up to 16 shaders of its own shows at once.
