@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+A host can fade the hosted picture out along the KOMBI4 dials (`mask_mode` 1 and `mask_feather` in the host request, `host_mask` in the hello): the top, the bottom strip and the dial rings stay visible over a map hosted on the whole panel (Maps on cluster's map on the whole cluster). The panel gives way to the steering wheel's phone and media lists (`panel_yield_slots = 0x202`): with a map on the whole cluster the phone button's call list closed again after a second, because the panel was asked for again while the list showed.
+
 ## 0.9.3
 
 On iDrive 7, the log keeps RAMSES's own lines (the connections to the instrument cluster, the resources it asks for, warnings), up to 60 a minute naming our scenes and 60 others, and the scenes' states once a minute, so a map the cluster stops drawing while it still lists it as shown can be traced.
@@ -28,7 +30,6 @@ When the cluster keeps failing to load the map or HUD (as after the cluster rest
 The remembered upload ceiling is kept per head-unit software version only.
 
 On head-unit software without vsomeip 3 (2019 software), the service stays idle and answers every app with Not supported, instead of failing at each start.
-A host can fade the hosted picture out along the KOMBI4 cluster's dials (`mask_mode` 1 and `mask_feather`, 28 to 160 px; the hello's `host_mask`): a map hosted on the panel then covers the middle of the cluster while the dial rings and the bottom strip show through its edge. The shape is the one Hyperionism's Cockpit+ fitted on the car, with an edge that stays still on a moving map.
 
 ## 0.8.23
 

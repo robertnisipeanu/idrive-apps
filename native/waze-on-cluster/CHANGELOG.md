@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+patchd keeps Maps on cluster's map on the whole cluster (`cluster-view`, `cluster_view` in the map settings, per driver profile like the others), and at each start copies the head unit's BMW font (`hmi/common/font/BMWTARG.ttf` from `/mnt/dataro/dataro1` or `dataro2`, whichever has it) next to its socket for the app, which draws the speed in it but cannot read BMW's partition. The journal says whether it was copied, and why not.
+
 ## 0.15.2
 
 The turn card writes road names in Korean, Japanese, Chinese (Simplified and Traditional), Hebrew, Arabic, Persian, Thai, Georgian and Armenian where it showed question marks: Arabic joined, Hebrew and Arabic right to left. Each script's letters are read from its own file the first time a road name needs them. Their fonts' licence (SIL Open Font License 1.1) is installed with the tool.
@@ -44,7 +46,6 @@ Save logs adds `kombi-net.txt`: the head unit's link to the cluster as it was wh
 ## 0.14.31
 
 On the F Series HUD (480x240, seen on a Z4 G29 and a 1 Series F40), the HUD map's Standard size is 57 % of the HUD's width, centred with room around it: not cut off at the edges, Position moves it in every direction and Size makes it larger and smaller.
-patchd saves Maps on cluster's Map on the whole cluster (`cluster-view`, kept as `cluster_view` with the other map settings and per driver profile). The render leaves that setting to the app.
 
 ## 0.14.30
 

@@ -119,7 +119,7 @@ function state() {
 }
 function profiles() { return JSON.parse(fs.readFileSync(PROFILES, 'utf8')); }
 function settings(cluster, hud, pct, x, y, keep) {
-    return { cluster: cluster, hud: hud, hud_width_pct: pct, hud_offset_x: x, hud_offset_y: y, hud_keep_shown: keep || 0 };
+    return { cluster: cluster, hud: hud, hud_width_pct: pct, hud_offset_x: x, hud_offset_y: y, hud_keep_shown: keep || 0, cluster_view: 0 };
 }
 function same(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
 /* map.state.conf's settings, in whatever order its lines are */
