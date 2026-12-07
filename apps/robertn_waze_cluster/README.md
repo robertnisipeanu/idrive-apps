@@ -74,6 +74,17 @@ The app is in the head unit's display language.
   its own, so ours shows over it only once you choose a place.
 - **Show an example:** an example turn card on the cluster for 10 seconds,
   to see where it sits.
+- **Map on the whole cluster:** ticked, the map leaves BMW's window and
+  covers the middle of the whole cluster, between and over the dials,
+  fading out along their rings and above the bottom strip. The speed is
+  drawn over the left dial in BMW's font. The cluster hides BMW's widget on
+  the right meanwhile, so the app draws the on-board computer's pages there:
+  average consumption, range, trip, and an empty page. A short press on the
+  **BC button** on the turn-signal stalk turns the page; a long press
+  (1.5 s) moves the map between the whole cluster and BMW's window, with
+  the app's page closed too. A line under the box says where the map is, or
+  why it stays in BMW's window. Needs the Cluster renderer and Maps on
+  cluster tool released with it.
 - **Logs:** opens the Logs page (see below).
 
 **HUD**
