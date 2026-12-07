@@ -107,6 +107,23 @@
     "Audio may cut out. On your iPhone, turn Wi-Fi off and on.": "เสียงอาจขาดหาย ให้ปิดแล้วเปิด Wi-Fi บน iPhone",
     "Own settings for this driver": "การตั้งค่าเฉพาะสำหรับผู้ขับขี่คนนี้",
     "Driver profile can't be read": "ไม่สามารถอ่านโปรไฟล์ผู้ขับขี่ได้",
-    "Keep HUD map over BMW's pop-ups": "คงแผนที่บน HUD ไว้เหนือป๊อปอัปของ BMW"
+    "Keep HUD map over BMW's pop-ups": "คงแผนที่บน HUD ไว้เหนือป๊อปอัปของ BMW",
+    "Map on the whole cluster": "แผนที่เต็มหน้าปัด",
+    "Waiting for Cluster renderer": "กำลังรอ Cluster renderer",
+    "Update Cluster renderer": "อัปเดต Cluster renderer",
+    "No speed from the car": "ไม่มีความเร็วจากรถ",
+    "BMW font can't be read": "ไม่สามารถอ่านฟอนต์ BMW ได้",
+    "On the whole cluster": "เต็มหน้าปัด",
+    "Waiting: {0}": "กำลังรอ: {0}",
+    "Average consumption": "อัตราสิ้นเปลืองเฉลี่ย",
+    "Range": "ระยะทางที่วิ่งได้",
+    "Trip": "ทริป",
+    "Fuel": "เชื้อเพลิง",
+    "Electric": "ไฟฟ้า",
+    "Total": "รวม",
+    "Battery": "แบตเตอรี่",
+    "Distance": "ระยะทาง",
+    "Driving time": "เวลาขับขี่",
+    "Average speed": "ความเร็วเฉลี่ย"
   }
 }

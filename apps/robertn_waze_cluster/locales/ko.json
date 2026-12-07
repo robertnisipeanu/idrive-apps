@@ -107,6 +107,23 @@
     "Audio may cut out. On your iPhone, turn Wi-Fi off and on.": "오디오가 끊길 수 있습니다. iPhone에서 Wi-Fi를 껐다가 다시 켜십시오.",
     "Own settings for this driver": "이 운전자 전용 설정",
     "Driver profile can't be read": "운전자 프로필을 읽을 수 없습니다",
-    "Keep HUD map over BMW's pop-ups": "BMW 팝업 위에 HUD 지도 유지"
+    "Keep HUD map over BMW's pop-ups": "BMW 팝업 위에 HUD 지도 유지",
+    "Map on the whole cluster": "계기판 전체에 지도",
+    "Waiting for Cluster renderer": "Cluster renderer 대기 중",
+    "Update Cluster renderer": "Cluster renderer를 업데이트하세요",
+    "No speed from the car": "차량 속도 없음",
+    "BMW font can't be read": "BMW 글꼴을 읽을 수 없습니다",
+    "On the whole cluster": "계기판 전체에 표시 중",
+    "Waiting: {0}": "대기 중: {0}",
+    "Average consumption": "평균 소비량",
+    "Range": "주행 가능 거리",
+    "Trip": "트립",
+    "Fuel": "연료",
+    "Electric": "전기",
+    "Total": "합계",
+    "Battery": "배터리",
+    "Distance": "거리",
+    "Driving time": "주행 시간",
+    "Average speed": "평균 속도"
   }
 }

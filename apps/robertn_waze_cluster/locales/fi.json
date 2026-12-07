@@ -107,6 +107,23 @@
     "Audio may cut out. On your iPhone, turn Wi-Fi off and on.": "Ääni voi katkeilla. Laita iPhonen Wi-Fi pois ja takaisin päälle.",
     "Own settings for this driver": "Omat asetukset tälle kuljettajalle",
     "Driver profile can't be read": "Kuljettajaprofiilia ei voi lukea",
-    "Keep HUD map over BMW's pop-ups": "Pidä HUD-kartta BMW:n ponnahdusikkunoiden päällä"
+    "Keep HUD map over BMW's pop-ups": "Pidä HUD-kartta BMW:n ponnahdusikkunoiden päällä",
+    "Map on the whole cluster": "Kartta koko mittaristossa",
+    "Waiting for Cluster renderer": "Cluster renderer ei ole vielä käynnissä",
+    "Update Cluster renderer": "Päivitä Cluster renderer",
+    "No speed from the car": "Ei nopeutta autosta",
+    "BMW font can't be read": "BMW-fonttia ei voi lukea",
+    "On the whole cluster": "Koko mittaristossa",
+    "Waiting: {0}": "Odotetaan: {0}",
+    "Average consumption": "Keskikulutus",
+    "Range": "Toimintamatka",
+    "Trip": "Matka",
+    "Fuel": "Polttoaine",
+    "Electric": "Sähkö",
+    "Total": "Yhteensä",
+    "Battery": "Akku",
+    "Distance": "Ajomatka",
+    "Driving time": "Ajoaika",
+    "Average speed": "Keskinopeus"
   }
 }

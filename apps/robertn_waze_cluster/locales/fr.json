@@ -107,6 +107,23 @@
     "Audio may cut out. On your iPhone, turn Wi-Fi off and on.": "Le son peut se couper. Sur votre iPhone, désactivez puis réactivez le Wi-Fi.",
     "Own settings for this driver": "Réglages propres à ce conducteur",
     "Driver profile can't be read": "Impossible de lire le profil du conducteur",
-    "Keep HUD map over BMW's pop-ups": "Garder la carte sur le HUD devant les pop-up BMW"
+    "Keep HUD map over BMW's pop-ups": "Garder la carte sur le HUD devant les pop-up BMW",
+    "Map on the whole cluster": "Carte sur tout le combiné",
+    "Waiting for Cluster renderer": "En attente de Cluster renderer",
+    "Update Cluster renderer": "Mettez à jour Cluster renderer",
+    "No speed from the car": "Aucune vitesse du véhicule",
+    "BMW font can't be read": "Impossible de lire la police BMW",
+    "On the whole cluster": "Sur tout le combiné",
+    "Waiting: {0}": "En attente : {0}",
+    "Average consumption": "Consommation moyenne",
+    "Range": "Autonomie",
+    "Trip": "Trajet",
+    "Fuel": "Carburant",
+    "Electric": "Électrique",
+    "Total": "Totale",
+    "Battery": "Batterie",
+    "Distance": "Distance",
+    "Driving time": "Durée de conduite",
+    "Average speed": "Vitesse moyenne"
   }
 }

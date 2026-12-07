@@ -107,6 +107,23 @@
     "Audio may cut out. On your iPhone, turn Wi-Fi off and on.": "Audio mungkin terputus. Di iPhone Anda, matikan lalu nyalakan Wi-Fi.",
     "Own settings for this driver": "Pengaturan sendiri untuk pengemudi ini",
     "Driver profile can't be read": "Profil pengemudi tidak dapat dibaca",
-    "Keep HUD map over BMW's pop-ups": "Pertahankan peta di HUD di atas pop-up BMW"
+    "Keep HUD map over BMW's pop-ups": "Pertahankan peta di HUD di atas pop-up BMW",
+    "Map on the whole cluster": "Peta di seluruh panel",
+    "Waiting for Cluster renderer": "Menunggu Cluster renderer",
+    "Update Cluster renderer": "Perbarui Cluster renderer",
+    "No speed from the car": "Tidak ada kecepatan dari mobil",
+    "BMW font can't be read": "Font BMW tidak dapat dibaca",
+    "On the whole cluster": "Di seluruh panel",
+    "Waiting: {0}": "Menunggu: {0}",
+    "Average consumption": "Konsumsi rata-rata",
+    "Range": "Jarak tempuh",
+    "Trip": "Perjalanan",
+    "Fuel": "Bahan bakar",
+    "Electric": "Listrik",
+    "Total": "Total",
+    "Battery": "Baterai",
+    "Distance": "Jarak",
+    "Driving time": "Waktu mengemudi",
+    "Average speed": "Kecepatan rata-rata"
   }
 }

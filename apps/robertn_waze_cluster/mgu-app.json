@@ -11,7 +11,12 @@
     "src/logs_control.js",
     "src/qr.js",
     "src/qrcodegen.js",
-    "src/profile_sync.js"
+    "src/profile_sync.js",
+    "src/fullview.js",
+    "src/bc_widget.js",
+    "src/ttf_glyphs.js",
+    "src/cluster_render_client.js",
+    "src/cluster_render_text.js"
   ],
   "onDemand": [
     "src/qrcodegen.js"

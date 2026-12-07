@@ -107,6 +107,23 @@
     "Audio may cut out. On your iPhone, turn Wi-Fi off and on.": "Звук может прерываться. На iPhone выключите и снова включите Wi-Fi.",
     "Own settings for this driver": "Свои настройки для этого водителя",
     "Driver profile can't be read": "Не удаётся прочитать профиль водителя",
-    "Keep HUD map over BMW's pop-ups": "Оставлять карту на HUD поверх всплывающих окон BMW"
+    "Keep HUD map over BMW's pop-ups": "Оставлять карту на HUD поверх всплывающих окон BMW",
+    "Map on the whole cluster": "Карта на все приборы",
+    "Waiting for Cluster renderer": "Ожидание Cluster renderer",
+    "Update Cluster renderer": "Обновите Cluster renderer",
+    "No speed from the car": "Нет скорости от автомобиля",
+    "BMW font can't be read": "Не удаётся прочитать шрифт BMW",
+    "On the whole cluster": "На все приборы",
+    "Waiting: {0}": "Ожидание: {0}",
+    "Average consumption": "Средний расход",
+    "Range": "Запас хода",
+    "Trip": "Поездка",
+    "Fuel": "Топливо",
+    "Electric": "Электро",
+    "Total": "Всего",
+    "Battery": "Батарея",
+    "Distance": "Расстояние",
+    "Driving time": "Время в пути",
+    "Average speed": "Средняя скорость"
   }
 }

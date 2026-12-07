@@ -107,6 +107,23 @@
     "Audio may cut out. On your iPhone, turn Wi-Fi off and on.": "Ο ήχος μπορεί να διακόπτεται. Στο iPhone, απενεργοποιήστε και ενεργοποιήστε ξανά το Wi-Fi.",
     "Own settings for this driver": "Δικές ρυθμίσεις για αυτόν τον οδηγό",
     "Driver profile can't be read": "Δεν είναι δυνατή η ανάγνωση του προφίλ οδηγού",
-    "Keep HUD map over BMW's pop-ups": "Διατήρηση χάρτη στο HUD πάνω από τα αναδυόμενα της BMW"
+    "Keep HUD map over BMW's pop-ups": "Διατήρηση χάρτη στο HUD πάνω από τα αναδυόμενα της BMW",
+    "Map on the whole cluster": "Χάρτης σε όλα τα όργανα",
+    "Waiting for Cluster renderer": "Αναμονή για Cluster renderer",
+    "Update Cluster renderer": "Ενημερώστε το Cluster renderer",
+    "No speed from the car": "Καμία ταχύτητα από το όχημα",
+    "BMW font can't be read": "Δεν είναι δυνατή η ανάγνωση της γραμματοσειράς BMW",
+    "On the whole cluster": "Σε όλα τα όργανα",
+    "Waiting: {0}": "Αναμονή: {0}",
+    "Average consumption": "Μέση κατανάλωση",
+    "Range": "Αυτονομία",
+    "Trip": "Διαδρομή",
+    "Fuel": "Καύσιμο",
+    "Electric": "Ηλεκτρικό",
+    "Total": "Συνολικά",
+    "Battery": "Μπαταρία",
+    "Distance": "Απόσταση",
+    "Driving time": "Χρόνος οδήγησης",
+    "Average speed": "Μέση ταχύτητα"
   }
 }

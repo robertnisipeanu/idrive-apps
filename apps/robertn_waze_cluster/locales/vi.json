@@ -107,6 +107,23 @@
     "Audio may cut out. On your iPhone, turn Wi-Fi off and on.": "Âm thanh có thể bị ngắt. Trên iPhone, hãy tắt rồi bật lại Wi-Fi.",
     "Own settings for this driver": "Cài đặt riêng cho người lái này",
     "Driver profile can't be read": "Không thể đọc hồ sơ người lái",
-    "Keep HUD map over BMW's pop-ups": "Giữ bản đồ trên HUD phía trên cửa sổ bật lên của BMW"
+    "Keep HUD map over BMW's pop-ups": "Giữ bản đồ trên HUD phía trên cửa sổ bật lên của BMW",
+    "Map on the whole cluster": "Bản đồ trên toàn bảng đồng hồ",
+    "Waiting for Cluster renderer": "Đang chờ Cluster renderer",
+    "Update Cluster renderer": "Hãy cập nhật Cluster renderer",
+    "No speed from the car": "Không có tốc độ từ xe",
+    "BMW font can't be read": "Không thể đọc phông chữ BMW",
+    "On the whole cluster": "Trên toàn bảng đồng hồ",
+    "Waiting: {0}": "Đang chờ: {0}",
+    "Average consumption": "Tiêu thụ trung bình",
+    "Range": "Quãng đường còn lại",
+    "Trip": "Chuyến đi",
+    "Fuel": "Nhiên liệu",
+    "Electric": "Điện",
+    "Total": "Tổng",
+    "Battery": "Pin",
+    "Distance": "Quãng đường",
+    "Driving time": "Thời gian lái",
+    "Average speed": "Tốc độ trung bình"
   }
 }

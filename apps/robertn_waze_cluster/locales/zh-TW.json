@@ -109,6 +109,23 @@
     "Audio may cut out. On your iPhone, turn Wi-Fi off and on.": "音訊可能中斷。請在 iPhone 上關閉再開啟 Wi-Fi。",
     "Own settings for this driver": "此駕駛的專屬設定",
     "Driver profile can't be read": "無法讀取駕駛設定檔",
-    "Keep HUD map over BMW's pop-ups": "HUD 地圖保持在 BMW 彈出視窗之上"
+    "Keep HUD map over BMW's pop-ups": "HUD 地圖保持在 BMW 彈出視窗之上",
+    "Map on the whole cluster": "地圖鋪滿儀表板",
+    "Waiting for Cluster renderer": "正在等待 Cluster renderer",
+    "Update Cluster renderer": "請更新 Cluster renderer",
+    "No speed from the car": "無法取得車速",
+    "BMW font can't be read": "無法讀取 BMW 字型",
+    "On the whole cluster": "已鋪滿儀表板",
+    "Waiting: {0}": "等待中：{0}",
+    "Average consumption": "平均能耗",
+    "Range": "續航里程",
+    "Trip": "行程",
+    "Fuel": "燃油",
+    "Electric": "電動",
+    "Total": "總計",
+    "Battery": "電池",
+    "Distance": "距離",
+    "Driving time": "駕駛時間",
+    "Average speed": "平均速度"
   }
 }

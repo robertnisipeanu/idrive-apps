@@ -107,6 +107,23 @@
     "Audio may cut out. On your iPhone, turn Wi-Fi off and on.": "Zvuk se může přerušovat. Na iPhonu vypněte a zapněte Wi-Fi.",
     "Own settings for this driver": "Vlastní nastavení pro tohoto řidiče",
     "Driver profile can't be read": "Profil řidiče nelze načíst",
-    "Keep HUD map over BMW's pop-ups": "Ponechat mapu na HUD přes vyskakovací okna BMW"
+    "Keep HUD map over BMW's pop-ups": "Ponechat mapu na HUD přes vyskakovací okna BMW",
+    "Map on the whole cluster": "Mapa přes celý štít",
+    "Waiting for Cluster renderer": "Čeká se na Cluster renderer",
+    "Update Cluster renderer": "Aktualizujte Cluster renderer",
+    "No speed from the car": "Žádná rychlost z vozu",
+    "BMW font can't be read": "Písmo BMW nelze načíst",
+    "On the whole cluster": "Přes celý štít",
+    "Waiting: {0}": "Čeká se: {0}",
+    "Average consumption": "Průměrná spotřeba",
+    "Range": "Dojezd",
+    "Trip": "Cesta",
+    "Fuel": "Palivo",
+    "Electric": "Elektřina",
+    "Total": "Celkem",
+    "Battery": "Baterie",
+    "Distance": "Vzdálenost",
+    "Driving time": "Doba jízdy",
+    "Average speed": "Průměrná rychlost"
   }
 }

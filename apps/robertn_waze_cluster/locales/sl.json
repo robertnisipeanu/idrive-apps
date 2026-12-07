@@ -107,6 +107,23 @@
     "Audio may cut out. On your iPhone, turn Wi-Fi off and on.": "Zvok se lahko prekinja. Na iPhonu izklopite in vklopite Wi-Fi.",
     "Own settings for this driver": "Lastne nastavitve za tega voznika",
     "Driver profile can't be read": "Profila voznika ni mogoče prebrati",
-    "Keep HUD map over BMW's pop-ups": "Ohrani zemljevid na HUD nad pojavnimi okni BMW"
+    "Keep HUD map over BMW's pop-ups": "Ohrani zemljevid na HUD nad pojavnimi okni BMW",
+    "Map on the whole cluster": "Zemljevid na celotni armaturi",
+    "Waiting for Cluster renderer": "Čakanje na Cluster renderer",
+    "Update Cluster renderer": "Posodobite Cluster renderer",
+    "No speed from the car": "Ni hitrosti iz vozila",
+    "BMW font can't be read": "Pisave BMW ni mogoče prebrati",
+    "On the whole cluster": "Na celotni armaturi",
+    "Waiting: {0}": "Čakanje: {0}",
+    "Average consumption": "Povprečna poraba",
+    "Range": "Doseg",
+    "Trip": "Pot",
+    "Fuel": "Gorivo",
+    "Electric": "Električno",
+    "Total": "Skupaj",
+    "Battery": "Baterija",
+    "Distance": "Razdalja",
+    "Driving time": "Čas vožnje",
+    "Average speed": "Povprečna hitrost"
   }
 }

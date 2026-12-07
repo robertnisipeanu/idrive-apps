@@ -107,6 +107,23 @@
     "Audio may cut out. On your iPhone, turn Wi-Fi off and on.": "Ses kesilebilir. iPhone'unuzda Wi-Fi'yi kapatıp açın.",
     "Own settings for this driver": "Bu sürücüye özel ayarlar",
     "Driver profile can't be read": "Sürücü profili okunamıyor",
-    "Keep HUD map over BMW's pop-ups": "HUD haritasını BMW açılır pencerelerinin üstünde tut"
+    "Keep HUD map over BMW's pop-ups": "HUD haritasını BMW açılır pencerelerinin üstünde tut",
+    "Map on the whole cluster": "Tüm göstergede harita",
+    "Waiting for Cluster renderer": "Cluster renderer bekleniyor",
+    "Update Cluster renderer": "Cluster renderer'ı güncelleyin",
+    "No speed from the car": "Araçtan hız bilgisi yok",
+    "BMW font can't be read": "BMW yazı tipi okunamıyor",
+    "On the whole cluster": "Tüm göstergede",
+    "Waiting: {0}": "Bekleniyor: {0}",
+    "Average consumption": "Ortalama tüketim",
+    "Range": "Menzil",
+    "Trip": "Yolculuk",
+    "Fuel": "Yakıt",
+    "Electric": "Elektrik",
+    "Total": "Toplam",
+    "Battery": "Batarya",
+    "Distance": "Mesafe",
+    "Driving time": "Sürüş süresi",
+    "Average speed": "Ortalama hız"
   }
 }

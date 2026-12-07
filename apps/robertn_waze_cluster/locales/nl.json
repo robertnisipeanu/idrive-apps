@@ -109,6 +109,23 @@
     "Audio may cut out. On your iPhone, turn Wi-Fi off and on.": "Het geluid kan wegvallen. Zet Wi-Fi op je iPhone uit en weer aan.",
     "Own settings for this driver": "Eigen instellingen voor deze bestuurder",
     "Driver profile can't be read": "Bestuurdersprofiel kan niet worden gelezen",
-    "Keep HUD map over BMW's pop-ups": "Kaart in HUD boven BMW-pop-ups houden"
+    "Keep HUD map over BMW's pop-ups": "Kaart in HUD boven BMW-pop-ups houden",
+    "Map on the whole cluster": "Kaart op het hele paneel",
+    "Waiting for Cluster renderer": "Wachten op Cluster renderer",
+    "Update Cluster renderer": "Werk Cluster renderer bij",
+    "No speed from the car": "Geen snelheid van de auto",
+    "BMW font can't be read": "BMW-lettertype kan niet worden gelezen",
+    "On the whole cluster": "Op het hele paneel",
+    "Waiting: {0}": "Wachten: {0}",
+    "Average consumption": "Gemiddeld verbruik",
+    "Range": "Actieradius",
+    "Trip": "Rit",
+    "Fuel": "Brandstof",
+    "Electric": "Elektrisch",
+    "Total": "Totaal",
+    "Battery": "Accu",
+    "Distance": "Afstand",
+    "Driving time": "Rijtijd",
+    "Average speed": "Gemiddelde snelheid"
   }
 }

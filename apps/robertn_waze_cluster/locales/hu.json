@@ -107,6 +107,23 @@
     "Audio may cut out. On your iPhone, turn Wi-Fi off and on.": "A hang akadozhat. Az iPhone-on kapcsolja ki, majd be a Wi-Fi-t.",
     "Own settings for this driver": "Saját beállítások ennek a vezetőnek",
     "Driver profile can't be read": "A vezetői profil nem olvasható",
-    "Keep HUD map over BMW's pop-ups": "Térkép megtartása a HUD-on a BMW felugró ablakai felett"
+    "Keep HUD map over BMW's pop-ups": "Térkép megtartása a HUD-on a BMW felugró ablakai felett",
+    "Map on the whole cluster": "Térkép a teljes műszerfalon",
+    "Waiting for Cluster renderer": "Várakozás a Cluster rendererre",
+    "Update Cluster renderer": "Frissítse a Cluster renderert",
+    "No speed from the car": "Nincs sebesség az autótól",
+    "BMW font can't be read": "A BMW betűtípus nem olvasható",
+    "On the whole cluster": "A teljes műszerfalon",
+    "Waiting: {0}": "Várakozás: {0}",
+    "Average consumption": "Átlagfogyasztás",
+    "Range": "Hatótáv",
+    "Trip": "Út",
+    "Fuel": "Üzemanyag",
+    "Electric": "Elektromos",
+    "Total": "Összesen",
+    "Battery": "Akkumulátor",
+    "Distance": "Távolság",
+    "Driving time": "Menetidő",
+    "Average speed": "Átlagsebesség"
   }
 }

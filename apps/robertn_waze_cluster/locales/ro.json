@@ -107,6 +107,23 @@
     "Audio may cut out. On your iPhone, turn Wi-Fi off and on.": "Sunetul se poate întrerupe. Pe iPhone, dezactivați și reactivați Wi-Fi.",
     "Own settings for this driver": "Setări proprii pentru acest șofer",
     "Driver profile can't be read": "Profilul șoferului nu poate fi citit",
-    "Keep HUD map over BMW's pop-ups": "Păstrare hartă pe HUD peste ferestrele pop-up BMW"
+    "Keep HUD map over BMW's pop-ups": "Păstrare hartă pe HUD peste ferestrele pop-up BMW",
+    "Map on the whole cluster": "Hartă pe tot bordul",
+    "Waiting for Cluster renderer": "Se așteaptă Cluster renderer",
+    "Update Cluster renderer": "Actualizați Cluster renderer",
+    "No speed from the car": "Nicio viteză de la mașină",
+    "BMW font can't be read": "Fontul BMW nu poate fi citit",
+    "On the whole cluster": "Pe tot bordul",
+    "Waiting: {0}": "Se așteaptă: {0}",
+    "Average consumption": "Consum mediu",
+    "Range": "Autonomie",
+    "Trip": "Traseu",
+    "Fuel": "Combustibil",
+    "Electric": "Electric",
+    "Total": "Total",
+    "Battery": "Baterie",
+    "Distance": "Distanță",
+    "Driving time": "Timp de mers",
+    "Average speed": "Viteză medie"
   }
 }

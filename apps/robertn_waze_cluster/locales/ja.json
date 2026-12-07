@@ -107,6 +107,23 @@
     "Audio may cut out. On your iPhone, turn Wi-Fi off and on.": "音声が途切れることがあります。iPhoneでWi-Fiをオフにしてからオンにしてください。",
     "Own settings for this driver": "このドライバー専用の設定",
     "Driver profile can't be read": "ドライバープロファイルを読み取れません",
-    "Keep HUD map over BMW's pop-ups": "HUDの地図をBMWのポップアップより優先"
+    "Keep HUD map over BMW's pop-ups": "HUDの地図をBMWのポップアップより優先",
+    "Map on the whole cluster": "メーター全体に地図",
+    "Waiting for Cluster renderer": "Cluster renderer を待機中",
+    "Update Cluster renderer": "Cluster renderer を更新してください",
+    "No speed from the car": "車両から速度を取得できません",
+    "BMW font can't be read": "BMW フォントを読み取れません",
+    "On the whole cluster": "メーター全体に表示中",
+    "Waiting: {0}": "待機中：{0}",
+    "Average consumption": "平均消費",
+    "Range": "航続距離",
+    "Trip": "トリップ",
+    "Fuel": "燃料",
+    "Electric": "電気",
+    "Total": "合計",
+    "Battery": "バッテリー",
+    "Distance": "距離",
+    "Driving time": "運転時間",
+    "Average speed": "平均速度"
   }
 }

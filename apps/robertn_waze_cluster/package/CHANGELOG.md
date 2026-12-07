@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**Map on the whole cluster** (a new box, off by default): the phone's map covers the middle of the cluster, between and over the dials, faded out along their rings and above the bottom strip, and the speed is drawn over the left dial in the head unit's BMW font. A line under the box says where the map is, or why it stays in BMW's window (Cluster renderer not running or too old, no speed from the car, the BMW font unreadable, or the renderer's own reason). While the map covers the cluster the KOMBI takes BMW's right-hand widget away, so the app draws the on-board computer's pages there, from the values BMW's on-board computer has: average consumption (fuel and electric), range (electric, total, the battery's charge), trip (distance, driving time, average speed) and an empty page. A short press on the BC button on the turn-signal stalk turns the page (the page is kept across restarts); a long press (1.5 s) moves the map between the whole cluster and BMW's window. The app starts with the head unit, so the BC button works with its page closed. Requires the waze-on-cluster released with it.
+
 ## 0.7.0
 
 **Turn card** (At the top, the default, Below the arrow or Off) draws the
