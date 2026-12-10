@@ -909,15 +909,17 @@ hook that finds anything it does not expect sends nothing
   built without `process_vm_readv`.) Each callback's struct is copied
   once, up to the last field carplay's own handlers read (at the same
   offsets in carplay 22.28.3 and 23.12.3), and read from the copy. A
-  message goes out only when it checks: each "sent" byte 0 or 1; each enum
-  that was sent within iAP2's range as the tool maps it
+  message goes out only when what it holds could be the SDK's: each "sent"
+  byte 0 or 1; each small enum that was sent within iAP2's range
   (`routeGuidanceState` 0–6, `maneuverState` 0–3, display units 0–4,
-  `maneuverType` 0–53, `drivingSide` and `junctionType` 0–1); the current
-  list at most 64 indices, each below `routeGuidanceManeuverCount` when the
-  update has it, and junction angles at most 16; each string valid UTF-8 in
-  its first 255 bytes (cut before a character that does not fit there).
-  One that does not check is not sent, and the next is looked at the same
-  way.
+  `drivingSide` and `junctionType` 0–1); a list's entries readable where it
+  has any; each string readable and valid UTF-8 in its first 255 bytes (cut
+  before a character that does not fit there). One that does not is not
+  sent, and the next is looked at the same way. `maneuverType` and the
+  manoeuvre indices are not range-checked: they go out as the phone sent
+  them (the tool keeps at most 256 manoeuvres, and draws a type it has no
+  arrow for as the plain mark). A list goes out with its first 64 indices
+  (junction angles 16).
 - **aapd** sends Android Auto's guidance to the navigation through vsomeip,
   whose `vsomeip_v3::application_impl::send(std::shared_ptr<message>)`
   libvsomeip3 3.1.34 and 3.1.37 call through their vtable, bound by name;
@@ -931,10 +933,10 @@ hook that finds anything it does not expect sends nothing
   with its `get_data` and `get_length`. Another type is passed on untouched.
 
 Each costs one datagram per call of the phone's guidance (about 1 to 2 a
-second while guiding); in carplay each call also makes about eight copies
-through the pipe, about 10 µs a call with the datagram on a desktop CPU
-(`make test-preload`'s programs; the datagram alone about 4 µs); every
-other vsomeip message in aapd, one comparison
+second while guiding); in carplay each call also makes 4 or 5 copies
+through the pipe (8 to 10 system calls), about 10 µs a call with the
+datagram on a desktop CPU (`make test-preload`'s programs; the datagram
+alone about 4 µs); every other vsomeip message in aapd, one comparison
 and one virtual call (about 10 ns on a desktop CPU, `make test-preload`'s
 programs). A crash of an armed start is boot recovery's as for the edits.
 

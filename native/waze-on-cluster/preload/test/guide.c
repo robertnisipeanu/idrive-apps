@@ -12,7 +12,7 @@
  * (hooked: its vtable is a copy on the heap, in no loaded object) and a
  * line per datagram it received:
  *   update state <s> dist <text> units <u> road <road> list <i,i,...>
- *   maneuver <index> type <t> road <road> dist <text> exit <angle|->
+ *   maneuver <index> type <t> road <road> dist <text> exit <angle|-> [angles <n>]
  * With `guide twice` it opens a second session the same way and prints its
  * first line and datagrams too (each session's read before the next, so a
  * socket queue of 10 holds them). With `guide other` the route guidance
@@ -20,11 +20,13 @@
  *
  * `guide bad` then calls the callbacks as the SDK would with structs no
  * hook may send (each listed in drive_bad: unreadable or misaligned
- * structs, strings and lists, "sent" bytes past 1, enums past iAP2's range,
- * lists past their caps, an index past the route's count, strings that are
- * not UTF-8), then with three that it may (a manoeuvre whose road ends a
- * page that has an unreadable one after it, one whose road is longer than
- * a datagram's string, cut at a character, and an update), and prints
+ * structs, strings and lists, "sent" bytes past 1, small enums past iAP2's
+ * range, a list's count with no list, strings that are not UTF-8), then
+ * with seven that it may (a manoeuvre whose road ends a page that has an
+ * unreadable one after it, one whose road is longer than a datagram's
+ * string, one of a type past those the tool knows, one with 17 junction
+ * angles, an update with a list of 65, one whose list holds an index past
+ * the route's count, and the drive's update), and prints
  *   bad update <n> maneuver <n>
  * (the callbacks' calls in that drive) and the datagrams.
  *
@@ -108,7 +110,9 @@ static void print_dgram(const unsigned char *b, size_t n) {
         p += 14;
         if (!(p = str(p, end, a, sizeof a)) || !(p = str(p, end, c, sizeof c)) || !(p = str(p, end, d, sizeof d))) { printf("bad maneuver\n"); return; }
         printf("maneuver %u type %u road %s dist %s exit ", index, type, c, a);
-        if (flags & 256) printf("%d\n", exit); else printf("-\n");
+        if (flags & 256) printf("%d", exit); else printf("-");
+        if (end - p >= 1 && p[0]) printf(" angles %u", p[0]);
+        printf("\n");
     } else {
         printf("kind %u\n", b[5]);
     }
@@ -173,13 +177,15 @@ static void good_maneuver(struct maneuver *m) {
     m->has_side = 1; m->side = 0;
 }
 
-/* Structs no hook may send, then three it may. */
+/* Structs no hook may send, then seven it may. */
 static void drive_bad(void) {
     unsigned char *pages = mmap(NULL, 2 * 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (pages == MAP_FAILED || mprotect(pages + 4096, 4096, PROT_NONE) != 0) { printf("no pages\n"); return; }
     const void *none = pages + 4096;   /* unreadable */
-    static const uint16_t long_list[65], past_count[] = { 3, 9 };
+    static uint16_t long_list[65];
+    static const uint16_t past_count[] = { 3, 9 };
     static const int16_t angles[17];
+    for (int i = 0; i < 65; i++) long_list[i] = (uint16_t)i;
     struct update u;
     struct maneuver m;
     int c0 = calls[0], c1 = calls[1];
@@ -189,20 +195,16 @@ static void drive_bad(void) {
     good_update(&u); u.state = 7; update(&u);                               /* routeGuidanceState past 6 */
     good_update(&u); u.has_mstate = 1; u.mstate = 4; update(&u);            /* maneuverState past 3 */
     good_update(&u); u.units = 5; update(&u);                               /* units past 4 */
-    good_update(&u); u.count = 65; u.list = long_list; u.has_mcount = 0; update(&u);   /* a list past 64 */
     good_update(&u); u.list = NULL; update(&u);                             /* a count with no list */
     good_update(&u); u.list = none; update(&u);                             /* the list unreadable */
-    good_update(&u); u.count = 2; u.list = past_count; update(&u);          /* an index past the count */
     good_update(&u); u.road = none; update(&u);                             /* a string unreadable */
     good_update(&u); u.road = "Rua \xC3\x28"; update(&u);                   /* not UTF-8 */
     good_update(&u); u.dist_str = "\xC0\xAF"; update(&u);                   /* an overlong form */
     good_maneuver(&m); maneuver(none);                                      /* the struct unreadable */
-    good_maneuver(&m); m.type = 54; maneuver(&m);                           /* maneuverType past 53 */
     good_maneuver(&m); m.has_side = 3; maneuver(&m);                        /* a "sent" byte past 1 */
     good_maneuver(&m); m.side = 2; maneuver(&m);                            /* drivingSide past 1 */
     good_maneuver(&m); m.has_junction = 1; m.junction = 2; maneuver(&m);    /* junctionType past 1 */
     good_maneuver(&m); m.units = 5; maneuver(&m);                           /* units past 4 */
-    good_maneuver(&m); m.nangles = 17; m.angles = angles; maneuver(&m);     /* angles past 16 */
     good_maneuver(&m); m.nangles = 2; m.angles = none; maneuver(&m);        /* the angles unreadable */
     good_maneuver(&m); m.desc = none; maneuver(&m);                         /* a string unreadable */
     good_maneuver(&m); m.desc = "\xED\xA0\x80"; maneuver(&m);               /* a surrogate */
@@ -210,6 +212,10 @@ static void drive_bad(void) {
     static char longer[2 * 128 + 1];   /* 128 "é": 256 bytes, cut to 127 */
     for (int i = 0; i < 128; i++) memcpy(longer + 2 * i, "\xC3\xA9", 2);
     good_maneuver(&m); m.index = 4; m.road = longer; maneuver(&m);
+    good_maneuver(&m); m.index = 5; m.type = 54; maneuver(&m);              /* a type past those the tool knows */
+    good_maneuver(&m); m.index = 6; m.nangles = 17; m.angles = angles; maneuver(&m);   /* sent with its first 16 */
+    good_update(&u); u.count = 65; u.list = long_list; update(&u);          /* sent with its first 64 */
+    good_update(&u); u.count = 2; u.list = past_count; update(&u);          /* an index past the route's count */
     good_update(&u); update(&u);
     printf("bad update %d maneuver %d\n", calls[0] - c0, calls[1] - c1);
     munmap(pages, 2 * 4096);

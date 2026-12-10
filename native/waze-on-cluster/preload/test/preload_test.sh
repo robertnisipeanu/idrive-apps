@@ -169,11 +169,16 @@ out=$(grun "$W/pg" cinemo "$GUIDE" other)
 session hooked guidance stock" ] && ok "CarPlay: a route guidance object whose class is not an ICinemoIAPRouteGuidance, not hooked, nothing sent" || bad "other guidance: '$out' $(cat "$W/err")"
 out=$(grun "$W/pg" cinemo "$GUIDE" bad)
 long=$(i=0; while [ $i -lt 127 ]; do printf '\303\251'; i=$((i + 1)); done)
+first64=$(i=0; while [ $i -lt 64 ]; do [ $i -gt 0 ] && printf ','; printf '%d' $i; i=$((i + 1)); done)
 [ "$(echo "$out" | sed -n '/^bad /,$p')" = "bad update 14 maneuver 12
 maneuver 3 type 2 road Fim dist 120 exit -
 maneuver 4 type 2 road $long dist 120 exit -
+maneuver 5 type 54 road Rua Um dist 120 exit -
+maneuver 6 type 2 road Rua Um dist 120 exit - angles 16
+update state 1 dist 300 units 2 road Rua Atual list $first64
+update state 1 dist 300 units 2 road Rua Atual list 3,9
 update state 1 dist 300 units 2 road Rua Atual list 3,4,5,6,7,8" ] \
-    && ok "CarPlay: unreadable structs, strings and lists, values out of range, too long a list and strings not UTF-8 sent nothing; carplay's callbacks still ran; the next good ones went out" \
+    && ok "CarPlay: unreadable structs, strings and lists, values out of range and strings not UTF-8 sent nothing; carplay's callbacks still ran; the good ones went out, lists cut to their caps, any type and index as sent" \
     || bad "bad structs: '$out' $(cat "$W/err")"
 with=$(grun "$W/pg" cinemo "$GUIDE" bench 2000 | grep '^bench')
 without=$(WOC_GUIDANCE_SOCKET=$SOCK "$GUIDE" bench 2000 | grep '^bench')

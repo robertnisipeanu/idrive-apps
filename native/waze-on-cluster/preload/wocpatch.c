@@ -627,14 +627,16 @@ static void resolve_all(void) { INTERPOSERS(RESOLVE) }
  * lists live only for the call. Each struct is copied once, up to the last
  * field carplay's own handlers read (at the same offsets in carplay 22.28.3
  * and 23.12.3), and read from the copy; then its strings and lists. A
- * message goes out only when it checks: each "sent" byte 0 or 1; each enum
- * that was sent within iAP2's range as the tool maps it (routeGuidanceState
- * 0-6, maneuverState 0-3, display units 0-4, maneuverType 0-53, drivingSide
- * and junctionType 0-1); the current list at most 64 indices, each below
- * routeGuidanceManeuverCount when the update has it, and junction angles at
- * most 16; every string valid UTF-8 in its first 255 bytes (cut before a
- * character that does not fit there). A message that does not check is not
- * sent; the next one is looked at the same way.
+ * message goes out only when what it holds could be the SDK's: each "sent"
+ * byte 0 or 1; each small enum that was sent within iAP2's range
+ * (routeGuidanceState 0-6, maneuverState 0-3, display units 0-4,
+ * drivingSide and junctionType 0-1); a list's entries readable where it
+ * has any; every string readable and valid UTF-8 in its first 255 bytes
+ * (cut before a character that does not fit there). One that does not is
+ * not sent; the next is looked at the same way. maneuverType and the
+ * indices go out as the phone sent them (the tool keeps at most 256
+ * manoeuvres and draws a type it has no arrow for as the plain mark), and
+ * a list goes out up to its first 64 entries (junction angles 16).
  *
  * aapd ("someip"). aapd passes Android Auto's guidance to the navigation
  * through vsomeip, whose vsomeip_v3::application_impl::send(shared_ptr
@@ -671,21 +673,24 @@ static socklen_t guide_addr_len;
  * from src in this process through a pipe of our own, whose write returns
  * EFAULT for an address that cannot be read (the unit's kernels have no
  * process_vm_readv). A copy takes a pipe no other thread is using, or
- * fails; it never waits. errno is kept. 0 when every byte was copied. */
+ * fails, counted in pipe_misses; it never waits. errno is kept. 0 when every
+ * byte was copied. */
 static int pipes[PIPES][2];
 static int pipe_busy[PIPES];
 static int npipes;   /* set once by the constructor */
+static int pipe_misses;
 
 static int safe_copy(void *dst, const void *src, size_t len) {
     if (!len) return 0;
     if (len > PIPE_BUF) return -1;
-    int saved = errno, r = -1;
-    for (int i = 0; i < npipes; i++) {
-        if (__atomic_exchange_n(&pipe_busy[i], 1, __ATOMIC_ACQUIRE)) continue;
+    int saved = errno, r = -1, i = 0;
+    while (i < npipes && __atomic_exchange_n(&pipe_busy[i], 1, __ATOMIC_ACQUIRE)) i++;
+    if (i < npipes) {
         ssize_t w = write(pipes[i][1], src, len), got = w > 0 ? read(pipes[i][0], dst, (size_t)w) : w;
         r = w == (ssize_t)len && got == w ? 0 : -1;
         if (w <= 0 || got == w) __atomic_store_n(&pipe_busy[i], 0, __ATOMIC_RELEASE);   /* else it holds bytes: kept taken */
-        break;
+    } else {
+        __atomic_fetch_add(&pipe_misses, 1, __ATOMIC_RELAXED);
     }
     errno = saved;
     return r;
@@ -843,24 +848,26 @@ static void **orig_of(void **vt) {
 
 /* A copy of vt's n slots (and the two words before slot 0) with slots
  * repl[i] replaced by fns[i]; one per vtable, kept for the process's life.
- * NULL when the cache is full, memory is short or vt cannot be read. */
+ * NULL when the cache is full, memory is short or vt cannot be read. The
+ * copy is made before vt_lock is taken: only memory work is done under it. */
 static void **copy_of(void **vt, int n, const int *repl, void *const *fns, int nrepl) {
-    void **got = NULL;
+    void **got = NULL, **block = malloc((size_t)(n + 2) * sizeof *block);
+    if (!block || safe_copy(block, vt - 2, (size_t)(n + 2) * sizeof *block) != 0) {
+        free(block);
+        return NULL;
+    }
+    for (int i = 0; i < nrepl; i++) block[2 + repl[i]] = fns[i];
     lock(&vt_lock);
     for (int i = 0; i < vt_count && !got; i++) if (vt_cache[i].orig == vt) got = vt_cache[i].copy;
     if (!got && vt_count < VT_CACHE) {
-        void **block = malloc((size_t)(n + 2) * sizeof *block);
-        if (block && safe_copy(block, vt - 2, (size_t)(n + 2) * sizeof *block) == 0) {
-            for (int i = 0; i < nrepl; i++) block[2 + repl[i]] = fns[i];
-            vt_cache[vt_count].orig = vt;
-            vt_cache[vt_count].copy = block + 2;
-            __atomic_store_n(&vt_count, vt_count + 1, __ATOMIC_RELEASE);
-            got = block + 2;
-        } else {
-            free(block);
-        }
+        vt_cache[vt_count].orig = vt;
+        vt_cache[vt_count].copy = block + 2;
+        __atomic_store_n(&vt_count, vt_count + 1, __ATOMIC_RELEASE);
+        got = block + 2;
+        block = NULL;
     }
     unlock(&vt_lock);
+    free(block);
     return got;
 }
 
@@ -923,7 +930,8 @@ static int derives(const void *ti, const char *name, int depth) {
 }
 
 /* Vtables looked at, each with whether it checked; at most VT_CACHE of a
- * kind (past that, a new one does not check). */
+ * kind (past that, a new one does not check). A check that failed while a
+ * copy found every pipe taken is not kept: the vtable is looked at again. */
 struct vt_type { void **vt; int ok; };
 struct vt_types { struct vt_type t[VT_CACHE]; int n; };
 static int type_lock;
@@ -932,7 +940,8 @@ static int checked(struct vt_types *c, void **vt, void *obj, int (*check)(void *
     int n = __atomic_load_n(&c->n, __ATOMIC_ACQUIRE);
     for (int i = 0; i < n; i++) if (c->t[i].vt == vt) return c->t[i].ok;
     if (n >= VT_CACHE) return 0;
-    int ok = check(vt, obj);
+    int misses = __atomic_load_n(&pipe_misses, __ATOMIC_RELAXED), ok = check(vt, obj);
+    if (!ok && __atomic_load_n(&pipe_misses, __ATOMIC_RELAXED) != misses) return 0;
     lock(&type_lock);
     n = c->n;
     if (n < VT_CACHE) {
@@ -967,9 +976,8 @@ static void send_update(const void *at) {
     uint64_t count = AT(s, 0x98, uint64_t);   /* routeGuidanceManeuverCurrentList */
     const uint16_t *at_list = AT(s, 0xa0, const uint16_t *);
     uint16_t list[GUIDE_LIST_MAX];
-    if (count > GUIDE_LIST_MAX || (count && (!at_list || safe_copy(list, at_list, count * sizeof *list) < 0))) return;
-    for (unsigned i = 0; s[0xa8] && i < count; i++)
-        if (list[i] >= AT(s, 0xaa, uint16_t)) return;   /* each below routeGuidanceManeuverCount */
+    unsigned n = count < GUIDE_LIST_MAX ? (unsigned)count : GUIDE_LIST_MAX;   /* its first n */
+    if (n && (!at_list || safe_copy(list, at_list, n * sizeof *list) < 0)) return;
     char dist[GUIDE_STR_MAX + 1], road[GUIDE_STR_MAX + 1];
     long nd = take_str(dist, s[0x80] ? AT(s, 0x88, const char *) : NULL);   /* the distance's display string */
     long nr = take_str(road, s[0x18] ? AT(s, 0x20, const char *) : NULL);   /* currentRoadName */
@@ -978,7 +986,7 @@ static void send_update(const void *at) {
     struct wbuf w = { b, 0, sizeof b, 0 };
     head(&w, GK_CP_UPDATE);
     unsigned flags = (s[0x10] ? 1u : 0) | (s[0x12] ? 2u : 0) | (s[0x74] ? 4u : 0) | (s[0x80] ? 8u : 0) |
-                     (s[0x90] ? 16u : 0) | (s[0x18] ? 32u : 0) | (s[0xa8] ? 64u : 0) | (count ? 128u : 0);
+                     (s[0x90] ? 16u : 0) | (s[0x18] ? 32u : 0) | (s[0xa8] ? 64u : 0) | (n ? 128u : 0);
     put16(&w, flags);
     put8(&w, s[0x10] ? s[0x11] : 0);                         /* routeGuidanceState */
     put8(&w, s[0x12] ? s[0x13] : 0);                         /* maneuverState */
@@ -987,8 +995,8 @@ static void send_update(const void *at) {
     put16(&w, s[0xa8] ? AT(s, 0xaa, uint16_t) : 0);          /* routeGuidanceManeuverCount */
     putstr(&w, dist, nd);
     putstr(&w, road, nr);
-    put16(&w, (unsigned)count);
-    for (unsigned i = 0; i < count; i++) put16(&w, list[i]);
+    put16(&w, n);
+    for (unsigned i = 0; i < n; i++) put16(&w, list[i]);
     send_buf(&w);
 }
 
@@ -996,12 +1004,13 @@ static void send_maneuver(const void *at) {
     static const unsigned short sent[] = { 0x18, 0x28, 0x30, 0x40, 0x48, 0x58, 0x5a, 0x5c, 0x70 };
     unsigned char s[MANEUVER_SIZE] __attribute__((aligned(8)));
     if (!at || ((uintptr_t)at & 7) || safe_copy(s, at, sizeof s) < 0 || !flags_ok(s, sent, (int)(sizeof sent / sizeof sent[0]))) return;
-    /* maneuverType 0-53, display units 0-4, drivingSide and junctionType 0-1 */
-    if (!in_range(s, 0x28, 0x29, 53) || !in_range(s, 0x58, 0x59, 4) || !in_range(s, 0x5a, 0x5b, 1) || !in_range(s, 0x5c, 0x5d, 1)) return;
+    /* display units 0-4, drivingSide and junctionType 0-1 */
+    if (!in_range(s, 0x58, 0x59, 4) || !in_range(s, 0x5a, 0x5b, 1) || !in_range(s, 0x5c, 0x5d, 1)) return;
     uint64_t count = AT(s, 0x60, uint64_t);   /* junctionElementAngle */
     const int16_t *at_angles = AT(s, 0x68, const int16_t *);
     int16_t angles[GUIDE_ANGLES_MAX];
-    if (count > GUIDE_ANGLES_MAX || (count && (!at_angles || safe_copy(angles, at_angles, count * sizeof *angles) < 0))) return;
+    unsigned n = count < GUIDE_ANGLES_MAX ? (unsigned)count : GUIDE_ANGLES_MAX;   /* its first n */
+    if (n && (!at_angles || safe_copy(angles, at_angles, n * sizeof *angles) < 0)) return;
     char dist[GUIDE_STR_MAX + 1], road[GUIDE_STR_MAX + 1], desc[GUIDE_STR_MAX + 1];
     long nd = take_str(dist, s[0x48] ? AT(s, 0x50, const char *) : NULL);   /* the distance's display string */
     long nr = take_str(road, s[0x30] ? AT(s, 0x38, const char *) : NULL);   /* afterManeuverRoadName */
@@ -1024,8 +1033,8 @@ static void send_maneuver(const void *at) {
     putstr(&w, dist, nd);
     putstr(&w, road, nr);
     putstr(&w, desc, ns);
-    put8(&w, (unsigned)count);
-    for (unsigned i = 0; i < count; i++) put16(&w, (uint16_t)angles[i]);
+    put8(&w, n);
+    for (unsigned i = 0; i < n; i++) put16(&w, (uint16_t)angles[i]);
     send_buf(&w);
 }
 
