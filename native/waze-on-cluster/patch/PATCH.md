@@ -1539,6 +1539,10 @@ original is unknown. The edit:
 - the density chosen (150–400 dpi in steps of 10, 180 by default; kept in
   `/var/opt/waze-on-cluster/aa-density`). A lower one makes the phone take
   the screen for a larger one: more map, smaller text.
+- `TCP_BUFFER_5_GHZ` raised to `256` (256 KB) when the file sets it lower
+  (stock is `16`, which caps TCP throughput once the cluster stream shares
+  the 5 GHz connection with the main display and audio). Files without
+  `TCP_BUFFER_5_GHZ`, or already at `256` or higher, are left untouched there.
 
 The decoder crops the picture to the UI (`src_crop = 1280x720:0,0,1280,564`
 in `waze-on-cluster.conf`, which applies to a 1280x720 sequence only; CarPlay's
@@ -1580,7 +1584,7 @@ build (the same size and build-id, or at most 88 bytes apart without one):
 the edits' bytes only when the locator reads it and the pristine backup as
 the same build at the same sites, else the whole backup.
 aapd.conf is restored whole over a file that differs from the backup only in
-numbers inside `KOMBI_DISPLAY`, whatever geometry wrote them. Each file is
+numbers inside `KOMBI_DISPLAY` and `TCP_BUFFER_5_GHZ`, whatever geometry wrote them. Each file is
 restored on its own: one whose backup is not trusted, or that is another
 build (a firmware update; `--force` writes over that), is left as it is.
 Without a backup to trust, an aapd `SHIPPED` knows is rebuilt from its own

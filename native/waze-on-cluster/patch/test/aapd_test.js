@@ -331,11 +331,13 @@ function density(text) { return JSON.parse(text).SCREENS.KOMBI_DISPLAY.CODEC_DEF
     ok('plan: laid over aapd, the four edits an earlier release wrote and the ready start, nothing else; the redirect', !laid.err && onlyEdits(SRC, rest) &&
         JSON.stringify(laid.redirects) === JSON.stringify([['/etc/aapd.conf', '/run/aapd.conf']]) &&
         laid.buf.toString('hex', LOC.readystart.offset, LOC.readystart.offset + 23) === LOC.readystart.patched, laid.err);
-    var k = JSON.parse(fs.readFileSync(p.copy, 'utf8')).SCREENS.KOMBI_DISPLAY, c = k.CODEC_DEFINITION.HIGH_1080P, sa = k.DIMENSIONS['12.3'];
+    var copyObj = JSON.parse(fs.readFileSync(p.copy, 'utf8')), origObj = JSON.parse(SRCCONF);
+    var k = copyObj.SCREENS.KOMBI_DISPLAY, c = k.CODEC_DEFINITION.HIGH_1080P, sa = k.DIMENSIONS['12.3'];
     var g = conf.GEOMETRY.shown;
-    ok('plan: the copy asks for the geometry at 180 dpi; 10.25" and MID left stock', c.CODEC_WIDTH === g.codec.w && c.CODEC_HEIGHT === g.codec.h &&
+    ok('plan: the copy asks for the geometry at 180 dpi and raises TCP_BUFFER_5_GHZ; 10.25", MID and 2.4 GHz buffer left stock', c.CODEC_WIDTH === g.codec.w && c.CODEC_HEIGHT === g.codec.h &&
         c.REPORTED_SCREEN_DENSITY === 180 && c.WIDTH_TARGET_VIEWPORT === g.ui.w && c.HEIGHT_TARGET_VIEWPORT === g.ui.h && sa.SA_WIDTHPIXELS === g.safe.w &&
-        sa.SA_OFFSET_TOPPIXELS === g.safe.y && JSON.stringify(k.CODEC_DEFINITION.MID_1080P) === JSON.stringify(JSON.parse(SRCCONF).SCREENS.KOMBI_DISPLAY.CODEC_DEFINITION.MID_1080P));
+        sa.SA_OFFSET_TOPPIXELS === g.safe.y && copyObj.TCP_BUFFER_5_GHZ === conf.TCP_BUFFER_5_GHZ && copyObj.TCP_BUFFER_2_4_GHZ === origObj.TCP_BUFFER_2_4_GHZ &&
+        JSON.stringify(k.CODEC_DEFINITION.MID_1080P) === JSON.stringify(origObj.SCREENS.KOMBI_DISPLAY.CODEC_DEFINITION.MID_1080P));
     var o = patcher(t, ['overlay', '--plan', p.plan, '--conf-copy', p.copy]).out;
     ok('overlay: every site patched, aapd.conf redirected, the copy\'s geometry, ok', ['gate', 'selfstart-call', 'selfstart-guard', 'screen', 'readystart'].every(function (e) {
         return new RegExp('^' + e + ':\\s+PATCHED$', 'm').test(o); }) && /^redirect:\s+REDIRECTED \(\/etc\/aapd\.conf -> \/run\/aapd\.conf\)$/m.test(o) && /^geometry:\s+PATCHED \(180 dpi, card shown, crop 1280x720:0,0,1280,564\)$/m.test(o) && /^overlay:\s+ok$/m.test(o), o);

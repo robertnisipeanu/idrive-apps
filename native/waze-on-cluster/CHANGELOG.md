@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+Android Auto's 5 GHz TCP receive buffer (`TCP_BUFFER_5_GHZ` in `/run/aapd.conf`) is raised from the stock 16 KB to 256 KB when the head unit's `aapd.conf` sets it lower, reducing video frame drops and panning stutter when the cluster map shares the connection with the main display and audio.
+
 ## 0.16.1
 
 Reading CarPlay's guidance for the turn card cannot crash CarPlay. On a

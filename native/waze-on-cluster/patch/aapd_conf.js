@@ -24,7 +24,9 @@
  * gauges leave clear (504x368 at 286,72) at that scale, so the phone keeps
  * its turn card there. With the turn card hidden the
  * UI is the whole picture and the safe area starts at its top, where Maps
- * pins the card, and the crop cuts the card's rows off (cardCut). The
+ * pins the card, and the crop cuts the card's rows off (cardCut). When the
+ * file sets TCP_BUFFER_5_GHZ below 256 (stock is 16 KB, too small once the
+ * cluster stream shares the 5 GHz TCP connection), it is raised to 256. The
  * numbers are replaced in place; the rest of the file stays byte for
  * byte. A file without those entries and numbers, with a key twice, or
  * that is not JSON is refused (check).
@@ -40,6 +42,8 @@ for (var d = DENSITY_MIN; d <= DENSITY_MAX; d += DENSITY_STEP) DENSITIES.push(d)
 var SIZE = '12.3';
 var BLOCK = 'SCREENS/KOMBI_DISPLAY/';
 var DIMS = BLOCK + 'DIMENSIONS/' + SIZE + '/';
+var TCP_BUFFER_KEY = 'TCP_BUFFER_5_GHZ';
+var TCP_BUFFER_5_GHZ = 256;
 
 /* The stream, the part of it the phone draws its UI in, and the safe area,
  * for each turn-card setting. Hidden keeps the safe area's lower edge where
@@ -165,13 +169,23 @@ function layout(text) {
 /* Why the text cannot be edited, or null. */
 function check(text) { return layout(text).err || null; }
 
+/* Raises TCP_BUFFER_5_GHZ in `w` when the file sets it below TCP_BUFFER_5_GHZ;
+ * returns true if added. */
+function withTcpBuffer(w, spans) {
+    if (!spans[TCP_BUFFER_KEY] || spans[TCP_BUFFER_KEY][2] >= TCP_BUFFER_5_GHZ) return false;
+    w[TCP_BUFFER_KEY] = TCP_BUFFER_5_GHZ;
+    return true;
+}
+
 /* The original's text edited for dpi and card, or throws why it cannot be. */
 function transform(text, dpi, card) {
     if (DENSITIES.indexOf(dpi) < 0) throw new Error('density ' + dpi + ' is not ' + DENSITY_MIN + '-' + DENSITY_MAX + ' in steps of ' + DENSITY_STEP);
     if (CARDS.indexOf(card) < 0) throw new Error('card ' + card + ' is not one of ' + CARDS.join(', '));
     var l = layout(text);
     if (l.err) throw new Error(l.err);
-    return setNumbers(text, l.spans, wanted(l.codec, dpi, card));
+    var w = wanted(l.codec, dpi, card);
+    withTcpBuffer(w, l.spans);
+    return setNumbers(text, l.spans, w);
 }
 
 /* /etc/aapd.conf of MGU P18_23w44.2-1-3, aapd 22.39.3's: its SHA-256 and
@@ -184,6 +198,7 @@ var SHIPPED = {
              HEIGHT_TARGET_VIEWPORT: '896' },
     dims: { SA_PHYSICALDENSITY: '208', SA_OFFSET_LEFTPIXELS: '514', SA_OFFSET_TOPPIXELS: '192', SA_WIDTHPIXELS: '612', SA_HEIGHTPIXELS: '526',
             SA_WIDTH: '74.60', SA_HEIGHT: '64.11' },
+    top: { TCP_BUFFER_5_GHZ: '16' },
 };
 
 /* The shipped aapd.conf (SHIPPED) `text` is a copy of, rebuilt from it: the shipped
@@ -195,6 +210,7 @@ function stockOriginal(text) {
     if (l.err) return null;
     Object.keys(SHIPPED.codec).forEach(function (k) { w[l.codec + k] = SHIPPED.codec[k]; });
     Object.keys(SHIPPED.dims).forEach(function (k) { w[DIMS + k] = SHIPPED.dims[k]; });
+    Object.keys(SHIPPED.top).forEach(function (k) { if (l.spans[k]) w[k] = SHIPPED.top[k]; });
     var out;
     try { out = setNumbers(text, l.spans, w); } catch (e) { return null; }
     if (require('crypto').createHash('sha256').update(out, 'utf8').digest('hex') !== SHIPPED.sha256) return null;
@@ -214,7 +230,8 @@ function setNumbers(text, spans, w) {
 }
 
 /* {dpi, card} of `cur` when it is the edit of `orig` at one of DENSITIES
- * and CARDS, else null. */
+ * and CARDS (with or without the TCP buffer raise, for earlier releases'
+ * copies and on-disk patches), else null. */
 function edited(orig, cur) {
     var lc = layout(cur);
     if (lc.err) return null;
@@ -223,12 +240,23 @@ function edited(orig, cur) {
     if (DENSITIES.indexOf(dpi) < 0) return null;
     var card = top === GEOMETRY.shown.safe.y ? 'shown' : top === GEOMETRY.hidden.safe.y ? 'hidden' : null;
     if (!card) return null;
-    try { return transform(orig, dpi, card) === cur ? { dpi: dpi, card: card } : null; } catch (e) { return null; }
+    var lo = layout(orig);
+    if (lo.err) return null;
+    try {
+        var w = wanted(lo.codec, dpi, card), raised = withTcpBuffer(w, lo.spans);
+        if (setNumbers(orig, lo.spans, w) === cur) return { dpi: dpi, card: card };
+        if (raised) {
+            delete w[TCP_BUFFER_KEY];
+            if (setNumbers(orig, lo.spans, w) === cur) return { dpi: dpi, card: card };
+        }
+    } catch (e) {}
+    return null;
 }
 
 /* Why `cur` is not the file `orig` is the original of, or null: the same
- * text but for numbers in the KOMBI_DISPLAY block. Independent of the
- * geometry, so any edit there of any version of this tool is undone. */
+ * text but for numbers in the KOMBI_DISPLAY block and TCP_BUFFER_5_GHZ.
+ * Independent of the geometry, so any edit there of any version of this
+ * tool is undone. */
 function otherFile(cur, orig) {
     var a, b;
     try { a = numberSpans(cur); } catch (e) { return 'it is not JSON (' + e.message + ')'; }
@@ -239,12 +267,13 @@ function otherFile(cur, orig) {
         return out;
     }
     if (masked(cur, a) !== masked(orig, b)) return 'its text differs outside the numbers';
-    var outside = Object.keys(a).filter(function (k) { return a[k][2] !== b[k][2] && k.indexOf(BLOCK) !== 0; });
+    var outside = Object.keys(a).filter(function (k) { return a[k][2] !== b[k][2] && k.indexOf(BLOCK) !== 0 && k !== TCP_BUFFER_KEY; });
     return outside.length ? outside[0] + ' differs' : null;
 }
 
 module.exports = {
     GEOMETRY: GEOMETRY, DENSITIES: DENSITIES, DEFAULT_DPI: DEFAULT_DPI,
     DENSITY_MIN: DENSITY_MIN, DENSITY_MAX: DENSITY_MAX, DENSITY_STEP: DENSITY_STEP, CARDS: CARDS, DEFAULT_CARD: DEFAULT_CARD,
+    TCP_BUFFER_5_GHZ: TCP_BUFFER_5_GHZ,
     SHIPPED: SHIPPED, check: check, transform: transform, edited: edited, stockOriginal: stockOriginal, otherFile: otherFile, srcCrop: srcCrop,
 };
