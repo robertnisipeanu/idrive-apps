@@ -367,6 +367,7 @@ int serve(Config cfg)
      * loop starts it; after the signal mask: vsomeip's threads leave SIGINT
      * and SIGTERM to sig_fd), and kept from then on. */
     GuidanceLink guidance;
+    guidance.set_hook_socket(cfg.str("guidance_socket"));
     bool guided = false, guidance_tried = cfg.num("guidance") != 1;
     if (guidance_tried)
         log_info("guidance: off; the turn card shows the app's example only");
@@ -409,6 +410,8 @@ int serve(Config cfg)
         const size_t feed_fds_from = feed.poll_fds(&p);   /* each target's renderer socket and scale-worker wakeup fd */
         if (guided)
             p.push_back(pollfd{guidance.fd(), POLLIN, 0});   /* a new manoeuvre */
+        if (guided && guidance.hook_fd() >= 0)
+            p.push_back(pollfd{guidance.hook_fd(), POLLIN, 0});   /* the phone's own guidance */
         /* A decoded frame wakes it (the producer's ready fd), and so do the
          * renderer's socket and each scale worker's eventfd; otherwise poll
          * every 250 ms while active or disconnected, and every 1000 ms while
@@ -507,7 +510,8 @@ int serve(Config cfg)
             active = live || control.owner_fd() >= 0 || fs.state != "idle" ||
                      (fs.hud_state != "off" && fs.hud_state != "idle");
             status = status_line(fs, card.name(),
-                                 turn_card_blocked(guided && card.mode() != TurnCardSetting::Off && feed.card_has_map(),
+                                 turn_card_blocked(guided && !guidance.on_hook() && card.mode() != TurnCardSetting::Off &&
+                                                       feed.card_has_map(),
                                                    guidance.guiding(), guidance.nav_view()));
             /* The frame rate changes the status every second; the log keeps
              * to its state, reason and target, so the app's last lines are not

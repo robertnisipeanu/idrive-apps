@@ -53,6 +53,8 @@ int main()
     define_keys(&defaults);
     ok("guidance is on by default", defaults.num("guidance") == 1);
     ok("the turn card at the top by default", defaults.str("turn_card") == "top");
+    ok("the hooks' socket where patch/inmem.js names it", defaults.str("guidance_socket") == "/run/waze-on-cluster/guidance.sock" &&
+                                                              shipped.str("guidance_socket") == defaults.str("guidance_socket"));
     std::string bad;
     ok("an undefined key is still refused", !defaults.set_pair("no_such_key=1", &bad) && !bad.empty());
 

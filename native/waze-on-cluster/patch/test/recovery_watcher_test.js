@@ -157,7 +157,7 @@ function world(impl, opts) {
             inputs: [], copies: {}, future: { kept: [1, 'two'] } }, fields, { at: '2026-01-01T00:00:00.000Z' })) + '\n');
         fs.writeFileSync(p('run', 'carplay.plan'), PLAN);
         fs.writeFileSync(p('run', 'carplay.env'), `LD_PRELOAD=${p('libwocpatch.so')}\nWOC_PATCH_PLAN=${p('run', 'carplay.plan')}\nWOC_PATCH_RESULT=${p('run', 'carplay.result')}\n` +
-            `WOC_PATCH_ID=${sha(Buffer.from(planSha))}\n`);
+            `WOC_PATCH_ID=${sha(Buffer.from(planSha))}\nWOC_GUIDANCE_SOCKET=/run/waze-on-cluster/guidance.sock\nWOC_GUIDANCE_HOOK=cinemo\n`);
         w.armState('carplay', fields.proven && !fields.trial ? 'proven' : 'unproven', true, fails);
     };
     /* aapd's patch in memory as patchd leaves it, with the copy of
@@ -176,7 +176,7 @@ function world(impl, opts) {
         fs.writeFileSync(p('run', 'aapd.plan'), PLAN);
         fs.writeFileSync(p('run', 'aapd.conf'), copy);
         fs.writeFileSync(p('run', 'aapd.env'), `LD_PRELOAD=${p('libwocpatch.so')}\nWOC_PATCH_PLAN=${p('run', 'aapd.plan')}\nWOC_PATCH_RESULT=${p('run', 'aapd.result')}\n` +
-            `WOC_PATCH_ID=${w.patchId.aapd}\n`);
+            `WOC_PATCH_ID=${w.patchId.aapd}\nWOC_GUIDANCE_SOCKET=/run/waze-on-cluster/guidance.sock\nWOC_GUIDANCE_HOOK=someip\n`);
         w.armState('aapd', fields.proven && !fields.trial ? 'proven' : 'unproven', true, fails, starts);
     };
     /* A patch of carplay's file as an earlier release wrote it: the

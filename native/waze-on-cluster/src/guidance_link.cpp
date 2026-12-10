@@ -2,8 +2,16 @@
 #include "guidance_link.h"
 
 #include <dlfcn.h>
+#include <errno.h>
 #include <fcntl.h>
+#include <pwd.h>
+#include <signal.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
 #include <unistd.h>
+
+#include <cstring>
 
 #include <vector>
 
@@ -44,6 +52,12 @@ const vsomeip::event_t kKombi5 = 0x8037;   /* statusConfigurationKombi5: the clu
 const vsomeip::eventgroup_t kKombiGroup = 0x0001;   /* every KombiIF field */
 const char kAppName[] = "woc-guidance";
 const char kVsomeipLib[] = "libvsomeip3.so.3";
+/* The users of carplay and aapd, whose hooks send to the socket */
+const char *const kHookUsers[] = {"cia_13002", "cia_13006"};
+/* The largest datagram a hook sends: aapd's payload and its header */
+const size_t kHookDatagram = 60 * 1024 + 16;
+/* Datagrams taken at most each pass */
+const int kHookBurst = 64;
 /* finalDestinationInfo in the log: its length and its fixed part, the
  * bytes the card reads (arrival.h), never what follows (the destination's
  * position and more); a change of that part at most once a minute, or
@@ -113,6 +127,10 @@ GuidanceLink::GuidanceLink()
 GuidanceLink::~GuidanceLink()
 {
     stop();
+    if (hook_fd_ >= 0) {
+        close(hook_fd_);
+        unlink(hook_path_.c_str());
+    }
     if (wake_[0] >= 0) close(wake_[0]);
     if (wake_[1] >= 0) close(wake_[1]);
 }
@@ -133,6 +151,9 @@ bool GuidanceLink::start(std::string *err)
     const std::shared_ptr<vsomeip::runtime> rt = load_runtime(err);
     if (!rt)
         return false;
+    std::string hook_err;
+    if (!hook_path_.empty() && !open_hook(&hook_err))
+        log_warn("guidance: no socket for the phone's own guidance (%s): the card shows the route box only", hook_err.c_str());
     /* No VSOMEIP_CONFIGURATION: the unit's /etc/vsomeip, as the HMI and
      * cluster-render have it. */
     app_ = rt->create_application(kAppName);
@@ -239,6 +260,79 @@ void GuidanceLink::stop()
     if (thread_.joinable())
         thread_.join();
     app_.reset();
+}
+
+bool GuidanceLink::open_hook(std::string *err)
+{
+    sockaddr_un a;
+    std::memset(&a, 0, sizeof a);
+    a.sun_family = AF_UNIX;
+    if (hook_path_.size() >= sizeof a.sun_path) {
+        *err = hook_path_ + ": too long";
+        return false;
+    }
+    std::memcpy(a.sun_path, hook_path_.c_str(), hook_path_.size() + 1);
+    const int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    const int on = 1;
+    struct stat st;
+    /* a socket an earlier run left: this one replaces it */
+    if (lstat(hook_path_.c_str(), &st) == 0 && S_ISSOCK(st.st_mode))
+        unlink(hook_path_.c_str());
+    if (fd < 0 || bind(fd, reinterpret_cast<const sockaddr *>(&a), sizeof a) != 0 ||
+        chmod(hook_path_.c_str(), 0666) != 0 || setsockopt(fd, SOL_SOCKET, SO_PASSCRED, &on, sizeof on) != 0) {
+        *err = hook_path_ + ": " + std::strerror(errno);
+        if (fd >= 0)
+            close(fd);
+        return false;
+    }
+    hook_fd_ = fd;
+    hook_uids_ = {0, (uint32_t)getuid()};
+    for (const char *u : kHookUsers)
+        if (const passwd *pw = getpwnam(u))
+            hook_uids_.insert((uint32_t)pw->pw_uid);
+    hook_buf_.resize(kHookDatagram);
+    log_info("guidance: listening for the phone's own guidance on %s", hook_path_.c_str());
+    return true;
+}
+
+void GuidanceLink::read_hook(int64_t now)
+{
+    for (int i = 0; hook_fd_ >= 0 && i < kHookBurst; i++) {
+        iovec iov = {hook_buf_.data(), hook_buf_.size()};
+        union {
+            cmsghdr h;
+            char b[CMSG_SPACE(sizeof(ucred))];
+        } c;
+        msghdr m;
+        std::memset(&m, 0, sizeof m);
+        m.msg_iov = &iov;
+        m.msg_iovlen = 1;
+        m.msg_control = c.b;
+        m.msg_controllen = sizeof c.b;
+        const ssize_t n = recvmsg(hook_fd_, &m, MSG_DONTWAIT);
+        if (n < 0)
+            break;
+        const cmsghdr *h = CMSG_FIRSTHDR(&m);
+        if (!h || h->cmsg_level != SOL_SOCKET || h->cmsg_type != SCM_CREDENTIALS || (m.msg_flags & MSG_TRUNC))
+            continue;
+        ucred cr;
+        std::memcpy(&cr, CMSG_DATA(h), sizeof cr);
+        if (!hook_uids_.count((uint32_t)cr.uid))
+            continue;
+        phone_.on_datagram(hook_buf_.data(), (size_t)n, (int)cr.pid, now);
+    }
+    /* a hook whose process ended says nothing more */
+    if (now - alive_checked_ >= 1000) {
+        alive_checked_ = now;
+        for (PhoneGuidance::Source s : {PhoneGuidance::CarPlay, PhoneGuidance::AndroidAuto}) {
+            const int pid = phone_.pid(s);
+            if (pid > 0 && kill(pid, 0) != 0 && errno == ESRCH) {
+                phone_.gone(s);
+                log_info("guidance: %s's hook ended with its process (%d)", s == PhoneGuidance::CarPlay ? "CarPlay" : "Android Auto",
+                         pid);
+            }
+        }
+    }
 }
 
 void GuidanceLink::on_availability(bool up)
@@ -473,6 +567,7 @@ bool GuidanceLink::take(Maneuver *m)
     while (read(wake_[0], buf, sizeof buf) > 0) {
     }
     bool subscribe = false, guide_subscribe = false, kombi_subscribe = false, changed = false, first = false;
+    int source = -1;
     std::set<uint32_t> events, units;
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -497,8 +592,20 @@ bool GuidanceLink::take(Maneuver *m)
         units.swap(new_units_);
         logged_events_.insert(events.begin(), events.end());
         logged_units_.insert(units.begin(), units.end());
-        /* each pass, as a hold's time runs out too (guided_card.h) */
-        Maneuver shown = card_.shown(steady_ms());
+        /* the phone's own guidance while its hook reports, else the box's,
+         * each pass, as a hold's time runs out too (guided_card.h) */
+        const int64_t now_ms = steady_ms();
+        read_hook(now_ms);
+        source = phone_.pick(card_.provider());
+        Maneuver shown;
+        if (source >= 0) {
+            const std::vector<Maneuver> &list = phone_.list((PhoneGuidance::Source)source);
+            if (!list.empty())
+                shown = list.front();
+        } else {
+            shown = card_.shown(now_ms);
+        }
+        on_hook_.store(source >= 0);
         if (shown.kind != Maneuver::None && card_.guiding() != 0) {
             shown.arrival = arrival_.time();
             shown.remaining = arrival_.left();
@@ -537,6 +644,12 @@ bool GuidanceLink::take(Maneuver *m)
     }
     if (first)
         log_info("guidance: the first route box for the cluster came");
+    if (source != hook_source_) {
+        hook_source_ = source;
+        log_info("guidance: the turn card follows %s", source == PhoneGuidance::CarPlay       ? "CarPlay's own guidance"
+                                                       : source == PhoneGuidance::AndroidAuto ? "Android Auto's own guidance"
+                                                                                              : "the navigation's route box");
+    }
     for (uint32_t k : events)
         log_info("guidance: route box event kind %u, direction %u, not known yet: a plain mark on the card",
                  (unsigned)(k >> 16), (unsigned)(k & 0xFFFF));

@@ -812,7 +812,8 @@ for the file it turned off, and the next install plans another build
 again, on trial.
 
 **The library.** `libwocpatch.so` (C, libc and libdl only, exporting only
-the open functions its redirects take, below) runs as
+the open functions its redirects take and the two its guidance hooks take,
+below) runs as
 a constructor of a preloaded library, after the libraries' own
 constructors and before carplay's: its static initialisers (Edit 5's site
 is one) and `main` have not run. It reads the plan and applies every edit
@@ -858,6 +859,54 @@ Auto's plan redirects `/etc/aapd.conf` ("Android Auto in memory"); carplay's
 has none. A library of an earlier release refuses a plan with a redirect
 whole (a kind of line it does not know), so the program runs as it ships.
 
+**The phone's guidance.** Once every edit is applied, and only then, the
+library also passes the phone's route guidance to waze-on-cluster's socket
+(`WOC_GUIDANCE_SOCKET`, `/run/waze-on-cluster/guidance.sock`, the tool's
+`guidance_socket`), by the hook `WOC_GUIDANCE_HOOK` names: arming writes
+`cinemo` for carplay and `someip` for aapd. A start armed by an earlier
+release's env file, without these lines, takes no hook; arming writes the
+env file again (the run's result kept), so the next start does. Each hook
+sends one datagram without waiting (dropped while nobody listens or the
+socket's queue is full) and then calls the program's own function with the
+same arguments, returning its result; nothing is changed on the way, and a
+hook that finds anything it does not expect sends nothing
+(`preload/wocpatch.c`, "The phone's guidance"; the datagrams:
+`src/guidance_hook.h`).
+
+- **carplay** makes its iAP2 session with the Cinemo SDK's
+  `CinemoCreateIAP(ICinemoIAP **)`, bound by name, which the library
+  exports: it calls the SDK's, then points the session object at a copy of
+  its vtable whose `Open` (slot 5) is the library's. `Open`'s fourth
+  argument is carplay's configuration, whose pointer at 0x78 is carplay's
+  `ICinemoIAPRouteGuidance`; the library points that object at a copy of
+  its 5-slot vtable whose `RouteGuidanceUpdate` (slot 0) and
+  `RouteGuidanceManeuverInformation` (slot 1) are its own, then calls the
+  SDK's `Open`. `LaneGuidanceInformation` (slot 2) and the destructors stay
+  carplay's. Both objects' vtables are copied whole (every entry from slot 0
+  that points into a loaded program's code, the session's at most 256, the
+  route guidance's exactly 5) and only the objects' own vtable pointers are
+  written: the SDK's and carplay's vtables stay as they are. The struct
+  fields read are the ones carplay's own handlers read, at the same offsets
+  in carplay 22.28.3 and 23.12.3, each "sent" byte checked to read 0 or 1;
+  lists are read up to 64 entries (junction angles 16) and strings up to
+  255 bytes.
+- **aapd** sends Android Auto's guidance to the navigation through vsomeip,
+  whose `vsomeip_v3::application_impl::send(std::shared_ptr<message>)`
+  libvsomeip3 3.1.34 and 3.1.37 call through their vtable, bound by name;
+  the library exports it. For each message it asks the service (one call,
+  as `send` itself does); a ProjectedModeGuiding (0xFB35) request
+  `setGuidanceState` (9), `addEventsOnRoute` (11) or `updateEventsOnRoute`
+  (13) goes out with its payload as vsomeip sends it. The first message of
+  each type is checked once: vsomeip's `message_impl` with
+  `message_base_impl`'s `get_service`, `get_method` and
+  `get_interface_version` in its vtable, and the payload a `payload_impl`
+  with its `get_data` and `get_length`. Another type is passed on untouched.
+
+Each costs one datagram per call of the phone's guidance (about 1 to 2 a
+second while guiding); every other vsomeip message in aapd, one comparison
+and one virtual call (about 10 ns on a desktop CPU, `make test-preload`'s
+programs). A crash of an armed start is boot recovery's as for the edits.
+
 **Arming.** The tool's drop-in for `carplay.service` has
 `EnvironmentFile=-/run/woc-preload/carplay.env`. Without that file carplay
 starts as it ships. Boot recovery writes it, only for a start it arms
@@ -865,7 +914,8 @@ starts as it ships. Boot recovery writes it, only for a start it arms
 `LD_PRELOAD` holds the unit's own preload (`carplay.service` has
 `Environment=LD_PRELOAD=/usr/lib/libschedconfig.so.1`; an `EnvironmentFile`
 setting replaces it, so it is read from the unit and kept first), then
-this version's library, and `WOC_PATCH_PLAN` and `WOC_PATCH_RESULT`. `/run`
+this version's library, `WOC_PATCH_PLAN`, `WOC_PATCH_RESULT`, and the
+guidance hook's `WOC_GUIDANCE_SOCKET` and `WOC_GUIDANCE_HOOK`. `/run`
 starts empty at every head-unit start, so a start is armed only by that
 boot's decision. carplay runs as `cia_13002` and is not setuid, so the
 loader honours the preload; the library and plan are world-readable.

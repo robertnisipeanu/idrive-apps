@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Robert Nisipeanu
 # libwocpatch.so against a test program (target.c): all or nothing, only the
-# plan's program, the result file, the redirects. Run by `make test-preload` in the unit's
+# plan's program, the result file, the redirects; its guidance hooks against
+# stand-ins of the Cinemo SDK and vsomeip (guide.c, someip.cpp). Run by `make test-preload` in the unit's
 # toolchain image: preload_test.sh <libwocpatch.so> <target> <work dir>
 set -eu
 LIB=$1 BIN=$2 W=$3
@@ -133,9 +134,65 @@ ifs_id=$(readelf -n "$IFS_BIN" | sed -n 's/.*Build ID: *\([0-9a-f]*\).*/\1/p')
 out=$(WOC_PATCH_PLAN=$W/p12 WOC_PATCH_RESULT=$W/result LD_PRELOAD=$LIB "$IFS_BIN" "$W/from" 2> "$W/err")
 [ "$out" = "ifstream the copy" ] && grep -q '"applied":true' "$W/result" && ok "redirect: std::ifstream reads the copy" || bad "ifstream: '$out' $(cat "$W/err" "$W/result")"
 
-# Only the linker's own symbols (_init, _fini, the section bounds) and the
-# open functions the redirects take.
+# The phone's guidance: carplay's hook against the Cinemo stand-in, aapd's
+# against the vsomeip stand-in, each only in the plan's program and only
+# with the socket and hook named.
+D=$(dirname "$BIN")
+GUIDE=$D/guide SOMEIP=$D/someip SOCK=$W/guide.sock
+gplan() {   # gplan <file> <program>: a plan for that program, its ELF header unchanged
+    { echo "wocplan 1"; echo "build-id $(readelf -n "$2" | sed -n 's/.*Build ID: *\([0-9a-f]*\).*/\1/p')"
+      echo "edit header 0 7f454c46 7f454c46"; echo "end 1"; } > "$1"
+}
+gplan "$W/pg" "$GUIDE"; gplan "$W/ps" "$SOMEIP"
+grun() {   # grun <plan> <hook> <program> [args]
+    p=$1 h=$2 b=$3; shift 3
+    : > "$W/result"
+    WOC_PATCH_PLAN=$p WOC_PATCH_RESULT=$W/result WOC_GUIDANCE_SOCKET=$SOCK WOC_GUIDANCE_HOOK=$h LD_PRELOAD=$LIB "$b" "$@" 2> "$W/err"
+}
+out=$(grun "$W/pg" cinemo "$GUIDE")
+[ "$(echo "$out" | sed -n 1,2p)" = "open 59 update 1 maneuver 6 lane 1
+session hooked guidance hooked" ] && ok "CarPlay: Open and every callback still run, their results passed back" || bad "carplay hook: '$out' $(cat "$W/err")"
+[ "$(echo "$out" | grep -c '^maneuver ')" -eq 6 ] && echo "$out" | grep -q '^maneuver 7 type 30 road Rotunda dist 800 exit 90$' \
+    && echo "$out" | grep -q '^maneuver 8 type 12 road  dist 50 exit -$' && ok "CarPlay: six manoeuvres sent, each as the SDK passed it" || bad "manoeuvres: '$out'"
+echo "$out" | grep -q '^update state 1 dist 300 units 2 road Rua Atual list 3,4,5,6,7,8$' && ok "CarPlay: the update with the current list" || bad "update: '$out'"
+grep -q 'guidance hook cinemo to' "$W/err" && ok "CarPlay: stderr names the hook" || bad "stderr: $(cat "$W/err")"
+out=$(grun "$W/pg" cinemo "$GUIDE" twice)
+[ "$(echo "$out" | grep '^open' | sed -n 2p)" = "open 59 update 2 maneuver 12 lane 2" ] && [ "$(echo "$out" | grep -c '^update ')" -eq 2 ] \
+    && ok "CarPlay: a second session hooked as well, the vtable copies reused" || bad "second session: '$out'"
+out=$(WOC_GUIDANCE_SOCKET=$SOCK WOC_GUIDANCE_HOOK=cinemo LD_PRELOAD=$LIB "$GUIDE" 2>&1)
+[ "$out" = "open 59 update 1 maneuver 6 lane 1
+session stock guidance stock" ] && ok "CarPlay: no plan, nothing hooked, nothing sent" || bad "unarmed: '$out'"
+gplan "$W/po" "$BIN"
+out=$(grun "$W/po" cinemo "$GUIDE")
+[ "$out" = "open 59 update 1 maneuver 6 lane 1
+session stock guidance stock" ] && ok "CarPlay: another program's plan, nothing hooked" || bad "other plan: '$out'"
+: > "$W/result"
+out=$(WOC_PATCH_PLAN=$W/pg WOC_PATCH_RESULT=$W/result LD_PRELOAD=$LIB "$GUIDE" 2>&1 | grep -v 'applied 1 edits')
+[ "$out" = "open 59 update 1 maneuver 6 lane 1
+session stock guidance stock" ] && ok "CarPlay: the plan applied but no hook named, nothing hooked" || bad "no hook named: '$out'"
+out=$(grun "$W/pg" someip "$GUIDE")
+[ "$(echo "$out" | sed -n 2p)" = "session stock guidance stock" ] && ok "CarPlay: aapd's hook named, carplay's not taken" || bad "other hook: '$out'"
+out=$(: > "$W/result"; WOC_PATCH_PLAN=$W/pg WOC_PATCH_RESULT=$W/result WOC_GUIDANCE_SOCKET=$W/nobody.sock WOC_GUIDANCE_HOOK=cinemo LD_PRELOAD=$LIB "$GUIDE" 2>/dev/null)
+[ "$(echo "$out" | sed -n 1,2p)" = "open 59 update 1 maneuver 6 lane 1
+session hooked guidance hooked" ] && ok "CarPlay: nobody listening, carplay runs on" || bad "no listener: '$out'"
+out=$(grun "$W/ps" someip "$SOMEIP")
+[ "$out" = "sent fb35 13 300
+sent 1234 13 300
+sent fb35 12 4
+sent fb35 9 8
+someip method 13 version 1 bytes 300 00..2b
+someip method 9 version 1 bytes 8 00..01
+use count 1" ] && ok "aapd: every message sent, 0xFB35's events and guidance state passed on, the payload's references given back" || bad "someip hook: '$out' $(cat "$W/err")"
+out=$(grun "$W/ps" cinemo "$SOMEIP")
+[ "$(echo "$out" | grep -c '^someip')" -eq 0 ] && [ "$(echo "$out" | grep -c '^sent')" -eq 4 ] && ok "aapd: carplay's hook named, nothing passed on" || bad "someip, other hook: '$out'"
+out=$(WOC_GUIDANCE_SOCKET=$SOCK WOC_GUIDANCE_HOOK=someip LD_PRELOAD=$LIB "$SOMEIP" 2>&1)
+[ "$(echo "$out" | grep -c '^someip')" -eq 0 ] && [ "$(echo "$out" | grep -c '^sent')" -eq 4 ] && ok "aapd: no plan, nothing passed on" || bad "someip unarmed: '$out'"
+
+# Only the linker's own symbols (_init, _fini, the section bounds), the
+# open functions the redirects take and the two the guidance hooks take.
 OPENS='open|open64|openat|openat64|__open_2|__open64_2|__openat_2|__openat64_2|fopen|fopen64|freopen|freopen64'
-nm -D --defined-only "$LIB" | grep -v -E " (__bss_start|_edata|_end|_init|_fini|$OPENS)\$" | grep -q . && bad "exports: $(nm -D --defined-only "$LIB")" || ok "exports the open functions only"
+HOOKS='CinemoCreateIAP|_ZN10vsomeip_v316application_impl4sendESt10shared_ptrINS_7messageEE'
+nm -D --defined-only "$LIB" | grep -v -E " (__bss_start|_edata|_end|_init|_fini|$OPENS|$HOOKS)\$" | grep -q . && bad "exports: $(nm -D --defined-only "$LIB")" || ok "exports the open functions and the hooks only"
+[ "$(nm -D --defined-only "$LIB" | grep -c -E " T ($HOOKS)\$")" -eq 2 ] && ok "exports both hooks" || bad "hooks: $(nm -D --defined-only "$LIB")"
 [ "$(nm -D --defined-only "$LIB" | grep -c -E " T ($OPENS)\$")" -eq 12 ] && ok "exports each open function" || bad "open functions: $(nm -D --defined-only "$LIB")"
 [ $fails -eq 0 ] && echo "preload_test: all passed" || { echo "preload_test: $fails failed"; exit 1; }

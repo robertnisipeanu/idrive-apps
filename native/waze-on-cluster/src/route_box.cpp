@@ -48,8 +48,9 @@ std::vector<Str> strings(const uint8_t *p, size_t n)
     return out;
 }
 
-/* At most this many events a screen: a car sends 3. */
-const size_t kMaxEvents = 16;
+/* At most this many events a screen (a car sends 3), and in a list of the
+ * route's events. */
+const size_t kMaxEvents = 16, kMaxListEvents = 64;
 
 /* An event's distance, unit, text and direction, and a roundabout's exit
  * (route_box.h). */
@@ -86,9 +87,24 @@ bool blank(const std::string &s)
     return s.find_first_not_of(' ') == std::string::npos;
 }
 
-/* The road as the card shows it: the ends' spaces dropped, and two names the
- * navigation puts two spaces between ("Cidade A  Cidade B") joined by a
- * middle dot. */
+/* The union events from q to end, in order, at most max. */
+void read_events(const uint8_t *p, size_t q, size_t end, size_t max, std::vector<RouteBoxEvent> *out)
+{
+    while (end - q >= 8 && out->size() < max) {
+        const uint32_t elen = u32_at(p + q), kind = u32_at(p + q + 4);
+        if (elen > end - q - 8)
+            break;   /* cut short, or not an event */
+        RouteBoxEvent e;
+        e.kind = kind;
+        if (kind != kRouteBoxEmpty)
+            read_event(p + q + 8, elen, &e);   /* by its kind */
+        out->push_back(e);
+        q += 8 + elen;
+    }
+}
+
+}  // namespace
+
 std::string road_text(const std::string &t)
 {
     const size_t a = t.find_first_not_of(' ');
@@ -108,8 +124,6 @@ std::string road_text(const std::string &t)
     return out;
 }
 
-}  // namespace
-
 bool parse_route_box(const uint8_t *p, size_t n, const std::string &screen, std::vector<RouteBoxEvent> *out)
 {
     out->clear();
@@ -124,23 +138,24 @@ bool parse_route_box(const uint8_t *p, size_t n, const std::string &screen, std:
         const size_t h = i + 4 + len;
         if (n - h < 17)
             return true;
-        size_t q = h + 17;
+        const size_t q = h + 17;
         const uint32_t bytes = u32_at(p + h + 13);
-        const size_t end = bytes <= n - q ? q + bytes : n;
-        while (end - q >= 8 && out->size() < kMaxEvents) {
-            const uint32_t elen = u32_at(p + q), kind = u32_at(p + q + 4);
-            if (elen > end - q - 8)
-                break;   /* cut short, or not an event */
-            RouteBoxEvent e;
-            e.kind = kind;
-            if (kind != kRouteBoxEmpty)
-                read_event(p + q + 8, elen, &e);   /* by its kind */
-            out->push_back(e);
-            q += 8 + elen;
-        }
+        read_events(p, q, bytes <= n - q ? q + bytes : n, kMaxEvents, out);
         return true;
     }
     return false;
+}
+
+bool parse_event_list(const uint8_t *p, size_t n, std::vector<RouteBoxEvent> *out)
+{
+    out->clear();
+    if (!p || n < 4)
+        return false;
+    const uint32_t bytes = u32_at(p);
+    if (bytes > n - 4)
+        return false;
+    read_events(p, 4, 4 + bytes, kMaxListEvents, out);
+    return true;
 }
 
 Maneuver::Kind kind_of_event(uint32_t kind, uint32_t direction)
@@ -201,9 +216,14 @@ bool route_box_maneuver(const std::vector<RouteBoxEvent> &events, Maneuver *out)
         *out = Maneuver();
         return true;
     }
-    const RouteBoxEvent &e = events.front();
-    if (e.kind == kRouteBoxEmpty)
+    if (events.front().kind == kRouteBoxEmpty)
         return false;
+    *out = event_maneuver(events.front());
+    return true;
+}
+
+Maneuver event_maneuver(const RouteBoxEvent &e)
+{
     Maneuver m;
     m.kind = kind_of_event(e.kind, e.direction);
     if (m.kind == Maneuver::Roundabout) {
@@ -212,10 +232,11 @@ bool route_box_maneuver(const std::vector<RouteBoxEvent> &events, Maneuver *out)
         else
             m.kind = Maneuver::Other;
     }
-    m.distance = route_box_distance(e.distance, e.unit);
-    m.road = road_text(e.text);
-    *out = m;
-    return true;
+    if (m.kind != Maneuver::None) {
+        m.distance = route_box_distance(e.distance, e.unit);
+        m.road = road_text(e.text);
+    }
+    return m;
 }
 
 }  // namespace woc

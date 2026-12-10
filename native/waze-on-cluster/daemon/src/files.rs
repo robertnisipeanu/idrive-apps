@@ -407,6 +407,16 @@ pub fn inmem_disarm(name: &str) -> bool {
     ok
 }
 
+/// the library's hook of the phone's guidance in the service (inmem.js
+/// TARGETS: hook)
+fn guidance_hook(name: &str) -> &'static str {
+    if name == "aapd" {
+        "someip"
+    } else {
+        "cinemo"
+    }
+}
+
 /// armed: this boot's next start is armed with rec and this version's library
 fn inmem_armed(name: &str, rec: &Json, lib: &str) -> bool {
     let t = inmem_target(name);
@@ -422,6 +432,7 @@ fn inmem_armed(name: &str, rec: &Json, lib: &str) -> bool {
     rec.get("planSha256").str_is(&sha256_hex(&plan))
         && first.split(|c: char| c == '=' || is_js_space(c)).any(|x| x == lib)
         && envf.split('\n').any(|l| l == format!("WOC_PATCH_ID={}", inmem_patch_id(rec)))
+        && envf.split('\n').any(|l| l == format!("WOC_GUIDANCE_HOOK={}", guidance_hook(name)))
         && t.copies.iter().all(|(key, run, _)| match read_file(run) {
             Ok(b) => rec.get("copies").get(key).str_is(&sha256_hex(&b)),
             Err(_) => false,
@@ -518,8 +529,16 @@ pub fn inmem_arm(name: &str, lib: &str, systemctl: &str, passwd: &str) -> Arm {
                 std::os::unix::fs::chown(&t.result, Some(uid), Some(gid)).map_err(|e| sys_err(&e, "chown", &t.result, None).message)?;
             }
         }
-        let text = format!("LD_PRELOAD={}{}\nWOC_PATCH_PLAN={}\nWOC_PATCH_RESULT={}\nWOC_PATCH_ID={}\n", if pre.is_empty() { String::new() } else { pre + " " }, lib,
-            t.run_plan, t.result, inmem_patch_id(&rec));
+        let text = format!(
+            "LD_PRELOAD={}{}\nWOC_PATCH_PLAN={}\nWOC_PATCH_RESULT={}\nWOC_PATCH_ID={}\nWOC_GUIDANCE_SOCKET={}\nWOC_GUIDANCE_HOOK={}\n",
+            if pre.is_empty() { String::new() } else { pre + " " },
+            lib,
+            t.run_plan,
+            t.result,
+            inmem_patch_id(&rec),
+            env("WOC_GUIDANCE_SOCKET", "/run/waze-on-cluster/guidance.sock"),
+            guidance_hook(name)
+        );
         write_whole(&t.env, text.as_bytes(), 0o644, false).map_err(|e| e.message)?;
         let _ = fs::remove_file(join(&env("WOC_STATE_DIR", "/var/opt/waze-on-cluster"), &format!("inmem-{}.armerror", name)));
         Ok(())

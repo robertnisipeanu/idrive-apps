@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+The turn card shows the phone's own next manoeuvre, from CarPlay's and
+Android Auto's guidance as carplay and aapd receive it, whatever the
+cluster's central display area is set to (Off and Assisted Driving View
+included). The patch in memory passes it on to the tool; the card falls
+back to the navigation's route box while no phone's guidance comes, and
+only then does the status line name the setting that keeps the card empty.
+
 ## 0.15.3
 
 While the turn card is on, its map shows on the cluster and the navigation

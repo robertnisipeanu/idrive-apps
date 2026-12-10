@@ -86,6 +86,12 @@ struct RouteBoxEvent {
  * shows (no events, or empty slots only: no manoeuvre). */
 bool parse_route_box(const uint8_t *p, size_t n, const std::string &screen, std::vector<RouteBoxEvent> *out);
 
+/* The events of a list of the route's events, as ProjectedModeGuiding
+ * (0xFB35) addEventsOnRoute and updateEventsOnRoute carry it: a u32 of its
+ * bytes, then the same unions, at most 64. false: shorter than its length
+ * says. */
+bool parse_event_list(const uint8_t *p, size_t n, std::vector<RouteBoxEvent> *out);
+
 /* The card's arrow for an event; Maneuver::Other for a kind or direction
  * not known yet, Maneuver::None for an empty slot. */
 Maneuver::Kind kind_of_event(uint32_t kind, uint32_t direction);
@@ -106,6 +112,10 @@ bool unit_known(uint32_t unit);
  * false: the first slot is empty and a later one is not, as the navigation
  * sends while it rebuilds the list: the card keeps what it shows. */
 bool route_box_maneuver(const std::vector<RouteBoxEvent> &events, Maneuver *out);
+/* One event as the card shows it (route_box_maneuver's for the first). */
+Maneuver event_maneuver(const RouteBoxEvent &e);
+/* A road as the card shows it (route_box_maneuver). */
+std::string road_text(const std::string &t);
 
 }  // namespace woc
 

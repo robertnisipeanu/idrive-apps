@@ -108,11 +108,19 @@ test('arm: the plan, the result file and the env (the unit\'s preload first); ag
     assert.deepStrictEqual(a, { armed: true });
     const env = fs.readFileSync(P.env, 'utf8');
     assert.strictEqual(env, 'LD_PRELOAD=/usr/lib/libschedconfig.so.1 ' + process.env.WOC_PRELOAD_LIB + '\nWOC_PATCH_PLAN=' + P.runPlan + '\nWOC_PATCH_RESULT=' + P.result +
-        '\nWOC_PATCH_ID=' + inmem.patchId(inmem.readRecord('carplay')) + '\n');
+        '\nWOC_PATCH_ID=' + inmem.patchId(inmem.readRecord('carplay')) + '\nWOC_GUIDANCE_SOCKET=/run/waze-on-cluster/guidance.sock' +
+        '\nWOC_GUIDANCE_HOOK=cinemo\n');
     assert(fs.readFileSync(P.runPlan).equals(fs.readFileSync(P.plan)));
     assert.strictEqual(fs.readFileSync(P.result, 'utf8'), '');
     fs.writeFileSync(P.result, '{"v":1,"pid":7,"applied":true}\n');
     assert.strictEqual(inmem.arm('carplay', { preload: '/usr/lib/libschedconfig.so.1', user: 'cia_13002' }).already, true);
+    assert.strictEqual(inmem.result('carplay').pid, 7, 'a run\'s result is kept');
+    /* an env an earlier release wrote, without the guidance hook: armed
+     * again, its run's result kept */
+    fs.writeFileSync(P.env, env.replace(/WOC_GUIDANCE_[^\n]*\n/g, ''));
+    assert.strictEqual(inmem.armed('carplay'), false);
+    assert.deepStrictEqual(inmem.arm('carplay', { preload: '/usr/lib/libschedconfig.so.1', user: 'cia_13002' }), { armed: true });
+    assert.strictEqual(fs.readFileSync(P.env, 'utf8'), env);
     assert.strictEqual(inmem.result('carplay').pid, 7, 'a run\'s result is kept');
     assert(inmem.disarm('carplay') && !fs.existsSync(P.env) && !fs.existsSync(P.runPlan));
     assert.strictEqual(inmem.armed('carplay'), false);

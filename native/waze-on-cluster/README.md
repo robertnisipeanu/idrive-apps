@@ -187,7 +187,31 @@ has is a `?`, and a line that does not fit ends in an ellipsis.
 `make build/host/turn_card_preview` writes every kind of card as one
 picture, `scripts` the road names in each pack's script.
 
-What it shows is the BMW navigation's next manoeuvre as the cluster's route
+What it shows is the phone's own next manoeuvre, whatever the cluster's
+central display area is set to, while the patch's hooks report it
+(`guidance_socket`, `src/guidance_hook.h`): with CarPlay or Android Auto
+patched in memory, `libwocpatch.so` passes on, in carplay, the iAP2 route
+guidance as the phone sends it (the current list of manoeuvres, each with
+its type, road, distance, side of the road and a roundabout's exit angle)
+and, in aapd, the list of events it sends the navigation (ProjectedModeGuiding
+0xFB35), each as one datagram to that socket (PATCH.md "The phone's
+guidance"). The card shows the first manoeuvre: CarPlay's with the distance
+to it as the phone shows it, Android Auto's with its event's distance; the
+whole list is kept. CarPlay's manoeuvre types are drawn as carplay converts
+them for the navigation: turns, slight and sharp turns, U-turns over the
+side traffic keeps to, keep left or right, an off-ramp as an exit to its
+side, a roundabout by its exit angle where traffic keeps right, the
+destination ahead or on a side; a ferry, a motorway entry or a change of
+motorway get the plain mark. The card follows the hook of the phone whose
+guidance the navigation shows (guidingProvider), or, while it names none,
+the one that reported last. A hook reports until its program ends or its
+phone says no route is set (CarPlay's routeGuidanceState no route or
+arrived, Android Auto's guidance state inactive); the log has each change of
+where the card's manoeuvre comes from.
+
+Otherwise (no hook reporting, the car's own navigation, a navigation app
+that sends CarPlay no route guidance) the card shows the BMW navigation's
+next manoeuvre as the cluster's route
 box has it, CarPlay's guidance included (`guidance = 1`): the tool reads
 GuidanceEventList (SOME/IP 0xFB1B, event 0x8002) as uid 5000, the way the
 HMI does, and only reads (`src/guidance_link.h`, `src/route_box.h`). Each
@@ -223,8 +247,9 @@ cluster) decides whether there is a route box to read: set to Off or
 Assisted Driving View, the navigation gives the card no manoeuvres. The
 tool reads that setting (KombiIF's statusConfigurationKombi5, event 0x8037,
 `src/cluster_nav_view.h`; the log has the first payload and each change),
-and while the card is on, its map shows on the cluster and the navigation
-guides, the status line names it:
+and while the card is on, its map shows on the cluster, the navigation
+guides and the card follows the route box (no hook reports), the status
+line names it:
 `"turn_card_blocked":"off"` or `"assisted_driving_view"`. The view the
 cluster switches to by itself while driver assistance is active is not part
 of that setting, and the status line does not name it.

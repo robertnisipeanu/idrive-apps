@@ -36,9 +36,12 @@
  *   each copy at its place (aapd: /run/aapd.conf), readable by all
  *   /run/woc-preload/<name>.env     LD_PRELOAD (the unit's own preloads,
  *                                   then this version's library),
- *                                   WOC_PATCH_PLAN, WOC_PATCH_RESULT and
+ *                                   WOC_PATCH_PLAN, WOC_PATCH_RESULT,
  *                                   WOC_PATCH_ID (the plan and copies it
- *                                   was armed with); written last. The
+ *                                   was armed with), and the socket and
+ *                                   hook of the phone's guidance
+ *                                   (WOC_GUIDANCE_SOCKET, WOC_GUIDANCE_HOOK:
+ *                                   preload/wocpatch.c); written last. The
  *                                   tool's drop-in for the service reads
  *                                   it with EnvironmentFile=-, so without
  *                                   it the service starts stock.
@@ -56,15 +59,17 @@ var LIB = process.env.WOC_PRELOAD_LIB || path.join(__dirname, 'libwocpatch.so');
 var PROC = process.env.WOC_PROC || '/proc';
 var SYSTEMCTL = process.env.WOC_SYSTEMCTL || 'systemctl';
 var PASSWD = process.env.WOC_PASSWD || '/etc/passwd';
+/* waze-on-cluster's socket for the phone's guidance (its guidance_socket) */
+var GUIDANCE_SOCKET = process.env.WOC_GUIDANCE_SOCKET || '/run/waze-on-cluster/guidance.sock';
 
 /* Each target: its unit, its program, the patcher that plans it, the files
- * besides the program a plan is made from (inputs), and the copies the
+ * besides the program a plan is made from (inputs), the copies the
  * planned program reads in their place (copies: {key, run}, the patcher's
- * `--<key>-out`). */
+ * `--<key>-out`), and the library's hook of the phone's guidance in it. */
 var TARGETS = {
     carplay: { name: 'carplay', unit: 'carplay.service', target: process.env.WOC_CARPLAY || '/usr/bin/carplay', patcher: 'carplay_patch.js',
-               inputs: [], copies: [] },
-    aapd: { name: 'aapd', unit: 'aapd.service', target: process.env.WOC_AAPD || '/usr/bin/aapd', patcher: 'aapd_patch.js',
+               inputs: [], copies: [], hook: 'cinemo' },
+    aapd: { name: 'aapd', unit: 'aapd.service', target: process.env.WOC_AAPD || '/usr/bin/aapd', patcher: 'aapd_patch.js', hook: 'someip',
             inputs: [process.env.WOC_AAPD_CONF || '/etc/aapd.conf'],
             /* the path the plan redirects aapd's reads of /etc/aapd.conf to
              * (aapd_patch.js CONF_RUN) */
@@ -352,6 +357,7 @@ function armed(name, preRec) {
     var rec = preRec !== undefined ? preRec : current(name), p = paths(name), plan = readOr(p.runPlan), env = readOr(p.env, 'utf8');
     return !!rec && !!env && !!plan && sha256(plan) === rec.planSha256 && env.split('\n')[0].split(/[=\s]/).indexOf(LIB) >= 0 &&
         env.split('\n').indexOf('WOC_PATCH_ID=' + patchId(rec)) >= 0 &&
+        env.split('\n').indexOf('WOC_GUIDANCE_HOOK=' + TARGETS[name].hook) >= 0 &&
         p.copies.every(function (c) { var b = readOr(c.run); return !!b && sha256(b) === rec.copies[c.key]; });
 }
 
@@ -401,7 +407,7 @@ function arm(name, opts) {
             if (process.getuid && process.getuid() === 0) fs.chownSync(p.result, ids.uid, ids.gid);
         }
         writeWhole(p.env, 'LD_PRELOAD=' + (pre ? pre + ' ' : '') + LIB + '\nWOC_PATCH_PLAN=' + p.runPlan + '\nWOC_PATCH_RESULT=' + p.result +
-            '\nWOC_PATCH_ID=' + patchId(rec) + '\n', 0o644, false);
+            '\nWOC_PATCH_ID=' + patchId(rec) + '\nWOC_GUIDANCE_SOCKET=' + GUIDANCE_SOCKET + '\nWOC_GUIDANCE_HOOK=' + t.hook + '\n', 0o644, false);
         try { fs.unlinkSync(p.armError); } catch (e) {}
         return { armed: true };
     } catch (e) {
