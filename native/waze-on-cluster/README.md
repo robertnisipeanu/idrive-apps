@@ -203,8 +203,8 @@ side traffic keeps to, keep left or right, an off-ramp as an exit to its
 side, a roundabout by its exit angle where traffic keeps right, the
 destination ahead or on a side; a ferry, a motorway entry or a change of
 motorway get the plain mark. The card follows the hook of the phone whose
-guidance the navigation shows (guidingProvider), or, while it names none,
-the one that reported last. A hook reports until its program ends or its
+guidance the navigation shows (guidingProvider names CarPlay or Android
+Auto), and only then. A hook reports until its program ends or its
 phone says no route is set (CarPlay's routeGuidanceState no route or
 arrived, Android Auto's guidance state inactive); the log has each change of
 where the card's manoeuvre comes from.

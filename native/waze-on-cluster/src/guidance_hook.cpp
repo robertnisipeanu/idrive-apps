@@ -278,10 +278,7 @@ int PhoneGuidance::pick(int provider) const
         return active(CarPlay) ? CarPlay : -1;
     if (provider == 2)
         return active(AndroidAuto) ? AndroidAuto : -1;
-    /* none or not known: the one that spoke last */
-    if (active(CarPlay) && (!active(AndroidAuto) || src_[CarPlay].at >= src_[AndroidAuto].at))
-        return CarPlay;
-    return active(AndroidAuto) ? AndroidAuto : -1;
+    return -1;
 }
 
 }  // namespace woc

@@ -55,10 +55,10 @@
  *
  * The phone's own guidance. While libwocpatch's hook in carplay or aapd
  * reports (guidance_hook.h), the card's manoeuvre is the phone's, whatever
- * the cluster shows: from the hook of the phone guidingProvider names, or,
- * while it names none or is not known, the one that reported last. The hooks send
- * their datagrams to a socket of this process (guidance_socket, made at
- * start() and removed at stop(); writable by all, each datagram taken only
+ * the cluster shows: from the hook of the phone guidingProvider names, and
+ * only then. The hooks send their datagrams to a socket of this process
+ * (guidance_socket, made at start() and removed when this link is
+ * destroyed; writable by all, each datagram taken only
  * from carplay's or aapd's user, root or this process's own, by the
  * sender's credentials). A hook reports until its process ends (checked
  * once a second) or its phone says no route is set. Otherwise, and for

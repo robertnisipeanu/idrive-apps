@@ -17,9 +17,8 @@
  *   2  CarPlay's RouteGuidanceManeuverInformation: u16 which fields came
  *      (bit 0 maneuverType, 1 afterManeuverRoadName, 2 maneuverDescription,
  *      3 distanceBetweenManeuver, 4 its display string, 5 its units, 6
- *      drivingSide, 7 junctionType, 8 junctionElementExitAngle, 9 the
- *      junction's angles), u16 its index, u8 the type, u8 drivingSide, u8
- *      junctionType, s16 the exit angle, u32 the distance, u8 the units,
+ *      drivingSide, 7 junctionType, 8 junctionElementExitAngle), u16 its
+ *      index, u8 the type, u8 drivingSide, u8 junctionType, s16 the exit angle, u32 the distance, u8 the units,
  *      strings the distance as shown, the road and the description, u8 n
  *      and n s16 junction angles.
  *   3  A ProjectedModeGuiding (0xFB35) request aapd sends: u16 its method
@@ -116,8 +115,8 @@ public:
     int pid(Source s) const { return src_[s].pid; }
     /* The source whose manoeuvre the card shows for guidingProvider
      * provider: 1 CarPlay's, 2 Android Auto's, each only while it is
-     * active; otherwise (0 none, -1 not known) the active one that spoke
-     * last. -1: none, the card falls back to the navigation's route box. */
+     * active. -1: none (any other provider, or not known), the card falls
+     * back to the navigation's route box. */
     int pick(int provider) const;
     /* A source's manoeuvres, the next first (none while it guides nowhere). */
     const std::vector<Maneuver> &list(Source s) const { return src_[s].list; }

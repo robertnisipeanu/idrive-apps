@@ -203,9 +203,9 @@ int main()
            l.size() == 6 && l[0].distance == "300 m" && l[1].distance == "450 m" && l[2].distance == "1.2 km" &&
                l[4].distance == "800 m");
         ok("the road after it, else the description", l.size() == 6 && l[0].road == "Rua Um" && l[5].road == "Destino");
-        ok("active, followed for CarPlay and while the provider is not known",
-           g.active(PhoneGuidance::CarPlay) && g.pick(1) == PhoneGuidance::CarPlay && g.pick(-1) == PhoneGuidance::CarPlay);
-        ok("not while Android Auto guides; while none is named, CarPlay's", g.pick(2) == -1 && g.pick(0) == PhoneGuidance::CarPlay);
+        ok("active, followed for CarPlay only", g.active(PhoneGuidance::CarPlay) && g.pick(1) == PhoneGuidance::CarPlay);
+        ok("not while Android Auto, the car's navigation or no one guides, nor while not known",
+           g.pick(2) == -1 && g.pick(0) == -1 && g.pick(-1) == -1 && g.pick(3) == -1);
         /* an update with only the distance: the list is kept */
         feed(&g, update(0, "250", 0, {}, 8));
         ok("an update with the distance alone keeps the list, the units, the state",
@@ -245,7 +245,8 @@ int main()
         ok("updateEventsOnRoute replaces the list", g.list(PhoneGuidance::AndroidAuto).size() == 1 &&
                                                         g.list(PhoneGuidance::AndroidAuto)[0].distance == "150 m");
         feed(&g, update(1, "300", 2, {}), 100, 30);
-        ok("provider not known: the one that spoke last", g.pick(-1) == PhoneGuidance::CarPlay && g.pick(2) == PhoneGuidance::AndroidAuto);
+        ok("both reporting: each followed only for its own provider",
+           g.pick(1) == PhoneGuidance::CarPlay && g.pick(2) == PhoneGuidance::AndroidAuto && g.pick(-1) == -1);
         Payload state;
         state.u32(0).u32(2);
         feed(&g, someip(9, state.b), 200, 40);

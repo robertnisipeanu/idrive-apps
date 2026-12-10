@@ -47,7 +47,7 @@ static long cb_maneuver(void *self, const void *s) { (void)self; (void)s; calls[
 static long cb_lane(void *self, const void *s) { (void)self; (void)s; calls[2]++; return 1; }
 static void dtor(void *self) { (void)self; }
 
-static const char ti_name[] = "N7carplay17IapSessionWrapper19RouteGuidanceEventsE";
+static const char ti_name[] = "N4test13RouteGuidanceE";
 static const void *const ti[2] = { NULL, ti_name };
 static void *const rg_vt[] = { NULL, (void *)ti, (void *)cb_update, (void *)cb_maneuver, (void *)cb_lane, (void *)dtor, (void *)dtor, NULL };
 
