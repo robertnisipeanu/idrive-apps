@@ -2,10 +2,10 @@
 
 ## Unreleased
 
-While the turn card is on and the navigation guides, the status line names
-the cluster setting that keeps the card without manoeuvres: the central
-display area set to Off or Assisted Driving View
-(`"turn_card_blocked":"off"` or `"assisted_driving_view"`).
+While the turn card is on, its map shows on the cluster and the navigation
+guides, the status line names the cluster setting that keeps the card
+without manoeuvres: the central display area set to Off or Assisted Driving
+View (`"turn_card_blocked":"off"` or `"assisted_driving_view"`).
 
 ## 0.15.2
 

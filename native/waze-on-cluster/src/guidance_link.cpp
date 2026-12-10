@@ -303,8 +303,10 @@ void GuidanceLink::on_nav_view(const std::shared_ptr<vsomeip::message> &msg)
     const vsomeip::byte_t *d = pl->get_data();
     const size_t n = pl->get_length();
     const int v = cluster_nav_view(d, n);
-    if (nav_view_.exchange(v) == v)
+    /* the first payload logged whatever it holds, then each change */
+    if (nav_view_.exchange(v) == v && nav_view_logged_)
         return;
+    nav_view_logged_ = true;
     log_info("guidance: the cluster's navigation view (statusConfigurationKombi5), %zu bytes: %s (%s)", n,
              hex(d, n < 16 ? n : 16).c_str(),
              v == kNavViewOff ? "Off" : v == kNavViewRoutePreview ? "Route preview" : v == kNavViewMap ? "Map view"

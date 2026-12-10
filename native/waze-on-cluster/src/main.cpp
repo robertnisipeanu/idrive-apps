@@ -507,8 +507,8 @@ int serve(Config cfg)
             active = live || control.owner_fd() >= 0 || fs.state != "idle" ||
                      (fs.hud_state != "off" && fs.hud_state != "idle");
             status = status_line(fs, card.name(),
-                                 turn_card_blocked(guided && card.mode() != TurnCardSetting::Off,
-                                                   guided ? guidance.guiding() : -1, guided ? guidance.nav_view() : -1));
+                                 turn_card_blocked(guided && card.mode() != TurnCardSetting::Off && feed.card_has_map(),
+                                                   guidance.guiding(), guidance.nav_view()));
             /* The frame rate changes the status every second; the log keeps
              * to its state, reason and target, so the app's last lines are not
              * all status. */

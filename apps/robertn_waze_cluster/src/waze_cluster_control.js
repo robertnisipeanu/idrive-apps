@@ -23,7 +23,7 @@
  *                    absent from a tool before the switch; guide_disabled 1: the cluster
  *                    renderer keeps BMW's turn box shown whatever the switch)
  *                   (turn_card_blocked "off"|"assisted_driving_view": only while the
- *                    turn card is on, the navigation guides and the cluster's
+ *                    turn card is on, its map shows on the cluster, the navigation guides and the cluster's
  *                    Central display area setting keeps its manoeuvres away)
  *                   {"ev":"log"}, {"ev":"slots"}   ignored here
  *
@@ -931,7 +931,6 @@ class WazeClusterControl extends EventEmitter {
         return t('Turn card: {0}', mode === null ? '\u2014' : names[mode]);
     }
 
-    /* The card follows the map on the cluster. */
     /* The line under the turn card's rows: the setting to change while one
      * keeps the card's manoeuvres away (the tool's turn_card_blocked, "off"
      * or "assisted_driving_view"); '' otherwise, and with a tool that does
@@ -942,6 +941,7 @@ class WazeClusterControl extends EventEmitter {
             ? t('Instrument cluster › Central display area: Map view or Route preview') : '';
     }
 
+    /* The card follows the map on the cluster. */
     canSetTurnCard() {
         return this.turnCard() !== null && this.clusterOn() !== false;
     }

@@ -222,8 +222,9 @@ The cluster's central display area (CAR › Settings › Displays › Instrument
 cluster) decides whether there is a route box to read: set to Off or
 Assisted Driving View, the navigation gives the card no manoeuvres. The
 tool reads that setting (KombiIF's statusConfigurationKombi5, event 0x8037,
-`src/cluster_nav_view.h`; the log has each value as it comes), and while the
-card is on and the navigation guides, the status line names it:
+`src/cluster_nav_view.h`; the log has the first payload and each change),
+and while the card is on, its map shows on the cluster and the navigation
+guides, the status line names it:
 `"turn_card_blocked":"off"` or `"assisted_driving_view"`. The view the
 cluster switches to by itself while driver assistance is active is not part
 of that setting, and the status line does not name it.

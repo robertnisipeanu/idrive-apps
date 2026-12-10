@@ -118,6 +118,9 @@ public:
 
     /* The cluster's feed while there is one, else null. */
     MapFeed *cluster() { return cluster_.get(); }
+    /* A map on the cluster for the turn card to go over: the cluster's feed,
+     * the phone's stream live and its picture shown. */
+    bool card_has_map() const { return cluster_ && live_ && !frozen_ && picture_ == Picture::Shown; }
     /* The HUD's feed while there is one, else null. */
     MapFeed *hud_feed() { return hud_.get(); }
 

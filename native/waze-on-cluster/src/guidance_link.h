@@ -36,8 +36,8 @@
  * minute, or once every 10 s when what the card shows changes, to check
  * their layout against a drive. From KombiIF it also reads the cluster's
  * navigation view, statusConfigurationKombi5 (event 0x8037 in the same
- * eventgroup, cluster_nav_view.h), logged with its bytes as it changes, for
- * main's status.
+ * eventgroup, cluster_nav_view.h), logged with its bytes (the first payload,
+ * then each change), for main's status.
  *
  * vsomeip is the unit's libvsomeip3.so.3, loaded at start(), which main
  * calls once the turn card is first on: the binary does not link it, so it
@@ -146,6 +146,7 @@ private:
     std::atomic<int> provider_{-1};
     std::atomic<int> guiding_{-1};
     std::atomic<int> nav_view_{-1};
+    bool nav_view_logged_ = false;   /* on_nav_view's own */
 };
 
 }  // namespace woc
