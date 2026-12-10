@@ -28,13 +28,16 @@
  * phone to another (ArrivalShown). The arrival time shows only as it checks
  * against the car's clock, KombiIF's statusShowTimeDate (0xB51B major 1,
  * instance 1, event 0x801E in eventgroup 1, which uid 5000's policy allows
- * as well; only that event is handled), plus the time left (arrival.h),
+ * as well), plus the time left (arrival.h),
  * once as each payload comes, its outcome kept until the next; the clock's
  * first payload is logged in hex, and each change of the check's outcome. The log has that event's length and its
  * first 26 bytes in hex, the ones the card reads, never the rest (the
  * destination's position and more): a change of them at most once a
  * minute, or once every 10 s when what the card shows changes, to check
- * their layout against a drive.
+ * their layout against a drive. From KombiIF it also reads the cluster's
+ * navigation view, statusConfigurationKombi5 (event 0x8037 in the same
+ * eventgroup, cluster_nav_view.h), logged with its bytes as it changes, for
+ * main's status.
  *
  * vsomeip is the unit's libvsomeip3.so.3, loaded at start(), which main
  * calls once the turn card is first on: the binary does not link it, so it
@@ -92,6 +95,12 @@ public:
     /* The navigation's guidingProvider: 0 none, 1 CarPlay, 2 Android Auto,
      * ...; -1 not known. Any thread. */
     int provider() const { return provider_.load(); }
+    /* Whether the navigation guides: 1, 0, -1 not known (guided_card.h).
+     * Any thread. */
+    int guiding() const { return guiding_.load(); }
+    /* The cluster's navigation view (cluster_nav_view.h), -1 not known.
+     * Any thread. */
+    int nav_view() const { return nav_view_.load(); }
 
 private:
     void wake();
@@ -102,6 +111,7 @@ private:
     void on_destination(const std::shared_ptr<vsomeip_v3::message> &msg);
     void on_kombi_availability(bool up);
     void on_clock(const std::shared_ptr<vsomeip_v3::message> &msg);
+    void on_nav_view(const std::shared_ptr<vsomeip_v3::message> &msg);
     /* Logs a change of the arrival time's check (arrival.h); under mutex_. */
     void note_check();
 
@@ -134,6 +144,8 @@ private:
     uint64_t notifications_ = 0;
     bool first_logged_ = false;
     std::atomic<int> provider_{-1};
+    std::atomic<int> guiding_{-1};
+    std::atomic<int> nav_view_{-1};
 };
 
 }  // namespace woc

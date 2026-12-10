@@ -218,6 +218,15 @@ segment. The log has the event's length and the 26 bytes the card reads, in
 hex (not the destination's position after them), and each change of the
 check's outcome. The tool loads the unit's libvsomeip3 at run time, once
 the card is on, so it starts on head-unit software without vsomeip 3 too.
+The cluster's central display area (CAR › Settings › Displays › Instrument
+cluster) decides whether there is a route box to read: set to Off or
+Assisted Driving View, the navigation gives the card no manoeuvres. The
+tool reads that setting (KombiIF's statusConfigurationKombi5, event 0x8037,
+`src/cluster_nav_view.h`; the log has each value as it comes), and while the
+card is on and the navigation guides, the status line names it:
+`"turn_card_blocked":"off"` or `"assisted_driving_view"`. The view the
+cluster switches to by itself while driver assistance is active is not part
+of that setting, and the status line does not name it.
 Without a saved choice the card is at the top over CarPlay's map and off
 over Android Auto's, which draws a turn card of its own: the map is the
 phone's whose guidance the navigation shows (guidingProvider), or while

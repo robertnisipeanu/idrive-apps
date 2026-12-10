@@ -146,6 +146,7 @@ class FakeRender extends LineServer {
         /* the HUD map kept shown over BMW's pop-ups (null: a tool without the field) */
         this.hudKeep = 0;
         this.turnCard = 'top';   /* as shipped; null: a tool without the turn card */
+        this.turnCardBlocked = null;   /* the cluster setting that keeps the card empty: 'off' or 'assisted_driving_view' */
         this._showTimer = null;
     }
 
@@ -174,6 +175,7 @@ class FakeRender extends LineServer {
         }
         /* turnCard null: a tool without the turn card */
         if (this.turnCard !== null && this.turnCard !== undefined) s.turn_card = this.turnCard;
+        if (this.turnCardBlocked) s.turn_card_blocked = this.turnCardBlocked;
         if (this.hide !== null) {
             s.hide_bmw_guidance = this.hide;
             s.guide_disabled = this.guideDisabled;

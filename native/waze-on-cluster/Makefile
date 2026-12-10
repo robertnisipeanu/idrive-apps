@@ -5,7 +5,8 @@
 #   make test                 host build + NAL, RTP, the SPS fields, the decoder
 #                             against a fake MSDK, receive queue and catch-up, stream health,
 #                             keyframe wait, the turn-box setting, the turn card and the
-#                             navigation's route box and arrival time it shows, the map's saved settings,
+#                             navigation's route box and arrival time it shows, the cluster's navigation
+#                             view that keeps the box empty, the map's saved settings,
 #                             the opt-in settings, aapd's input relay payloads, the map feed
 #                             against the shared renderer, the kit's tests, patcher,
 #                             the aapd locator on every build in AAPD_BIN and
@@ -74,6 +75,7 @@ CPP_TESTS = $(BUILD)/host/nal_reader_test $(BUILD)/host/rtp_h264_test $(BUILD)/h
 		$(BUILD)/host/alt_screen_test $(BUILD)/host/packet_queue_test \
 		$(BUILD)/host/stream_health_test $(BUILD)/host/source_crop_test \
 		$(BUILD)/host/map_rect_test $(BUILD)/host/guide_setting_test $(BUILD)/host/turn_card_test $(BUILD)/host/route_box_test \
+		$(BUILD)/host/cluster_nav_view_test \
 		$(BUILD)/host/arrival_test \
 		$(BUILD)/host/decoder_test \
 		$(BUILD)/host/map_state_test $(BUILD)/host/opt_in_test $(BUILD)/host/atlas_scale_test $(BUILD)/host/sps_info_test \
@@ -287,6 +289,10 @@ $(BUILD)/host/turn_card_preview: tools/turn_card_preview.cpp $(CARD_SRC) src/tur
 $(BUILD)/host/route_box_test: test/route_box_test.cpp src/route_box.cpp src/route_box.h src/guided_card.h src/turn_card.h
 	mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) -Isrc -o $@ test/route_box_test.cpp src/route_box.cpp
+
+$(BUILD)/host/cluster_nav_view_test: test/cluster_nav_view_test.cpp src/cluster_nav_view.h
+	mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) -Isrc -o $@ test/cluster_nav_view_test.cpp
 
 $(BUILD)/host/arrival_test: test/arrival_test.cpp src/arrival.h
 	mkdir -p $(@D)

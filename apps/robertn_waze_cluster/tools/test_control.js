@@ -108,6 +108,28 @@ test('explicit capture and early stop follow capture status without applying a p
     c.close();
 });
 
+test('the turn card\'s line: what to set in the car while the render names a cluster setting as the cause; none otherwise or from a render without it',
+    async (render) => {
+        const c = control();
+        c.open();
+        await until('render status', () => c.renderStatus);
+        assert.strictEqual(c.turnCardHint(), '', 'no cause: no line');
+        for (const cause of ['off', 'assisted_driving_view']) {
+            render.turnCardBlocked = cause;
+            render.announce(render.state, render.reason);
+            await until(cause, () => c.turnCardHint() === 'Instrument cluster \u203a Central display area: Map view or Route preview');
+        }
+        render.turnCardBlocked = 'something_newer';
+        render.announce(render.state, render.reason);
+        await until('a cause the app does not know', () => c.renderStatus.turn_card_blocked === 'something_newer');
+        assert.strictEqual(c.turnCardHint(), '');
+        render.turnCardBlocked = null;
+        render.announce(render.state, render.reason);
+        await until('cleared', () => c.renderStatus.turn_card_blocked === undefined);
+        assert.strictEqual(c.turnCardHint(), '');
+        c.close();
+    });
+
 test('connected, original: not patched', async (render, patch) => {
     const c = control();
     c.open();

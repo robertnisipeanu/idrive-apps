@@ -10,6 +10,7 @@
 #include <vsomeip/vsomeip.hpp>
 
 #include "arrival.h"
+#include "cluster_nav_view.h"
 #include "log.h"
 #include "route_box.h"
 
@@ -39,6 +40,7 @@ const vsomeip::service_t kKombi = 0xB51B;   /* KombiIF */
 const vsomeip::instance_t kKombiInstance = 0x0001;
 const vsomeip::major_version_t kKombiMajor = 1;
 const vsomeip::event_t kShowTimeDate = 0x801E;   /* statusShowTimeDate: the car's clock (arrival.h) */
+const vsomeip::event_t kKombi5 = 0x8037;   /* statusConfigurationKombi5: the cluster's navigation view (cluster_nav_view.h) */
 const vsomeip::eventgroup_t kKombiGroup = 0x0001;   /* every KombiIF field */
 const char kAppName[] = "woc-guidance";
 const char kVsomeipLib[] = "libvsomeip3.so.3";
@@ -181,6 +183,8 @@ bool GuidanceLink::start(std::string *err)
         vsomeip::ANY_MAJOR, vsomeip::ANY_MINOR);
     app_->register_message_handler(kKombi, kKombiInstance, kShowTimeDate,
                                    [this](const std::shared_ptr<vsomeip::message> &m) { on_clock(m); });
+    app_->register_message_handler(kKombi, kKombiInstance, kKombi5,
+                                   [this](const std::shared_ptr<vsomeip::message> &m) { on_nav_view(m); });
     app_->register_subscription_status_handler(
         kKombi, kKombiInstance, kKombiGroup, kShowTimeDate,
         [](const vsomeip::service_t, const vsomeip::instance_t, const vsomeip::eventgroup_t, const vsomeip::event_t,
@@ -215,6 +219,7 @@ void GuidanceLink::stop()
     if (kombi_subscribed) {
         app_->unsubscribe(kKombi, kKombiInstance, kKombiGroup);
         app_->release_event(kKombi, kKombiInstance, kShowTimeDate);
+        app_->release_event(kKombi, kKombiInstance, kKombi5);
     }
     if (subscribed) {
         app_->unsubscribe(kService, kInstance, kGroup);
@@ -265,6 +270,7 @@ void GuidanceLink::on_guide_availability(bool up)
             card_.set_state(-1);
             card_.set_provider(-1);
             provider_.store(-1);
+            guiding_.store(-1);
             arrival_.clear();
         }
     }
@@ -279,12 +285,31 @@ void GuidanceLink::on_kombi_availability(bool up)
         if (up == kombi_up_)
             return;
         kombi_up_ = up;
-        if (up)
+        if (up) {
             kombi_up_since_ = std::chrono::steady_clock::now();
-        else
+        } else {
             clock_.clear();   /* not known: the next payload shows no arrival time */
+            nav_view_.store(-1);
+        }
     }
     log_info("guidance: KombiIF (the car's clock) %s", up ? "offered" : "gone");
+}
+
+void GuidanceLink::on_nav_view(const std::shared_ptr<vsomeip::message> &msg)
+{
+    const std::shared_ptr<vsomeip::payload> pl = msg ? msg->get_payload() : nullptr;
+    if (!pl)
+        return;
+    const vsomeip::byte_t *d = pl->get_data();
+    const size_t n = pl->get_length();
+    const int v = cluster_nav_view(d, n);
+    if (nav_view_.exchange(v) == v)
+        return;
+    log_info("guidance: the cluster's navigation view (statusConfigurationKombi5), %zu bytes: %s (%s)", n,
+             hex(d, n < 16 ? n : 16).c_str(),
+             v == kNavViewOff ? "Off" : v == kNavViewRoutePreview ? "Route preview" : v == kNavViewMap ? "Map view"
+                                      : v == kNavViewAssisted ? "Assisted Driving View" : "not known");
+    wake();
 }
 
 void GuidanceLink::on_clock(const std::shared_ptr<vsomeip::message> &msg)
@@ -360,6 +385,7 @@ void GuidanceLink::on_guiding(const std::shared_ptr<vsomeip::message> &msg, bool
         else
             card_.set_state(v);
         now = card_.guiding();
+        guiding_.store(now);
         arrival_.guiding(was, now);
         if (provider) {
             arrival_.provider(before, v);
@@ -501,6 +527,8 @@ bool GuidanceLink::take(Maneuver *m)
     }
     if (kombi_subscribe) {
         app_->request_event(kKombi, kKombiInstance, kShowTimeDate, std::set<vsomeip::eventgroup_t>{kKombiGroup},
+                            vsomeip::event_type_e::ET_UNKNOWN, vsomeip::reliability_type_e::RT_UNKNOWN);
+        app_->request_event(kKombi, kKombiInstance, kKombi5, std::set<vsomeip::eventgroup_t>{kKombiGroup},
                             vsomeip::event_type_e::ET_UNKNOWN, vsomeip::reliability_type_e::RT_UNKNOWN);
         app_->subscribe(kKombi, kKombiInstance, kKombiGroup, kKombiMajor);
         log_info("guidance: asking for the car's clock, KombiIF offered %lld s ago", (long long)(kSettleMs / 1000));

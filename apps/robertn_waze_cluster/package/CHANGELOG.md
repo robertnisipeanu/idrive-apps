@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+While the cluster's central display area is set to Off or Assisted Driving
+View, a line under **Show an example** says what to set instead, as the
+turn card gets no manoeuvres then. Needs the waze-on-cluster released with
+it to show; with an older one there is no line.
+
 ## 0.7.0
 
 **Turn card** (At the top, the default, Below the arrow or Off) draws the

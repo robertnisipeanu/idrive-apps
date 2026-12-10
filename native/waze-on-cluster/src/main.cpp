@@ -39,6 +39,7 @@
 #include "control.h"
 #include "opt_in.h"
 #include "guide_setting.h"
+#include "cluster_nav_view.h"
 #include "guidance_link.h"
 #include "turn_card_setting.h"
 #include "head_unit.h"
@@ -71,7 +72,9 @@ namespace {
  * This version does not read it. */
 const char kUnreadLocalConf[] = "/var/opt/waze-on-cluster/waze-on-cluster.local.conf";
 
-std::string status_line(const FeedStatus &s, const char *turn_card)
+/* turn_card_blocked: why the turn card gets no manoeuvres
+ * (cluster_nav_view.h), "" when nothing keeps them away. */
+std::string status_line(const FeedStatus &s, const char *turn_card, const char *turn_card_blocked)
 {
     return "{\"ev\":\"status\",\"state\":" + json_escape(s.state) + ",\"target\":" + json_escape(s.target) +
            ",\"page\":" + json_escape(s.page) + ",\"reason\":" + json_escape(s.reason) +
@@ -85,6 +88,8 @@ std::string status_line(const FeedStatus &s, const char *turn_card)
            ",\"hud_x\":" + std::to_string(s.hud_offset_x) + ",\"hud_y\":" + std::to_string(s.hud_offset_y) +
            ",\"hud_keep_shown\":" + (s.hud_keep_shown ? "1" : "0") +
            ",\"turn_card\":" + json_escape(turn_card) +
+           /* only while a cluster setting keeps the card's manoeuvres away */
+           (*turn_card_blocked ? ",\"turn_card_blocked\":" + json_escape(turn_card_blocked) : std::string()) +
            /* only while hosted: otherwise the line is as it always was */
            (s.hosted ? ",\"hosted\":1" : "") + "}";
 }
@@ -501,7 +506,9 @@ int serve(Config cfg)
             const FeedStatus fs = feed.status(producer.decode_status(), producer.stream_reason());
             active = live || control.owner_fd() >= 0 || fs.state != "idle" ||
                      (fs.hud_state != "off" && fs.hud_state != "idle");
-            status = status_line(fs, card.name());
+            status = status_line(fs, card.name(),
+                                 turn_card_blocked(guided && card.mode() != TurnCardSetting::Off,
+                                                   guided ? guidance.guiding() : -1, guided ? guidance.nav_view() : -1));
             /* The frame rate changes the status every second; the log keeps
              * to its state, reason and target, so the app's last lines are not
              * all status. */
