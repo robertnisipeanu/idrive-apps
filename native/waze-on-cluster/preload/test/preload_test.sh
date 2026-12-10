@@ -159,6 +159,25 @@ grep -q 'guidance hook cinemo to' "$W/err" && ok "CarPlay: stderr names the hook
 out=$(grun "$W/pg" cinemo "$GUIDE" twice)
 [ "$(echo "$out" | grep '^open' | sed -n 2p)" = "open 59 update 2 maneuver 12 lane 2" ] && [ "$(echo "$out" | grep -c '^update ')" -eq 2 ] \
     && ok "CarPlay: a second session hooked as well, the vtable copies reused" || bad "second session: '$out'"
+export WOC_TEST_SESSION=other
+out=$(grun "$W/pg" cinemo "$GUIDE")
+unset WOC_TEST_SESSION
+[ "$out" = "open 59 update 1 maneuver 6 lane 1
+session stock guidance stock" ] && ok "CarPlay: a session whose class is not an ICinemoIAP, nothing hooked, nothing sent" || bad "other session: '$out' $(cat "$W/err")"
+out=$(grun "$W/pg" cinemo "$GUIDE" other)
+[ "$out" = "open 59 update 1 maneuver 6 lane 1
+session hooked guidance stock" ] && ok "CarPlay: a route guidance object whose class is not an ICinemoIAPRouteGuidance, not hooked, nothing sent" || bad "other guidance: '$out' $(cat "$W/err")"
+out=$(grun "$W/pg" cinemo "$GUIDE" bad)
+long=$(i=0; while [ $i -lt 127 ]; do printf '\303\251'; i=$((i + 1)); done)
+[ "$(echo "$out" | sed -n '/^bad /,$p')" = "bad update 14 maneuver 12
+maneuver 3 type 2 road Fim dist 120 exit -
+maneuver 4 type 2 road $long dist 120 exit -
+update state 1 dist 300 units 2 road Rua Atual list 3,4,5,6,7,8" ] \
+    && ok "CarPlay: unreadable structs, strings and lists, values out of range, too long a list and strings not UTF-8 sent nothing; carplay's callbacks still ran; the next good ones went out" \
+    || bad "bad structs: '$out' $(cat "$W/err")"
+with=$(grun "$W/pg" cinemo "$GUIDE" bench 2000 | grep '^bench')
+without=$(WOC_GUIDANCE_SOCKET=$SOCK "$GUIDE" bench 2000 | grep '^bench')
+echo "info: CarPlay callback, hooked: $with; stock: $without (ns)"
 out=$(WOC_GUIDANCE_SOCKET=$SOCK WOC_GUIDANCE_HOOK=cinemo LD_PRELOAD=$LIB "$GUIDE" 2>&1)
 [ "$out" = "open 59 update 1 maneuver 6 lane 1
 session stock guidance stock" ] && ok "CarPlay: no plan, nothing hooked, nothing sent" || bad "unarmed: '$out'"

@@ -194,8 +194,8 @@ patched in memory, `libwocpatch.so` passes on, in carplay, the iAP2 route
 guidance as the phone sends it (the current list of manoeuvres, each with
 its type, road, distance, side of the road and a roundabout's exit angle)
 and, in aapd, the list of events it sends the navigation (ProjectedModeGuiding
-0xFB35), each as one datagram to that socket (PATCH.md "The phone's
-guidance"). The card shows the first manoeuvre: CarPlay's with the distance
+0xFB35), each as one datagram to that socket, carplay's only once its
+values check (PATCH.md "The phone's guidance"). The card shows the first manoeuvre: CarPlay's with the distance
 to it as the phone shows it, Android Auto's with its event's distance; the
 whole list is kept. CarPlay's manoeuvre types are drawn as carplay converts
 them for the navigation: turns, slight and sharp turns, U-turns over the
@@ -209,8 +209,9 @@ phone says no route is set (CarPlay's routeGuidanceState no route or
 arrived, Android Auto's guidance state inactive); the log has each change of
 where the card's manoeuvre comes from.
 
-Otherwise (no hook reporting, the car's own navigation, a navigation app
-that sends CarPlay no route guidance) the card shows the BMW navigation's
+Otherwise (no hook reporting, among them a carplay whose session or route
+guidance the hook does not recognise, the car's own navigation, a
+navigation app that sends CarPlay no route guidance) the card shows the BMW navigation's
 next manoeuvre as the cluster's route
 box has it, CarPlay's guidance included (`guidance = 1`): the tool reads
 GuidanceEventList (SOME/IP 0xFB1B, event 0x8002) as uid 5000, the way the

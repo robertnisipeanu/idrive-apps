@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+CarPlay's guidance hook checks what it finds before it uses it: carplay's
+session and route guidance by the Cinemo interfaces they implement, and
+each message the phone sends by its values (within iAP2's ranges, lists
+within their limits, text in UTF-8). It reads carplay's memory in a way
+that cannot crash carplay. On a carplay build whose objects are not what
+it expects, carplay runs untouched and the turn card uses the navigation's
+route box; a message that does not check is not passed on.
+
 ## 0.16.0
 
 The turn card shows the phone's own next manoeuvre, from CarPlay's and

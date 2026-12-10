@@ -875,21 +875,49 @@ hook that finds anything it does not expect sends nothing
 
 - **carplay** makes its iAP2 session with the Cinemo SDK's
   `CinemoCreateIAP(ICinemoIAP **)`, bound by name, which the library
-  exports: it calls the SDK's, then points the session object at a copy of
-  its vtable whose `Open` (slot 5) is the library's. `Open`'s fourth
-  argument is carplay's configuration, whose pointer at 0x78 is carplay's
-  `ICinemoIAPRouteGuidance`; the library points that object at a copy of
-  its 5-slot vtable whose `RouteGuidanceUpdate` (slot 0) and
-  `RouteGuidanceManeuverInformation` (slot 1) are its own, then calls the
-  SDK's `Open`. `LaneGuidanceInformation` (slot 2) and the destructors stay
-  carplay's. Both objects' vtables are copied whole (every entry from slot 0
-  that points into a loaded program's code, the session's at most 256, the
-  route guidance's exactly 5) and only the objects' own vtable pointers are
-  written: the SDK's and carplay's vtables stay as they are. The struct
-  fields read are the ones carplay's own handlers read, at the same offsets
-  in carplay 22.28.3 and 23.12.3, each "sent" byte checked to read 0 or 1;
-  lists are read up to 64 entries (junction angles 16) and strings up to
-  255 bytes.
+  exports: it calls the SDK's and, when the session is what it expects,
+  points the session object at a copy of its vtable whose `Open` (slot 5)
+  is the library's. `Open`'s fourth argument is carplay's configuration,
+  whose pointer at 0x78 is carplay's route guidance; when that object is
+  what it expects, the library points it at a copy of its 5-slot vtable
+  whose `RouteGuidanceUpdate` (slot 0) and `RouteGuidanceManeuverInformation`
+  (slot 1) are its own, then calls the SDK's `Open`.
+  `LaneGuidanceInformation` (slot 2) and the destructors stay carplay's.
+  Both objects' vtables are copied whole (every entry from slot 0 that
+  points into a loaded program's code, the session's at most 256, the route
+  guidance's exactly 5) and only the objects' own vtable pointers are
+  written: the SDK's and carplay's vtables stay as they are.
+
+  Each object is identified at run time by its C++ RTTI, the way the aapd
+  hook identifies its own, each vtable once with the answer kept: the
+  session's class implements Cinemo's `ICinemoIAP` (a public base at offset
+  0, as the SDK's `CinemoIAP` has it, beside `NmeUnknown`), and slot 5 is a
+  function of the library that defines that class (the SDK exports no name
+  for `Open`); the route guidance's class implements Cinemo's
+  `ICinemoIAPRouteGuidance` (as carplay's
+  `IapSessionWrapper::RouteGuidanceEvents` does) and its vtable is that
+  interface's 5 slots. The interfaces are checked, not carplay's or the
+  SDK's class names, so any build with these objects is hooked and no list
+  of builds is kept. An object that does not check is left alone: carplay
+  runs as it ships and the card uses the route box.
+
+  Every read of the SDK's or carplay's memory (the configuration's pointer,
+  the vtables and typeinfo, the callbacks' structs, their strings and lists)
+  is a copy through a pipe of the library's own: `write` returns `EFAULT`
+  for an address that cannot be read, so a layout other than the expected
+  one is an error, not a crash. (The head unit's Linux 4.14 kernels are
+  built without `process_vm_readv`.) Each callback's struct is copied
+  once, up to the last field carplay's own handlers read (at the same
+  offsets in carplay 22.28.3 and 23.12.3), and read from the copy. A
+  message goes out only when it checks: each "sent" byte 0 or 1; each enum
+  that was sent within iAP2's range as the tool maps it
+  (`routeGuidanceState` 0–6, `maneuverState` 0–3, display units 0–4,
+  `maneuverType` 0–53, `drivingSide` and `junctionType` 0–1); the current
+  list at most 64 indices, each below `routeGuidanceManeuverCount` when the
+  update has it, and junction angles at most 16; each string valid UTF-8 in
+  its first 255 bytes (cut before a character that does not fit there).
+  One that does not check is not sent, and the next is looked at the same
+  way.
 - **aapd** sends Android Auto's guidance to the navigation through vsomeip,
   whose `vsomeip_v3::application_impl::send(std::shared_ptr<message>)`
   libvsomeip3 3.1.34 and 3.1.37 call through their vtable, bound by name;
@@ -903,7 +931,10 @@ hook that finds anything it does not expect sends nothing
   with its `get_data` and `get_length`. Another type is passed on untouched.
 
 Each costs one datagram per call of the phone's guidance (about 1 to 2 a
-second while guiding); every other vsomeip message in aapd, one comparison
+second while guiding); in carplay each call also makes about eight copies
+through the pipe, about 10 µs a call with the datagram on a desktop CPU
+(`make test-preload`'s programs; the datagram alone about 4 µs); every
+other vsomeip message in aapd, one comparison
 and one virtual call (about 10 ns on a desktop CPU, `make test-preload`'s
 programs). A crash of an armed start is boot recovery's as for the edits.
 
