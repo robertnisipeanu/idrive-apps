@@ -105,7 +105,7 @@ test-bin: $(CPP_TESTS)
 # set (077): every file they replace keeps the mode its service needs.
 NODE_TESTS = locate permissions file_mode mutation undo rollback_conf patch patchd_patch patchd_activate \
 	patchd_hud patchd_profile patchd_profile_write patchd_dlt patchd_reboot patchd_wifi wifi_band dlt_capture capture_host recovery recovery_watcher recovery_boot \
-	recovery_lock recmgr_list inmem journal_keep journal_keep_native logs collect_logs logs_fw units x86_flow aapd_conf aapd_locate aapd head_unit coding
+	recovery_lock recmgr_list inmem journal_keep journal_keep_native logs collect_logs logs_fw units x86_flow aapd_locate aapd head_unit coding
 NODE_RUNS = $(addprefix node-,$(NODE_TESTS)) $(addprefix node-rollback.,$(ROLLBACK_PART_IDS))
 
 test-node: $(DAEMONS_HOST)
@@ -338,9 +338,9 @@ daemons-target:
 			if readelf -lW $$f | grep -q INTERP || readelf -dW $$f | grep -q NEEDED; then echo "$$b: not static" >&2; exit 1; fi; \
 			mkdir -p /w/$(T); cp $$f /w/$(T)/$$b; echo "$(T)/$$b: static"; done'
 
-# The in-memory carplay patch (preload/wocpatch.c, PATCH.md "In memory"):
+# The in-memory carplay/aapd patch (preload/wocpatch.c, PATCH.md "In memory"):
 # C, no C++ runtime, libc and libdl only; exports only the open functions its
-# redirects take and the two its guidance hooks take.
+# redirects take, setsockopt, and the two its guidance hooks take.
 PRELOAD_FLAGS = -std=gnu99 -Os -msse4.2 -mpopcnt -mtune=intel -Wall -Wextra -Werror -fPIC -fvisibility=hidden -D_FORTIFY_SOURCE=2 -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables
 PRELOAD_LINK = -shared -Wl,-z,now -Wl,-z,relro -Wl,--no-undefined -Wl,--gc-sections
 # dlsym (the redirects' next open functions) is in libdl on glibc 2.27

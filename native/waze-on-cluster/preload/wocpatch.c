@@ -60,11 +60,14 @@
  * Once the plan is applied, and only then, the library also passes the
  * phone's route guidance to waze-on-cluster ("The phone's guidance" below),
  * when the env names its socket (WOC_GUIDANCE_SOCKET) and which hook this
- * program takes (WOC_GUIDANCE_HOOK: "cinemo" in carplay, "someip" in aapd).
+ * program takes (WOC_GUIDANCE_HOOK: "cinemo" in carplay, "someip" in aapd),
+ * and for aapd skips small SO_RCVBUF calls (<= 16 KB) on TCP sockets so
+ * libNmeAndroidAuto's hardcoded 16 KB receive buffer does not disable
+ * Linux's TCP receive-buffer autotuning.
  *
  * Built with the unit's toolchain (gcc 7.5, glibc 2.27). Exports the open
- * functions above, CinemoCreateIAP and vsomeip_v3::application_impl::send,
- * and nothing else.
+ * functions above, setsockopt, CinemoCreateIAP and
+ * vsomeip_v3::application_impl::send, and nothing else.
  */
 #define _GNU_SOURCE
 #include <dirent.h>
@@ -123,6 +126,10 @@ struct plan {
  * is applied; read by the open functions of every thread. */
 static struct redirect active[REDIRECTS_MAX];
 static int nactive;
+
+/* Set once by the constructor for an applied aapd plan: skips small
+ * SO_RCVBUF calls on TCP sockets so kernel receive autotuning stays on. */
+static int tcp_rcvbuf_autotune;
 
 struct image {
     uintptr_t base;
@@ -580,10 +587,37 @@ static void *next(void **slot, const char *name) {
 #define DEFINE(kind, fn, sym) kind(fn, sym)
 INTERPOSERS(DEFINE)
 
+/* Keeps Linux's TCP receive-buffer autotuning enabled on aapd's projection
+ * socket: libNmeAndroidAuto calls setsockopt(SO_RCVBUF, 16384) after accept(),
+ * locking the buffer to 32 KB (~16 KB window) and disabling autotuning. */
+#define AA_RCVBUF_SKIP_MAX 16384
+static void *real_setsockopt;
+static int is_inet_stream(int fd) {
+    int saved = errno, stype = 0;
+    socklen_t slen = sizeof stype;
+    struct sockaddr_storage sa;
+    socklen_t salen = sizeof sa;
+    int ok = getsockopt(fd, SOL_SOCKET, SO_TYPE, &stype, &slen) == 0 && stype == SOCK_STREAM &&
+             getsockname(fd, (struct sockaddr *)&sa, &salen) == 0 &&
+             (sa.ss_family == AF_INET || sa.ss_family == AF_INET6);
+    errno = saved;
+    return ok;
+}
+EXPORT int woc_setsockopt(int fd, int level, int optname, const void *optval, socklen_t optlen) __asm__("setsockopt");
+int woc_setsockopt(int fd, int level, int optname, const void *optval, socklen_t optlen) {
+    if (__atomic_load_n(&tcp_rcvbuf_autotune, __ATOMIC_ACQUIRE) &&
+        level == SOL_SOCKET && optname == SO_RCVBUF && optval && optlen == sizeof(int)) {
+        int req = 0;
+        memcpy(&req, optval, sizeof req);
+        if (req > 0 && req <= AA_RCVBUF_SKIP_MAX && is_inet_stream(fd)) return 0;
+    }
+    return ((int (*)(int, int, int, const void *, socklen_t))next(&real_setsockopt, "setsockopt"))(fd, level, optname, optval, optlen);
+}
+
 /* Every one of them looked up now, so no call after this one looks one up
  * (dlsym is not safe in a signal handler or a child of fork). */
 #define RESOLVE(kind, fn, sym) next(&real_##fn, sym);
-static void resolve_all(void) { INTERPOSERS(RESOLVE) }
+static void resolve_all(void) { INTERPOSERS(RESOLVE) next(&real_setsockopt, "setsockopt"); }
 
 /* ---- the phone's guidance ----------------------------------------------- *
  *
@@ -1258,6 +1292,11 @@ __attribute__((constructor)) static void wocpatch_init(void) {
         } else {
             memcpy(active, s->plan.redirects, sizeof active);
             __atomic_store_n(&nactive, s->plan.nr, __ATOMIC_RELEASE);
+            const char *hook = getenv("WOC_GUIDANCE_HOOK");
+            int is_aapd = hook && strcmp(hook, "someip") == 0;
+            for (int i = 0; !is_aapd && i < s->plan.nr; i++)
+                if (strcmp(s->plan.redirects[i].from, "/etc/aapd.conf") == 0) is_aapd = 1;
+            if (is_aapd) __atomic_store_n(&tcp_rcvbuf_autotune, 1, __ATOMIC_RELEASE);
             report(s, 1);
             applied = 1;
             guidance_init();

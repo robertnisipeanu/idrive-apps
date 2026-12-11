@@ -212,11 +212,44 @@ out=$(grun "$W/ps" cinemo "$SOMEIP")
 out=$(WOC_GUIDANCE_SOCKET=$SOCK WOC_GUIDANCE_HOOK=someip LD_PRELOAD=$LIB "$SOMEIP" 2>&1)
 [ "$(echo "$out" | grep -c '^someip')" -eq 0 ] && [ "$(echo "$out" | grep -c '^sent')" -eq 4 ] && ok "aapd: no plan, nothing passed on" || bad "someip unarmed: '$out'"
 
+# TCP receive-buffer autotuning for aapd: skips SO_RCVBUF <= 16384 on TCP
+# sockets once an aapd plan (WOC_GUIDANCE_HOOK=someip or /etc/aapd.conf
+# redirect) is applied; larger TCP sizes, UDP sockets, carplay and unarmed
+# runs pass through unchanged.
+out=$(WOC_GUIDANCE_HOOK=someip run "$W/p1" sock)
+[ "$out" = "patched message 2a
+tcp16 kept
+tcp32 set
+udp16 set" ] && ok "aapd (someip): TCP SO_RCVBUF 16384 skipped; 32768 and UDP passed through" || bad "aapd sock (someip): '$out' $(cat "$W/err")"
+plan "$W/p14" "$id" "$astock" "redirect /etc/aapd.conf $W/to"
+out=$(run "$W/p14" sock)
+[ "$out" = "patched message 2a
+tcp16 kept
+tcp32 set
+udp16 set" ] && ok "aapd (redirect /etc/aapd.conf): TCP SO_RCVBUF 16384 skipped" || bad "aapd sock (redirect): '$out' $(cat "$W/err")"
+out=$(WOC_GUIDANCE_HOOK=cinemo run "$W/p1" sock)
+[ "$out" = "patched message 2a
+tcp16 set
+tcp32 set
+udp16 set" ] && ok "carplay (cinemo): SO_RCVBUF passed through unchanged" || bad "carplay sock: '$out' $(cat "$W/err")"
+out=$(WOC_GUIDANCE_HOOK=someip run "$W/p3" sock)
+[ "$out" = "$stock
+tcp16 set
+tcp32 set
+udp16 set" ] && ok "aapd plan not applied: SO_RCVBUF passed through unchanged" || bad "unapplied sock: '$out' $(cat "$W/err")"
+out=$(LD_PRELOAD=$LIB "$BIN" sock 2>/dev/null)
+[ "$out" = "$stock
+tcp16 set
+tcp32 set
+udp16 set" ] && ok "unarmed: SO_RCVBUF passed through unchanged" || bad "unarmed sock: '$out'"
+
 # Only the linker's own symbols (_init, _fini, the section bounds), the
-# open functions the redirects take and the two the guidance hooks take.
+# open functions the redirects take, setsockopt, and the two the guidance hooks take.
 OPENS='open|open64|openat|openat64|__open_2|__open64_2|__openat_2|__openat64_2|fopen|fopen64|freopen|freopen64'
+SOCKS='setsockopt'
 HOOKS='CinemoCreateIAP|_ZN10vsomeip_v316application_impl4sendESt10shared_ptrINS_7messageEE'
-nm -D --defined-only "$LIB" | grep -v -E " (__bss_start|_edata|_end|_init|_fini|$OPENS|$HOOKS)\$" | grep -q . && bad "exports: $(nm -D --defined-only "$LIB")" || ok "exports the open functions and the hooks only"
+nm -D --defined-only "$LIB" | grep -v -E " (__bss_start|_edata|_end|_init|_fini|$OPENS|$SOCKS|$HOOKS)\$" | grep -q . && bad "exports: $(nm -D --defined-only "$LIB")" || ok "exports the open functions, setsockopt and the hooks only"
 [ "$(nm -D --defined-only "$LIB" | grep -c -E " T ($HOOKS)\$")" -eq 2 ] && ok "exports both hooks" || bad "hooks: $(nm -D --defined-only "$LIB")"
+[ "$(nm -D --defined-only "$LIB" | grep -c -E " T ($SOCKS)\$")" -eq 1 ] && ok "exports setsockopt" || bad "setsockopt: $(nm -D --defined-only "$LIB")"
 [ "$(nm -D --defined-only "$LIB" | grep -c -E " T ($OPENS)\$")" -eq 12 ] && ok "exports each open function" || bad "open functions: $(nm -D --defined-only "$LIB")"
 [ $fails -eq 0 ] && echo "preload_test: all passed" || { echo "preload_test: $fails failed"; exit 1; }

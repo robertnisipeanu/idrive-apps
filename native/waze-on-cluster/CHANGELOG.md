@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-Android Auto's 5 GHz TCP receive buffer (`TCP_BUFFER_5_GHZ` in `/run/aapd.conf`) is raised from the stock 16 KB to 256 KB when the head unit's `aapd.conf` sets it lower, reducing video frame drops and panning stutter when the cluster map shares the connection with the main display and audio.
+Android Auto's projection TCP socket keeps Linux's receive-buffer autotuning enabled instead of being locked to 16 KB by `libNmeAndroidAuto.so`, reducing video frame drops and panning ramp-up stutter when the cluster map shares the connection with the main display and audio.
 
 ## 0.16.1
 

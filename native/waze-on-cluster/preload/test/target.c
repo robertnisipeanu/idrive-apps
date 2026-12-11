@@ -9,7 +9,10 @@
  *                 "<message> <answer()>", then the first line of <file>
  *                 as fopen, open and openat each read it (and errno when a
  *                 successful open left one), and whether an
- *                 open of it for writing names <file> itself */
+ *                 open of it for writing names <file> itself
+ *   target sock   "<message> <answer()>", then whether setsockopt(SO_RCVBUF)
+ *                 of 16384 and 32768 on a TCP socket and 16384 on a UDP
+ *                 socket kept or changed the socket's receive buffer */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -17,6 +20,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 const char message[16] __attribute__((aligned(16))) = "stock message!!";
@@ -62,6 +66,22 @@ static void read_all(const char *file) {
     if (fd >= 0) close(fd);
 }
 
+static void sock_check(const char *tag, int type, int val) {
+    int fd = socket(AF_INET, type, 0);
+    int before = -1, after = -1;
+    socklen_t len = sizeof before;
+    if (fd >= 0) {
+        getsockopt(fd, SOL_SOCKET, SO_RCVBUF, &before, &len);
+        int r = setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &val, sizeof val);
+        len = sizeof after;
+        getsockopt(fd, SOL_SOCKET, SO_RCVBUF, &after, &len);
+        close(fd);
+        printf("%s %s\n", tag, r != 0 ? "err" : after == before ? "kept" : "set");
+    } else {
+        printf("%s nosock\n", tag);
+    }
+}
+
 int main(int argc, char **argv) {
     ElfW(Addr) base = 0;
     dl_iterate_phdr(base_of, &base);
@@ -74,6 +94,11 @@ int main(int argc, char **argv) {
     }
     printf("%s %x\n", message, answer());
     if (argc > 2 && strcmp(argv[1], "read") == 0) read_all(argv[2]);
+    if (argc > 1 && strcmp(argv[1], "sock") == 0) {
+        sock_check("tcp16", SOCK_STREAM, 16384);
+        sock_check("tcp32", SOCK_STREAM, 32768);
+        sock_check("udp16", SOCK_DGRAM, 16384);
+    }
     fflush(stdout);
     if (argc == 1) return system("echo child");
     return 0;

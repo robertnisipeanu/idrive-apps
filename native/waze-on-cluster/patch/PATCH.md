@@ -812,8 +812,8 @@ for the file it turned off, and the next install plans another build
 again, on trial.
 
 **The library.** `libwocpatch.so` (C, libc and libdl only, exporting only
-the open functions its redirects take and the two its guidance hooks take,
-below) runs as
+the open functions its redirects take, `setsockopt`, and the two its guidance
+hooks take, below) runs as
 a constructor of a preloaded library, after the libraries' own
 constructors and before carplay's: its static initialisers (Edit 5's site
 is one) and `main` have not run. It reads the plan and applies every edit
@@ -872,6 +872,17 @@ same arguments, returning its result; nothing is changed on the way, and a
 hook that finds anything it does not expect sends nothing
 (`preload/wocpatch.c`, "The phone's guidance"; the datagrams:
 `src/guidance_hook.h`).
+
+**Android Auto TCP receive buffer.** Once an `aapd` plan is applied (redirecting
+`/etc/aapd.conf` or armed with `WOC_GUIDANCE_HOOK=someip`), `libwocpatch.so`'s
+`setsockopt` interposer skips `SO_RCVBUF` calls of 16 KB or less (`<= 16384`)
+on `AF_INET`/`AF_INET6` `SOCK_STREAM` sockets and returns `0`. On iDrive 7,
+`libNmeAndroidAuto.so` ignores `TCP_BUFFER_5_GHZ` in `aapd.conf` and calls
+`setsockopt(SO_RCVBUF, 16384)` after `accept()`, locking the buffer to 32 KB
+(~16 KB advertised window) and disabling Linux's receive-buffer autotuning once
+the cluster stream shares the TCP connection. Skipping that call keeps kernel
+autotuning enabled; larger `SO_RCVBUF` values, non-TCP sockets, `carplay`, and
+unapplied or child processes pass through unchanged.
 
 - **carplay** makes its iAP2 session with the Cinemo SDK's
   `CinemoCreateIAP(ICinemoIAP **)`, bound by name, which the library
@@ -1539,10 +1550,6 @@ original is unknown. The edit:
 - the density chosen (150–400 dpi in steps of 10, 180 by default; kept in
   `/var/opt/waze-on-cluster/aa-density`). A lower one makes the phone take
   the screen for a larger one: more map, smaller text.
-- `TCP_BUFFER_5_GHZ` raised to `256` (256 KB) when the file sets it lower
-  (stock is `16`, which caps TCP throughput once the cluster stream shares
-  the 5 GHz connection with the main display and audio). Files without
-  `TCP_BUFFER_5_GHZ`, or already at `256` or higher, are left untouched there.
 
 The decoder crops the picture to the UI (`src_crop = 1280x720:0,0,1280,564`
 in `waze-on-cluster.conf`, which applies to a 1280x720 sequence only; CarPlay's
@@ -1584,7 +1591,7 @@ build (the same size and build-id, or at most 88 bytes apart without one):
 the edits' bytes only when the locator reads it and the pristine backup as
 the same build at the same sites, else the whole backup.
 aapd.conf is restored whole over a file that differs from the backup only in
-numbers inside `KOMBI_DISPLAY` and `TCP_BUFFER_5_GHZ`, whatever geometry wrote them. Each file is
+numbers inside `KOMBI_DISPLAY`, whatever geometry wrote them. Each file is
 restored on its own: one whose backup is not trusted, or that is another
 build (a firmware update; `--force` writes over that), is left as it is.
 Without a backup to trust, an aapd `SHIPPED` knows is rebuilt from its own
