@@ -2,10 +2,10 @@
 
 ## Unreleased
 
-On iDrive 7, the head unit sizes the receive buffer of Android Auto's
-connection to the phone to the traffic it carries, for fewer dropped
-frames and less stutter while the map pans. It takes effect when Android
-Auto next starts.
+On iDrive 7, Android Auto's connection to the phone lets its receive
+buffer grow with the traffic, so the main and cluster map video and the
+audio keep up while the map pans. It takes effect the next time Android
+Auto starts.
 
 ## 0.16.3
 

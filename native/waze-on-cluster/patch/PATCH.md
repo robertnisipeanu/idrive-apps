@@ -1242,11 +1242,11 @@ through `NmeSockBase::SetRecvBuffer` in libNmeBaseClasses
 reach the socket. On the head unit's kernel that fixes the buffer at 32 KB,
 about 16 KB of window (about 2.9 Mbit/s at 45 ms of round trip), and turns
 the kernel's receive-buffer autotuning off for the connection, which
-carries the video of both screens and the audio, in every session. Once
-aapd's plan is applied (a plan that redirects `/etc/aapd.conf`), the
-library exports `setsockopt` for this: the built-in 16 KB call after
-accept is skipped (it returns 0, and the connection keeps autotuning, up
-to `tcp_rmem`'s 6 MB); the phone's own setting passes. A size the phone
+carries the phone's video and audio. The library exports `setsockopt`;
+once aapd's plan is applied (a plan that redirects `/etc/aapd.conf`), the
+built-in 16 KB call after accept is skipped (it returns 0, and the
+connection keeps autotuning, up to `tcp_rmem`'s 6 MB); the phone's own
+setting passes. A size the phone
 sends later (its connection configuration, which the library sets on the
 same socket the same way) reaches the socket whatever it is, 16384
 included.

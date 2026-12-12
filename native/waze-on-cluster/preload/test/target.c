@@ -95,7 +95,6 @@ static void rcvbuf(const char *what, int val) {
     printf("%s %d %s\n", what, val, got);
 }
 
-/* fd as FD, the fd it came as closed. */
 static void at_fd(int fd) {
     if (fd < 0) { perror("socket"); exit(1); }
     if (dup2(fd, FD) != FD) { perror("dup2"); exit(1); }

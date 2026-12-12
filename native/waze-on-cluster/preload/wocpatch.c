@@ -594,8 +594,8 @@ INTERPOSERS(DEFINE)
  * build iDrive 7 ships (build-id 523deb44...); 65536 or more in the newer
  * build 945c30d1... On the head unit's kernel 16384 fixes the buffer at
  * 32 KB (about 16 KB of window) and turns the kernel's receive-buffer
- * autotuning off for the connection, which carries every video stream and
- * the audio. The phone may send a size of its own later (its connection
+ * autotuning off for the connection, which carries the phone's video and
+ * audio. The phone may send a size of its own later (its connection
  * configuration), which the library sets on the same socket the same way.
  *
  * In aapd, once its plan is applied, the first SO_RCVBUF call of exactly
@@ -605,10 +605,7 @@ INTERPOSERS(DEFINE)
  * each socket. A socket is known by its inode (sockfs numbers each new
  * socket afresh), kept per fd, so a new connection on a reused fd counts
  * as new. An unrelated TCP socket whose first SO_RCVBUF is exactly 16384
- * keeps autotuning too. Listening, unconnected, UDP and AF_UNIX sockets,
- * other options and an fd of RCVBUF_FDS or more pass and leave the table
- * as it is; a socket whose inode cannot be read passes, and its next call
- * passes too. errno is kept on every path. */
+ * keeps autotuning too. */
 #define RCVBUF_STOCK 16384
 /* aapd's hard RLIMIT_NOFILE on the unit: no fd it can open is beyond it.
  * Untouched pages of the table take no memory. */
@@ -641,9 +638,11 @@ int woc_setsockopt(int fd, int level, int name, const void *val, socklen_t len) 
         ino_t ino = connected_tcp(fd);
         if (ino) {
             ino_t prev = __atomic_exchange_n(&rcvbuf_seen[fd], ino, __ATOMIC_ACQ_REL);
-            int size;
-            memcpy(&size, val, sizeof size);
-            skip = size == RCVBUF_STOCK && ino != INO_UNKNOWN && prev != ino && prev != INO_UNKNOWN;
+            if (ino != INO_UNKNOWN && prev != ino && prev != INO_UNKNOWN) {
+                int size;
+                memcpy(&size, val, sizeof size);
+                skip = size == RCVBUF_STOCK;
+            }
         }
         errno = saved;
         if (skip) return 0;
