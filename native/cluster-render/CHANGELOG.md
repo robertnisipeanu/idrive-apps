@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+On iDrive 8, widgets that opt in can remember the last selection for each
+cluster layout and request it again at startup or when the layout changes.
+
 ## 0.9.4
 
 On iDrive 7, the cluster map no longer stays black after a head-unit restart: when BMW's navigation map fails to load into the map area, which makes the cluster hide that area, the map is mapped again and shows.
