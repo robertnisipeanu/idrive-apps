@@ -24,8 +24,10 @@ the cluster map's stream, the car's Wi-Fi or the head unit's CPU:
   retransmissions, with their times.
 
 The head unit's log daemon (DLT) takes a reader only while its tracing is
-on, so the patch service keeps tracing on, at the INFO level, while it runs
-and puts both back as it stops; it reads the log bus all the time.
+on, so while a wireless CarPlay or Android Auto session runs the patch
+service keeps tracing on and raises only CarPlay's and Android Auto's
+Cinemo log contexts to INFO; every other app logs as it does. Both go back
+when the session ends.
 
 ## 0.16.3
 

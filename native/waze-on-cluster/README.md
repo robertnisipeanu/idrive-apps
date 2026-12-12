@@ -466,13 +466,20 @@ sources are left out.
   Android Auto's connections use, the CarPlay Wi-Fi band and frequency
   patchd reads, the map's state, host and HUD, and each source that cannot
   be read, with why. Processes are looked for every 10 s.
-- patchd keeps the DLT daemon's tracing on, at the INFO level, while it
-  runs (the daemon takes a reader only then), and puts both back as it
-  stops. Of every DLT line, Cinemo's CarPlay receiver's and its audio
+- While a wireless CarPlay or Android Auto session runs (carplay or aapd
+  holds a connection to the phone while a P2P interface is up), patchd
+  keeps the DLT daemon's tracing on, which the daemon needs to take a
+  reader, and raises to INFO only the contexts of CarPlay's and Android
+  Auto's apps that carry Cinemo's lines (found by their descriptions); the
+  default log level and every other context stay as they are. When the
+  session ends, or patchd stops, the contexts and the tracing mode go back
+  as they were. Of the DLT lines, Cinemo's CarPlay receiver's and its audio
   output's lines about glitches, underruns, lost, late and concealed
   packets and retransmissions, which Android Auto's player shares, are kept
   in RAM (the newest 600) and go to Save logs as `audio` in
   `patchd-logs.json`, with the daemon's time and the message's timestamp.
+  Tracing on writes nothing to the eMMC: the head unit's `dlt.conf` sets
+  no offline trace or log storage.
 - **Save logs** keeps at most 5 archives in `/var/opt/waze-on-cluster/saved`.
   The Logs page serves them to a phone on the car's Wi-Fi hotspot, at the
   address it shows, while the page is open and for 15 minutes after a save.

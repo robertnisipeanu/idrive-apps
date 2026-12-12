@@ -20,8 +20,8 @@
  * statistics (patch_report.js), and REPORT_AFTER_MS after its start it
  * reads both at the lowest priority, so every start reports. Capture
  * commands go to the DLT capture service on its own socket, and so does the
- * follow that keeps DLT tracing ON for dlt-receive while the service runs
- * (startDlt); reading logs changes nothing. Started with --dlt-capture (its unit),
+ * follow that keeps DLT tracing ON for dlt-receive while a wireless CarPlay
+ * or Android Auto session runs (followSync); reading logs changes nothing. Started with --dlt-capture (its unit),
  * the daemon runs that service too (dlt_capture.js host, captureCheck): a
  * failure of it restarts the service, never the daemon, and its lines are
  * kept apart from the daemon's own log. It also reads which Wi-Fi band wireless CarPlay
@@ -1525,7 +1525,7 @@ var DLT_RETRY_MS = parseInt(process.env.WOC_DLT_RETRY_MS, 10) || 5000;
 var DLT_RETRY_MAX_MS = parseInt(process.env.WOC_DLT_RETRY_MAX_MS, 10) || 60000;
 var DLT_TAIL = 1024;
 var DLT_FAIL_LOG_AFTER = 3;
-var dlt = { state: 'starting', runs: 0, failed_runs: 0, run: null, last_exit: null };
+var dlt = { state: 'idle', runs: 0, failed_runs: 0, run: null, last_exit: null };
 var dltEverReceived = false;
 var dltRetryTimer = null;      /* the pending dlt-receive restart */
 var dltProc = null;            /* the running dlt-receive child */
@@ -1638,8 +1638,10 @@ function followDlt() {
         if (dltProc === j) dltProc = null;
         dltEnded(run, code, signal);
         if (quitting) { dlt.state = 'stopped'; return; }
+        if (!dltWanted()) { dlt.state = 'idle'; return; }
         dlt.state = 'retrying';
-        dltRetryTimer = setTimeout(function () { dltRetryTimer = null; startDlt(); }, dltRetryDelay());
+        dltRetryTimer = setTimeout(function () { dltRetryTimer = null; if (dltWanted()) followDlt(); else dlt.state = 'idle'; },
+            dltRetryDelay());
     });
     j.on('error', function (e) {
         run.error = e.message;
@@ -1665,6 +1667,7 @@ function captureCommand(command, cb) {
         socket.destroy();
         var state = err ? { state: 'unavailable', error: err.message } : result;
         if (sent >= captureChanged) captureMayBeOpen = !!err || state.state === 'opening' || state.state === 'open';
+        captureWindow = !err && (state.state === 'opening' || state.state === 'open');
         if (state.state === 'open' || state.follow === 'open') dltRetryNow();
         cb(state);
     }
@@ -1679,17 +1682,45 @@ function captureCommand(command, cb) {
         try { finish(null, JSON.parse(buf.slice(0, i))); } catch (err) { finish(err); }
     });
 }
+/* dlt-receive started now, when it is not running: the DLT daemon has a
+ * listener while tracing is ON, in a capture window or the follow. */
 function dltRetryNow() {
-    if (!dltRetryTimer || quitting) return;
-    clearTimeout(dltRetryTimer);
+    if (quitting || dltProc) return;
+    if (dltRetryTimer) clearTimeout(dltRetryTimer);
     dltRetryTimer = null;
     followDlt();
 }
-/* dlt-receive's start: the DLT daemon listens only while tracing is ON (its
- * default, BUFFER, has no listener), so each start first asks the capture
- * service for its follow (dlt_capture.js), and starts once it answers. */
-function startDlt() {
-    captureCommand('follow', function () { if (!quitting && !dltProc && !dltRetryTimer) followDlt(); });
+
+/* The DLT follow: tracing ON, with CarPlay's and Android Auto's Cinemo
+ * contexts at INFO (dlt_capture.js), only while a wireless CarPlay or
+ * Android Auto session runs (projection.js), so the daemon has a listener
+ * for dlt-receive then; the default log level and every other context stay
+ * as they are. Every FOLLOW_MS the session is read again and the capture
+ * service asked for the follow while one runs, or to end it once none does.
+ * dlt-receive runs while a session or a capture window wants it (dltWanted)
+ * and is not started again otherwise. Each change of the follow goes to the
+ * log. */
+var FOLLOW_MS = parseInt(process.env.WOC_FOLLOW_MS, 10) || 5000;
+var projection = null;
+var captureWindow = false;   /* a capture window is opening or open */
+var followState = 'off';     /* the follow as the capture service last said */
+function dltWanted() { return !quitting && (captureWindow || !!(projection && projection.current())); }
+function noteFollow(st) {
+    var now = st.follow || st.state;
+    if (now === followState) return;
+    followState = now;
+    log('DLT follow: ' + now + (st.contexts && now === 'open' ? '; Cinemo contexts ' + st.contexts : '') +
+        (st.error && now !== 'open' && now !== 'off' ? ' (' + st.error + ')' : ''));
+}
+function followSync() {
+    if (quitting) return;
+    var session = projection.poll(Date.now());
+    if (session) {
+        captureCommand('follow', function (st) {
+            noteFollow(st);
+            if (!dltProc && !dltRetryTimer && !quitting) followDlt();
+        });
+    } else if (followState === 'open' || followState === 'opening') captureCommand('unfollow', noteFollow);
 }
 
 /* The capture service (dlt_capture.js) runs in this daemon when its unit
@@ -3028,7 +3059,9 @@ function main() {
         log('patchd listening on ' + SOCK);
         listenLogs();
         followCarplayJournal();
-        startDlt();
+        projection = new (require('./projection.js').Watch)({ proc: process.env.WOC_PROJECTION_PROC || '/proc' });
+        followSync();
+        setInterval(followSync, FOLLOW_MS);
         wifi = wifiBand.start(log, function () { if (clients.length) status(); }, dir);
         setTimeout(function () { readState(function () { readAaState(function () {}, false, true); }, false, true); }, REPORT_AFTER_MS);
         /* The capture's state each second while a client is connected or a

@@ -40,6 +40,38 @@ function records(files) {
     fs.readdirSync(dir).filter(function (n) { return /\.idlt$/.test(n); }).forEach(function (n) { fs.unlinkSync(path.join(dir, n)); });
     Object.keys(files).forEach(function (n) { fs.writeFileSync(path.join(dir, n), files[n].join('\n') + '\n'); });
 }
+/* The daemon's apps and contexts (get_log_info, set_log_level): CarPlay's
+ * and Android Auto's Cinemo contexts, others of theirs, and another app's
+ * Cinemo context. */
+var APPS;
+function apps() {
+    APPS = [
+        { apid: 'ACP', desc: 'Apple CarPlay', contexts: [{ ctid: 'CCIN', level: -1, desc: 'Cinemo Common' },
+            { ctid: 'CCLG', level: 2, desc: 'Cinemo Internal Log' }, { ctid: 'MAIN', level: -1, desc: 'Apple CarPlay' }] },
+        { apid: 'AAPD', desc: 'Android Auto Projected Daemon', contexts: [{ ctid: 'CILG', level: -1, desc: 'Cinemo Internal Log' },
+            { ctid: 'CIEV', level: 5, desc: 'Cinemo Events' }, { ctid: 'ACH', level: -1, desc: 'Audio Control Handler' }] },
+        { apid: 'DEVM', desc: 'Device Manager|Connectivity', contexts: [{ ctid: 'CINB', level: 1, desc: 'Cinemo Backend Context' }] }
+    ];
+}
+apps();
+function logInfoReply() {
+    var parts = [Buffer.from([7]), u16(APPS.length)];
+    function u16(n) { var b = Buffer.alloc(2); b.writeUInt16LE(n, 0); return b; }
+    function id(t) { var b = Buffer.alloc(4); b.write(t, 0, 'latin1'); return b; }
+    APPS.forEach(function (a) {
+        parts.push(id(a.apid), u16(a.contexts.length));
+        a.contexts.forEach(function (c) {
+            var l = Buffer.alloc(2); l.writeInt8(c.level, 0); l.writeInt8(-1, 1);
+            parts.push(id(c.ctid), l, u16(c.desc.length), Buffer.from(c.desc, 'latin1'));
+        });
+        parts.push(u16(a.desc.length), Buffer.from(a.desc, 'latin1'));
+    });
+    parts.push(Buffer.from('remo'));
+    var body = Buffer.concat([Buffer.from('4d47485300000000260141505000434f4e0003000000', 'hex')].concat(parts));
+    var head = Buffer.from([0x35, 0, 0, 0]);
+    head.writeUInt16BE(4 + body.length, 2);
+    return Buffer.concat([head, body]).toString('hex');
+}
 function line(ms, text) { return '2026/11/07 14:58:42 ' + ms + ' ' + text; }
 // The records a resume left on the car: the manager's switch-off, no daemon mode record.
 var RESUME = {
@@ -109,6 +141,18 @@ async function closeTCP() {
                 reqs.push('get');
                 if (behavior === 'get-reject') reply = '3500001c4d47485300000000260141505000434f4e00040000000100';
                 else reply = '3500001c4d47485300000000260141505000434f4e000400000000' + ('0' + level.toString(16)).slice(-2);
+            } else if (service === 0x03) {
+                assert.strictEqual(req.slice(26).toString('hex'), '07000000000000000072656d6f');
+                reqs.push('info');
+                reply = logInfoReply();
+            } else if (service === 0x01) {
+                var key = req.slice(26, 30).toString('latin1').replace(/\0+$/, '') + '/' + req.slice(30, 34).toString('latin1').replace(/\0+$/, '');
+                var to = req.readInt8(34);
+                assert.strictEqual(req.slice(35).toString(), 'remo');
+                reqs.push('ctx ' + key + ' ' + to);
+                var known = APPS.some(function (a) { return a.contexts.some(function (c) { return a.apid + '/' + c.ctid === key; }); });
+                if (known) APPS.forEach(function (a) { a.contexts.forEach(function (c) { if (a.apid + '/' + c.ctid === key) c.level = to; }); });
+                reply = '3500001b4d47485300000000260141505000434f4e00010000000' + (known ? '0' : '2');
             } else if (service === 0x11) {
                 assert.strictEqual(req.slice(0,26).toString('hex'), '3500001f4d47485300000000160141505000434f4e0011000000');
                 assert.strictEqual(req.slice(27).toString(), 'remo');
@@ -252,28 +296,52 @@ async function closeTCP() {
     daemon = spawn(); await until(async function() { try { await command('status'); return true; } catch(e) { return false; } });
     level = 0; records(RESUME); var from = reqs.length;
     await command('follow'); await until(function() { return state().state === 'open'; });
-    assert.deepStrictEqual(reqs.slice(from), ['get', 'level 4', 'mode 1']);
-    assert.strictEqual(state().follow, true); assert.strictEqual(state().closes_at, null);
+    assert.deepStrictEqual(reqs.slice(from), ['get', 'mode 1', 'info', 'ctx ACP/CCIN 4', 'ctx ACP/CCLG 4', 'ctx AAPD/CILG 4']);
+    assert.strictEqual(level, 0, 'the default log level is left as it is');
+    assert.deepStrictEqual(state().restore_contexts, [{ apid: 'ACP', ctid: 'CCIN', level: -1 }, { apid: 'ACP', ctid: 'CCLG', level: 2 },
+        { apid: 'AAPD', ctid: 'CILG', level: -1 }]);
+    assert.strictEqual(state().contexts, 'at INFO: ACP/CCIN ACP/CCLG AAPD/CILG');
     var seen = await command('status'); assert.strictEqual(seen.state, 'closed'); assert.strictEqual(seen.follow, 'open');
     await delay(600); assert.strictEqual(state().state, 'open', 'a follow has no window');
+    console.log('ok follow: tracing ON with only CarPlay\'s and Android Auto\'s Cinemo contexts below INFO raised, the default left, no window');
     from = reqs.length;
-    seen = await command('start'); assert.strictEqual(seen.state, 'open'); assert(seen.closes_at > Date.now());
-    await until(function() { return state().closes_at === null; }); assert.strictEqual(state().state, 'open');
-    await command('start'); await command('stop'); await until(function() { return state().closes_at === null; });
+    seen = await command('start'); await until(function() { return state().closes_at > 0; });
+    assert.strictEqual(level, 4);
+    await until(function() { return state().closes_at === null; }); assert.strictEqual(state().state, 'open'); assert.strictEqual(level, 0);
     await command('stop'); await command('follow'); await delay(100);
     assert.strictEqual(state().state, 'open'); assert.strictEqual((await command('status')).follow, 'open');
-    assert.deepStrictEqual(reqs.slice(from), [], 'windows, stops and follows over a follow send the daemon nothing');
-    console.log('ok follow: tracing ON at INFO with no window; windows and stops over it send the daemon nothing');
+    assert.deepStrictEqual(reqs.slice(from), ['get', 'level 4', 'level 0'], 'a window over a follow raises the default for its time only');
+    console.log('ok follow: a window over it raises the default log level for its time; stops and follows change nothing more');
     from = reqs.length;
     await closeTCP(); records({ '20000_dltd.idlt': [line(1, 'Tracing ON: Switched to buffer state for socket connections ')] });
     await command('follow'); await until(function() { return state().state === 'open' && state().restore_mode === 2; });
-    assert.deepStrictEqual(reqs.slice(from), ['level 0', 'get', 'level 4', 'mode 1']);
-    console.log('ok follow: a listener another client closed: the level put back, the lease opened again from the records');
+    assert.deepStrictEqual(reqs.slice(from), ['ctx ACP/CCIN -1', 'ctx ACP/CCLG 2', 'ctx AAPD/CILG -1', 'get', 'mode 1', 'info',
+        'ctx ACP/CCIN 4', 'ctx ACP/CCLG 4', 'ctx AAPD/CILG 4']);
+    console.log('ok follow: a listener another client closed: the levels put back, the lease opened again from the records');
+    from = reqs.length;
+    APPS[1].contexts = APPS[1].contexts.filter(function (c) { return c.ctid !== 'CILG'; });
+    await command('unfollow'); await until(function() { return state().state === 'closed'; });
+    assert.deepStrictEqual(reqs.slice(from), ['ctx ACP/CCIN -1', 'ctx ACP/CCLG 2', 'ctx AAPD/CILG -1', 'info', 'mode 2']);
+    assert.strictEqual(state().owned, false); assert.strictEqual(tcp, null); assert.strictEqual(APPS[0].contexts[1].level, 2);
+    assert.strictEqual((await command('status')).follow, 'off');
+    console.log('ok unfollow: the contexts put back (one whose app ended skipped), then the mode');
+    apps(); level = 0; records(RESUME);
+    await command('start'); await until(function() { return state().state === 'open'; });
+    from = reqs.length;
+    await command('follow'); await until(function() { return state().follow === true && state().contexts; });
+    await command('unfollow'); await until(function() { return state().follow === false; });
+    assert.deepStrictEqual(reqs.slice(from), ['info', 'ctx ACP/CCIN 4', 'ctx ACP/CCLG 4', 'ctx AAPD/CILG 4',
+        'ctx ACP/CCIN -1', 'ctx ACP/CCLG 2', 'ctx AAPD/CILG -1']);
+    assert.strictEqual(state().state, 'open', 'the window goes on');
+    await until(function() { return state().state === 'closed'; });
+    assert.strictEqual(level, 0); assert.strictEqual(modes[modes.length-1], 0);
+    console.log('ok a follow and an unfollow during a window: the contexts raised and put back, the window ends as it does');
+    await command('follow'); await until(function() { return state().state === 'open'; });
     daemon.kill('SIGKILL'); await daemon.result;
     cleanup = spawn(['restore']); assert.strictEqual((await cleanup.result).code, 0);
-    assert.strictEqual(state().owned, false); assert.strictEqual(level, 0); assert.strictEqual(modes[modes.length-1], 2);
-    assert.strictEqual(tcp, null);
-    console.log('ok follow: restored as a capture is');
+    assert.strictEqual(state().owned, false); assert.strictEqual(modes[modes.length-1], 0); assert.strictEqual(tcp, null);
+    assert.deepStrictEqual(APPS.map(function (a) { return a.contexts.map(function (c) { return c.level; }); }), [[-1, 2, -1], [-1, 5, -1], [1]]);
+    console.log('ok follow: ExecStopPost puts the contexts and the mode back after SIGKILL');
     daemon.kill('SIGTERM'); await daemon.result;
     await new Promise(function(r) { ctrl.close(r); }); await closeTCP();
     console.log('DLT capture lifecycle passed');

@@ -134,6 +134,63 @@ function setLevel(level) {
     });
 }
 
+/* A context's log level (OFF=0 .. VERBOSE=6; -1: it follows the default),
+ * as dlt-control -l sets it: the daemon passes it to the app. */
+function setContextLevel(apid, ctid, level) {
+    var data = Buffer.alloc(13);
+    data.write(apid, 0, 4, 'latin1');
+    data.write(ctid, 4, 4, 'latin1');
+    data[8] = level & 0xff;
+    data.write('remo', 9, 4, 'latin1');
+    return request(0x01, data).then(function (reply) {
+        if (reply[0] !== 0) throw new Error('DLT rejected the log level of ' + apid + '/' + ctid + ': ' + reply[0]);
+    });
+}
+
+/* get_log_info's reply with descriptions (options 7): [{ apid, desc,
+ * contexts: [{ ctid, level, desc }] }]. */
+function parseLogInfo(reply) {
+    if (reply[0] !== 7) throw new Error('DLT log info unavailable: ' + reply[0]);
+    var o = 1, apps = [];
+    function take(n) {
+        if (o + n > reply.length) throw new Error('DLT log info cut short');
+        o += n;
+        return reply.slice(o - n, o);
+    }
+    function u16() { return take(2).readUInt16LE(0); }
+    function id() { return take(4).toString('latin1').replace(/\0+$/, ''); }
+    for (var a = u16(), i = 0; i < a; i++) {
+        var app = { apid: id(), contexts: [] };
+        for (var c = u16(), j = 0; j < c; j++) {
+            var ctid = id(), level = take(2).readInt8(0);
+            app.contexts.push({ ctid: ctid, level: level, desc: take(u16()).toString('latin1') });
+        }
+        app.desc = take(u16()).toString('latin1');
+        apps.push(app);
+    }
+    return apps;
+}
+
+/* The contexts the follow raises: those of CarPlay's and Android Auto's
+ * apps (by the app's description) that carry Cinemo's lines (by the
+ * context's), below INFO, a context that follows the default counted at
+ * the default. */
+var PROJECTION_APP = /carplay|android auto/i, CINEMO_CONTEXT = /^cinemo/i;
+function cinemoContexts(apps, defaultLevel) {
+    var out = [];
+    apps.forEach(function (app) {
+        if (!PROJECTION_APP.test(app.desc)) return;
+        app.contexts.forEach(function (c) {
+            var level = c.level < 0 ? defaultLevel : c.level;
+            if (CINEMO_CONTEXT.test(c.desc) && level < LEVEL) out.push({ apid: app.apid, ctid: c.ctid, level: c.level });
+        });
+    });
+    return out;
+}
+function logInfo() {
+    return request(0x03, Buffer.from('07000000000000000072656d6f', 'hex')).then(parseLogInfo);
+}
+
 async function listening() {
     // Connecting a probe client would drain the daemon's buffered startup logs.
     var read = false, open = false;
@@ -264,6 +321,30 @@ function restoreOnce() {
     return restoring;
 }
 
+/* The contexts state.restore_contexts lists put back at their levels, each
+ * dropped from the list once done (a context DLT no longer lists is done:
+ * its app ended); state written after. */
+async function putContextsBack(state) {
+    var list = state.restore_contexts || [];
+    if (!Array.isArray(list) || !list.every(function (c) {
+        return c && typeof c.apid === 'string' && typeof c.ctid === 'string' && c.apid.length <= 4 && c.ctid.length <= 4 &&
+            Number.isInteger(c.level) && c.level >= -1 && c.level <= 6;
+    })) throw new Error('Invalid saved DLT context levels');
+    while (list.length) {
+        var c = list[0];
+        try { await setContextLevel(c.apid, c.ctid, c.level); }
+        catch (err) {
+            var listed = (await logInfo()).some(function (a) {
+                return a.apid === c.apid && a.contexts.some(function (x) { return x.ctid === c.ctid; });
+            });
+            if (listed) throw err;
+        }
+        list.shift();
+        state.restore_contexts = list;
+        writeState(state);
+    }
+}
+
 async function restore() {
     var state = readState();
     if (!state.owned) return state;
@@ -277,6 +358,7 @@ async function restore() {
     var last;
     for (var i = 0; i < 3; i++) {
         try {
+            await putContextsBack(state);
             await setMode(state.restore_mode);
             if (level !== undefined && level !== null) await setLevel(level);
             if (await listening()) throw new Error('DLT listener still open after restore');
@@ -297,20 +379,27 @@ async function restore() {
     return state;
 }
 
-/* The capture service: its control socket (start, stop, follow, status),
- * the capture window of at most DURATION and the restore retried every RETRY.
+/* The capture service: its control socket (start, stop, follow, unfollow,
+ * status), the capture window of at most DURATION and the restore retried
+ * every RETRY.
  *
- * follow opens the same lease with no window: tracing ON, the default log
- * level raised to INFO, held until the service goes down, so a DLT client
- * (patchd's dlt-receive) can read the daemon all the time. A window started
- * meanwhile only sets closes_at, and its end or a stop leaves the follow
- * open; a follow asked for during a window keeps the lease when the window
- * ends. A follow asked for while its listener is closed (another client
- * switched tracing off, or the daemon restarted) puts the default log level
- * back, gives the lease up without a mode request and opens a new one from
- * the records as they are then. Replies show a follow without a window as
- * state "closed" with follow "opening", "open" or "refused" (its error), so
- * the app's capture row shows only windows.
+ * follow opens a lease with no window for a DLT client (patchd's
+ * dlt-receive, while CarPlay or Android Auto runs): tracing ON, the default
+ * log level left as it is, and only the contexts that carry Cinemo's lines
+ * in CarPlay's and Android Auto's apps raised to INFO (cinemoContexts), each
+ * listed in state.json with its level before it changes. unfollow ends it:
+ * the contexts, then the mode put back. A window started during a follow
+ * raises the default log level for its time only; its end or a stop puts
+ * that back and leaves the follow open. A follow asked for during a window
+ * raises the contexts and keeps the lease after the window; an unfollow
+ * during a window puts the contexts back and leaves the window. A follow
+ * asked for while its listener is closed (another client switched tracing
+ * off, or the daemon restarted) puts the levels back, gives the lease up
+ * without a mode request and opens a new one from the records as they are
+ * then. Replies carry follow ("off", or the lease's state while it is a
+ * follow) and show a follow with no window as state "closed", so the app's
+ * capture row shows only windows.
+ *
  * fault(err) is called once with what would end the standalone process (a
  * failed start, a restore that throws, a socket error); the service is down
  * then: socket closed, timers cleared. holder (in a daemon that hosts it)
@@ -383,35 +472,91 @@ function serve(fault, holder, up) {
             socket.removeAllListeners('data');
             var command;
             try { command = JSON.parse(buf.slice(0, i)).cmd; } catch (err) { return socket.destroy(); }
-            var following = state.owned && state.follow && state.state === 'open';
+            var open_ = state.owned && state.state === 'open';
             if (command === 'start' && !busy && !stopping && !state.owned) open(false);
-            else if (command === 'start' && following && state.closes_at === null) {
-                state.closes_at = Date.now() + DURATION;
-                timer = setTimeout(closeLater, DURATION);
-                writeState(state);
-            } else if (command === 'follow' && !busy && !stopping && !down) {
+            else if (command === 'start' && open_ && state.follow && !state.closes_at && !busy) step(windowOverFollow);
+            else if (command === 'follow' && !busy && !stopping && !down) {
                 if (!state.owned) open(true);
-                else if (following) step(checkFollow);
-                else if (state.state === 'open') { state.follow = true; writeState(state); }
+                else if (open_ && state.follow) step(checkFollow);
+                else if (open_) step(followOverWindow);
+            } else if (command === 'unfollow' && open_ && state.follow && !busy) {
+                if (state.closes_at) step(unfollowInWindow);
+                else { state.follow = false; writeState(state); closeLater(); }
             } else if (command === 'stop') closeLater();
             socket.end(JSON.stringify(view(state)) + '\n');
         });
     }
     function view(s) {
-        if (!s.follow || s.closes_at || !/^(opening|open|refused)$/.test(s.state)) return s;
-        return Object.assign({}, s, { state: 'closed', follow: s.state });
+        var v = Object.assign({}, s, { follow: s.follow ? s.state : 'off' });
+        if (s.follow && !s.closes_at && /^(opening|open|refused)$/.test(s.state)) v.state = 'closed';
+        return v;
     }
     function open(follow) {
         busy = true;
         state = { state: 'opening', owned: false, follow: follow, closes_at: null, error: null };
         step(function () { return begin(follow).then(function () { busy = false; if (stopping) closeLater(); }); });
     }
-    /* A follow whose listener is gone: the level back, the lease given up
+    /* Each step that changes an open lease, one at a time. */
+    function exclusive(fn) {
+        return async function () {
+            if (busy) return;
+            busy = true;
+            try { await fn(); } finally { busy = false; }
+        };
+    }
+    /* Cinemo's contexts at INFO, each listed with its level first; what was
+     * done, or why not, in state.contexts. */
+    async function raiseContexts(defaultLevel) {
+        try {
+            var list = cinemoContexts(await logInfo(), defaultLevel);
+            var kept = state.restore_contexts || [];
+            list = list.filter(function (c) { return !kept.some(function (k) { return k.apid === c.apid && k.ctid === c.ctid; }); });
+            state.restore_contexts = kept.concat(list);
+            writeState(state);
+            for (var i = 0; i < list.length; i++) await setContextLevel(list[i].apid, list[i].ctid, LEVEL);
+            state.contexts = state.restore_contexts.length ? 'at INFO: ' + state.restore_contexts.map(function (c) {
+                return c.apid + '/' + c.ctid;
+            }).join(' ') : 'no Cinemo context below INFO';
+        } catch (err) {
+            state.contexts = 'not raised: ' + err.message;
+        }
+        writeState(state);
+    }
+    var windowOverFollow = exclusive(async function () {
+        try {
+            var level = await getLevel();
+            if (level < LEVEL) {
+                state.restore_level = level;
+                writeState(state);
+                await setLevel(LEVEL);
+            }
+        } catch (err) { state.error = err.message; }
+        state.closes_at = Date.now() + DURATION;
+        timer = setTimeout(closeLater, DURATION);
+        writeState(state);
+    });
+    var followOverWindow = exclusive(async function () {
+        state.follow = true;
+        writeState(state);
+        /* the default as the window's end leaves it */
+        var restore = state.restore_level;
+        try { await raiseContexts(restore !== null && restore !== undefined ? restore : await getLevel()); }
+        catch (err) { state.contexts = 'not raised: ' + err.message; writeState(state); }
+    });
+    var unfollowInWindow = exclusive(async function () {
+        try { await putContextsBack(state); }
+        catch (err) { state.error = err.message; }
+        state.follow = false;
+        writeState(state);
+    });
+    /* A follow whose listener is gone: the levels back, the lease given up
      * without a mode request, a new one opened. */
     async function checkFollow() {
         if (busy || await listening()) return;
         busy = true;
         var why = 'DLT listener closed by another client';
+        try { await putContextsBack(state); }
+        catch (err) { why += '; putting the context levels back: ' + err.message; }
         if (state.restore_level !== null && state.restore_level !== undefined) {
             try { await setLevel(state.restore_level); }
             catch (err) { why += '; putting the default log level back: ' + err.message; }
@@ -429,7 +574,8 @@ function serve(fault, holder, up) {
             var level = await getLevel();
             if (down) throw new Error('Capture service stopping; capture refused');
             state = { state: 'opening', owned: true, follow: follow, restore_mode: mode,
-                restore_level: level < LEVEL ? level : null, closes_at: follow ? null : Date.now() + DURATION, error: null };
+                restore_level: !follow && level < LEVEL ? level : null, restore_contexts: [],
+                closes_at: follow ? null : Date.now() + DURATION, error: null };
             if (holder) state.holder = holder;
             // Record ownership before a change can reach the daemon.
             writeState(state);
@@ -437,6 +583,7 @@ function serve(fault, holder, up) {
             if (state.restore_level !== null) await setLevel(LEVEL);
             await setMode(1);
             if (!(await listening())) throw new Error('DLT acknowledged ON but listener did not open');
+            if (follow) await raiseContexts(level);
             state.state = 'open';
             writeState(state);
         } catch (err) {
@@ -451,19 +598,28 @@ function serve(fault, holder, up) {
             writeState(state);
         }
     }
+    /* The window's end, or a stop: a follow under it stays, with the
+     * default log level put back; otherwise the lease is restored. */
     async function close() {
         clearTimeout(timer);
         timer = null;
         if (busy) { stopping = true; return; }
+        stopping = false;
         if (state.owned && state.follow && state.state === 'open') {
-            stopping = false;
-            if (state.closes_at !== null) { state.closes_at = null; writeState(state); }
+            if (!state.closes_at) return;
+            busy = true;
+            try {
+                if (state.restore_level !== null && state.restore_level !== undefined) await setLevel(state.restore_level);
+                state.restore_level = null;
+            } catch (err) { state.error = err.message; }
+            state.closes_at = null;
+            writeState(state);
+            busy = false;
             return;
         }
         busy = true;
         state = await restoreOnce();
         busy = false;
-        stopping = false;
     }
     return {
         ownsSocket: function () { return ino === null ? null : own(); },
@@ -546,4 +702,5 @@ if (require.main === module) {
         process.on('SIGINT', function () { process.exit(0); });
     }
 }
-module.exports = { listening: listening, getLevel: getLevel, registeredClient: registeredClient, host: host };
+module.exports = { listening: listening, getLevel: getLevel, registeredClient: registeredClient, host: host,
+    parseLogInfo: parseLogInfo, cinemoContexts: cinemoContexts };

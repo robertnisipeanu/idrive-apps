@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Robert Nisipeanu
 [Unit]
-Description=waze-on-cluster patchd: applies/reverts the reversible carplay and Android Auto patches on the iDrive app's request, reads DLT with its tracing kept on, and the bounded Waze diagnostic capture
+Description=waze-on-cluster patchd: applies/reverts the reversible carplay and Android Auto patches on the iDrive app's request, reads DLT while CarPlay or Android Auto runs, and the bounded Waze diagnostic capture
 RequiresMountsFor=/var/opt
 # dlt.service: the capture's restore at a stop reaches the DLT daemon,
 # which stops after this.

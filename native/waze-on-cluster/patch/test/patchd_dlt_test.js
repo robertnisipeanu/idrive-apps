@@ -90,6 +90,20 @@ fs.mkdirSync(BIN);
 fs.writeFileSync(path.join(BIN, 'journalctl'), '#!/bin/sh\nexit 0\n');
 fs.chmodSync(path.join(BIN, 'journalctl'), 0o755);
 
+/* A /proc for projection.js: carplay, with a connection to the phone while
+ * session(d, true) and none after session(d, false), a P2P interface up. */
+function session(d, on) {
+    function put(rel, text) { var f = path.join(d, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); }
+    var head = '  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n';
+    put('100/comm', 'carplay\n');
+    put('100/status', 'Name:\tcarplay\nUid:\t13002\t13002\t13002\t13002\n');
+    put('net/dev', 'h\nh\np2p-wfd0-0: 10 1 0 0 0 0 0 0 10 1 0 0 0 0 0 0\n');
+    put('net/tcp6', head);
+    put('net/tcp', head + (on ? '   0: 012BA8C0:1B58 022BA8C0:C350 01 00000000:00000000 00:00000000 00000000 13002 0 1 1\n' : ''));
+    return d;
+}
+var SESSION = session(path.join(dir, 'proc-session'), true);
+
 function startPatchd(name, dltReceive, extraEnv) {
     var sock = path.join(dir, name, 'patch.sock');
     var env = Object.assign({}, process.env, {
@@ -99,6 +113,8 @@ function startPatchd(name, dltReceive, extraEnv) {
         WOC_DLT_RECEIVE: dltReceive,
         WOC_DLT_RETRY_MS: String(RETRY_MS),
         WOC_DLT_RETRY_MAX_MS: String(RETRY_MS),
+        WOC_PROJECTION_PROC: SESSION,
+        WOC_FOLLOW_MS: '100',
     }, extraEnv || {});
     var child = cp.spawn(process.execPath, [PATCHD], { env: env, stdio: ['ignore', 'ignore', 'inherit'] });
     if (FAULT) process.stdout.write('patchd pid ' + child.pid + '\n');
@@ -200,10 +216,10 @@ function faultRun(fault) {
 }
 
 /* A fake capture service: answers each command with the state set, and
- * counts the status and the follow requests; with delay, the next status is answered that
+ * counts the status, follow and unfollow requests; with delay, the next status is answered that
  * many ms late with the state it had when asked. */
 function fakeCapture(sock) {
-    var f = { state: 'closed', statuses: 0, follows: 0, fail: 0, delay: 0 };
+    var f = { state: 'closed', follow: 'off', statuses: 0, follows: 0, unfollows: 0, fail: 0, delay: 0 };
     f.server = net.createServer(function (c) {
         var buf = '';
         c.on('error', function () {});
@@ -212,10 +228,11 @@ function fakeCapture(sock) {
             if (buf.indexOf('\n') < 0) return;
             var cmd = JSON.parse(buf.slice(0, buf.indexOf('\n'))).cmd;
             if (cmd === 'status') f.statuses++;
-            if (cmd === 'follow') f.follows++;
+            if (cmd === 'follow') { f.follows++; f.follow = 'open'; }
+            if (cmd === 'unfollow') { f.unfollows++; f.follow = 'off'; }
             if (cmd === 'status' && f.fail > 0) { f.fail--; c.destroy(); return; }
             if (cmd === 'start') f.state = 'opening';
-            var reply = JSON.stringify({ state: f.state }) + '\n';
+            var reply = JSON.stringify({ state: f.state, follow: f.follow, contexts: 'at INFO: ACP/CCLG' }) + '\n';
             if (cmd === 'status' && f.delay) {
                 var ms = f.delay;
                 f.delay = 0;
@@ -246,7 +263,7 @@ async function capturePolls() {
     var p = startPatchd('e', path.join(dir, 'no-such-dlt-receive'), { WOC_CAPTURE_SOCK: path.join(dir, 'capture.sock') });
     for (var i = 0; i < 200 && !fs.existsSync(p.sock); i++) await sleep(25);
     await sleep(2200);
-    ok('capture: asked for its follow before each dlt-receive start', fake.follows >= 2, fake.follows);
+    ok('capture: asked for its follow while a session runs', fake.follows >= 2, fake.follows);
     ok('capture: its status asked at most once at start, then not while no client is connected and it is closed',
         fake.statuses <= 1, fake.statuses);
     var c = await client(p);
@@ -286,6 +303,34 @@ async function capturePolls() {
     await sleep(2200);
     ok('capture: a status asked before a start and answered after it does not stop the asking', fake.statuses >= 2, fake.statuses);
     fake.state = 'closed';
+    p.child.kill('SIGTERM');
+    fake.server.close();
+}
+
+/* dlt-receive and the follow only while a wireless session runs: none,
+ * then one, then none again. */
+async function sessionGates() {
+    var fake = fakeCapture(path.join(dir, 'capture2.sock'));
+    var proc = session(path.join(dir, 'proc-gate'), false);
+    setMode('hold');
+    var p = startPatchd('g', FAKE, { WOC_CAPTURE_SOCK: path.join(dir, 'capture2.sock'), WOC_PROJECTION_PROC: proc });
+    var r = await waitFor(p, 'patchd up', function (r) { return r; });
+    await sleep(600);
+    r = await logs(p);
+    ok('no session: no dlt-receive, no follow', r.dlt.runs === 0 && r.dlt.state === 'idle' && fake.follows === 0 && fake.unfollows === 0,
+        JSON.stringify(r.dlt) + ' follows ' + fake.follows);
+    session(proc, true);
+    r = await waitFor(p, 'a run in the session', function (r) { return r.dlt.runs === 1; });
+    ok('a session: the follow asked for, dlt-receive started, the follow logged with its contexts', fake.follows >= 1 &&
+        count(r.patchd, /DLT follow: open; Cinemo contexts at INFO: ACP\/CCLG/) === 1, r.patchd.join('\n'));
+    session(proc, false);
+    await sleep(400);
+    setMode('quit');
+    r = await waitFor(p, 'the run ended', function (r) { return !r.dlt.run; });
+    await sleep(400);
+    r = await logs(p);
+    ok('the session ends: the follow ended once, dlt-receive not started again', fake.unfollows === 1 && r.dlt.runs === 1 &&
+        r.dlt.state === 'idle' && count(r.patchd, /DLT follow: off/) === 1, JSON.stringify(r.dlt) + ' unfollows ' + fake.unfollows);
     p.child.kill('SIGTERM');
     fake.server.close();
 }
@@ -444,6 +489,7 @@ async function main() {
     b.child.kill('SIGTERM');
 
     await capturePolls();
+    await sessionGates();
 
     /* A run that fails before patchd answers, after, or with an uncaught
      * exception still reports the failure and leaves no patchd behind. */
