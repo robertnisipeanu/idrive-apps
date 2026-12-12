@@ -505,6 +505,7 @@ function serve(fault, holder, up, note) {
     var windowRaised = false, windowOutcome = null, windowError = null, windowRestoreError = null;
     var followRestoreError = null;   /* why what a follow left could not be put back */
     var refused = null;              /* { session, at (monotonic), error } of the last follow refused */
+    var leases = 0;                  /* leases opened since the service started */
     function own() { try { return ino !== null && fs.statSync(sock).ino === ino; } catch (e) { return false; } }
     function end(err) {
         if (down) return;
@@ -537,7 +538,8 @@ function serve(fault, holder, up, note) {
     function levelLeft() { return st.restore_level !== null && st.restore_level !== undefined; }
     /* The lease's owner: the want it is held for (the window while both are
      * wanted), kept once none is, for whom its put-back is. Only an open
-     * lease changes hands: one half open stays its opener's until put back. */
+     * lease changes hands: one half open (an open or a put-back that
+     * failed) stays its opener's until put back. */
     function ownLease() {
         if (!st.owned || st.lease !== 'open') return;
         if (want.window) st.lease_owner = 'window';
@@ -663,6 +665,7 @@ function serve(fault, holder, up, note) {
                 throw new Error('DLT state record at ' + lines + ' of 500 lines; the follow is refused to keep room for captures');
         }
         st.owned = true;
+        leases++;
         st.restore_mode = mode;
         st.lease = 'opening';
         st.lease_owner = followOnly ? 'follow' : 'window';
@@ -673,18 +676,14 @@ function serve(fault, holder, up, note) {
         save();
         return level;
     }
-    /* The default log level at INFO for a window: saved first; put back at
-     * once when the raise fails. */
+    /* The default log level at INFO for a window, the level before any
+     * change saved first. */
     async function raiseDefault(known) {
         var level = known === null || known === undefined ? await getLevel() : known;
         if (level >= LEVEL) return;
-        st.restore_level = level;
+        if (!levelLeft()) st.restore_level = level;
         save();
-        try { await setLevel(LEVEL); }
-        catch (err) {
-            try { await setLevel(level); st.restore_level = null; save(); } catch (e) { /* stays saved, for the retry */ }
-            throw err;
-        }
+        await setLevel(LEVEL);
     }
     /* The followed app's Cinemo contexts below INFO at INFO, each saved
      * before it changes; st.contexts says which were raised, and why not
@@ -721,12 +720,12 @@ function serve(fault, holder, up, note) {
      * after each step (a command may change them while a step waits); a step
      * acts for the wants it was started for. Each step's failure is the
      * window's or the follow's: a default log level the window's, contexts
-     * the follow's, the mode the lease owner's. The lease is put back at
-     * most once a run. */
+     * the follow's, the mode the lease owner's. Each lease's mode, the
+     * default log level and each context are put back at most once a run. */
     async function reconcile() {
         clearTimeout(retryTimer);
         retryTimer = null;
-        var why = { window: [], follow: [] }, modeTried = false, contextsTried = false;
+        var why = { window: [], follow: [] }, modeFor = -1, levelTried = false, contextsTried = false;
         function blame(owner, msg) { why[owner === 'follow' ? 'follow' : 'window'].push(msg); }
         /* the contexts not of apid (all with none) back: all of them once a run */
         async function contextsBack(apid) {
@@ -735,17 +734,29 @@ function serve(fault, holder, up, note) {
             try { await putContextsBack(st, apid ? function (c) { return c.apid !== apid; } : null); }
             catch (err) { why.follow.push(err.message); }
         }
-        /* the mode back, once a run, its failure the owner's */
+        /* the mode back, once a run for each lease, its failure the owner's;
+         * a lease not put back is no longer open, so it stays its owner's */
         async function modeBack() {
-            if (modeTried || !st.owned) return;
-            modeTried = true;
+            if (!st.owned || modeFor === leases) return;
+            modeFor = leases;
             await contextsBack(null);
             try {
                 await setMode(st.restore_mode);
                 if (await listening()) throw new Error('DLT listener still open after restore');
                 st.owned = false;
                 st.lease = 'closed';
-            } catch (err) { blame(st.lease_owner, err.message); }
+            } catch (err) {
+                st.lease = 'closing';
+                blame(st.lease_owner, err.message);
+            }
+            save();
+        }
+        /* the default log level back, once a run */
+        async function levelBack() {
+            if (levelTried || !levelLeft()) return;
+            levelTried = true;
+            try { await setLevel(st.restore_level); st.restore_level = null; }
+            catch (err) { why.window.push('default log level not put back: ' + err.message); }
             save();
         }
         if (want.window && want.window.until <= monoMs()) { want.window = null; windowOutcome = 'ended'; }
@@ -757,10 +768,7 @@ function serve(fault, holder, up, note) {
              * for the log, an error only if a put-back or reopen fails */
             if (note) note('DLT listener closed by another client; the lease opened again if still wanted');
             await contextsBack(null);
-            if (levelLeft()) {
-                try { await setLevel(st.restore_level); st.restore_level = null; }
-                catch (err) { why.window.push('default log level not put back: ' + err.message); }
-            }
+            await levelBack();
             st.owned = false;
             st.lease = 'closed';
             st.contexts_app = st.contexts_session = null;
@@ -794,10 +802,7 @@ function serve(fault, holder, up, note) {
             }
             save();
         }
-        if (!want.window && levelLeft()) {
-            try { await setLevel(st.restore_level); st.restore_level = null; save(); }
-            catch (err) { why.window.push('default log level not put back: ' + err.message); }
-        }
+        if (!want.window) await levelBack();
         if (!want.window) windowRaised = false;
         ownLease();
         /* the contexts of an app no longer followed (or another session's)

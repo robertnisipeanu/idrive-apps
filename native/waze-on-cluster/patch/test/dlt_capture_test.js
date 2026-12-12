@@ -7,6 +7,8 @@ var dir = require('./tmp.js').dir();
 var helper = path.join(__dirname, '..', 'dlt_capture.js');
 var modeAt = [];
 var children = [], sockets = [], modes = [], levels = [], reqs = [], behavior = 'ok', tcp, level = 4, ctxDelay = 0, ctxReject = false, modeDelay = 0;
+// requests refused on top of behavior's, by their reqs entry
+var refuseIf = null;
 var env = Object.assign({}, process.env, {
     WOC_CAPTURE_DIR: path.join(dir, 'capture'), WOC_DLT_SOCKET: path.join(dir, 'ctrl'),
     WOC_TRACE_DIR: dir, WOC_CAPTURE_MS: '400',
@@ -165,7 +167,8 @@ async function closeTCP() {
                 reqs.push('level ' + req[26]); levels.push(req[26]);
                 if (behavior === 'hang' || (behavior === 'restore-hang' && req[26] !== 4)) return;
                 var refuse = behavior === 'reject' || (behavior === 'restore-level-reject' && req[26] !== 4) ||
-                    ((behavior === 'raise-reject' || behavior === 'raise-and-restore-reject') && req[26] === 4);
+                    ((behavior === 'raise-reject' || behavior === 'raise-and-restore-reject') && req[26] === 4) ||
+                    !!(refuseIf && refuseIf('level ' + req[26]));
                 if (!refuse) level = req[26];
                 reply = '3500001b4d47485300000000260141505000434f4e00110000000' + (refuse ? '1' : '0');
             } else {
@@ -174,7 +177,7 @@ async function closeTCP() {
                 if (behavior === 'hang' || (behavior === 'restore-hang' && mode !== 1)) return;
                 if (modeDelay) await delay(modeDelay);
                 var rejectMode = behavior === 'reject' || (behavior === 'reject-on' && mode === 1) ||
-                    (behavior === 'raise-and-restore-reject' && mode !== 1);
+                    (behavior === 'raise-and-restore-reject' && mode !== 1) || !!(refuseIf && refuseIf('mode ' + mode));
                 if (!rejectMode) {
                     if (mode === 1) await openTCP(); else { await closeTCP(); trace(mode); }
                 }
@@ -575,6 +578,51 @@ async function closeTCP() {
     assert.strictEqual((state().follow_error.match(/context levels not put back/g) || []).length, 1, state().follow_error);
     ctxReject = false;
     console.log('ok each context put back once a run');
+
+    /* a lease opened after one put back gets its own put-back in that run */
+    function modesSince() { return reqs.slice(from).filter(function (r) { return /^mode/.test(r); }); }
+    await fresh(); level = 0; behavior = 'reject';
+    await command('start'); await until(function() { return state().state === 'restore_failed' && state().owned; });
+    behavior = 'raise-reject'; from = reqs.length;
+    await command('start'); await until(function() { return state().state !== 'opening' && state().state !== 'open'; }); await delay(300);
+    assert.deepStrictEqual([modesSince().length, state().owned, state().state], [3, false, 'refused'],
+        'a lease whose raise fails, opened after a half-open one was put back: ' + JSON.stringify([modesSince(), state()]));
+    await fresh(); level = 0; behavior = 'reject';
+    await command('start'); await until(function() { return state().state === 'restore_failed' && state().owned; });
+    behavior = 'reject-on'; from = reqs.length;
+    await command('start'); await until(function() { return state().state !== 'opening' && state().state !== 'open'; }); await delay(300);
+    assert.deepStrictEqual([modesSince().length, state().owned, state().state], [3, false, 'refused'],
+        'a lease whose open fails, opened after a half-open one was put back: ' + JSON.stringify([modesSince(), state()]));
+    behavior = 'ok';
+    console.log('ok each lease is put back once a run, one opened after a put-back too');
+
+    /* an open lease whose put-back failed stays its opener's */
+    await fresh(); apps(); level = 0;
+    await followOpen('carplay', 'p1'); behavior = 'raise-and-restore-reject';
+    await command('unfollow'); await until(function() { return state().follow_state === 'closing' && state().follow_error; });
+    await command('start'); await delay(400);
+    assert.notStrictEqual(state().state, 'restore_failed', 'a follow\'s failed put-back is not the window\'s: ' + JSON.stringify(state()));
+    assert.strictEqual(state().lease_owner, 'follow', JSON.stringify(state()));
+    assert(/rejected mode/.test(state().follow_error), state().follow_error);
+    behavior = 'ok'; await command('stop'); await until(function() { return !state().owned; });
+    assert.notStrictEqual(state().state, 'restore_failed', JSON.stringify(state()));
+    console.log('ok an open lease whose put-back failed stays its opener\'s until put back');
+
+    /* the default level put back at most once a run */
+    function levelBacks() { return reqs.slice(from).filter(function (r) { return r === 'level 0'; }).length; }
+    await fresh(); level = 0;
+    await command('start'); await until(function() { return state().state === 'open'; });
+    await closeTCP(); behavior = 'restore-level-reject'; from = reqs.length;
+    await command('stop'); await until(function() { return !state().owned; }); await delay(300);
+    assert.strictEqual(levelBacks(), 1, 'a lost listener, then the end of the run: ' + JSON.stringify(reqs.slice(from)));
+    assert.strictEqual((state().error.match(/default log level not put back/g) || []).length, 1, state().error);
+    await fresh(); level = 0; from = reqs.length;
+    refuseIf = function (r) { return /^level/.test(r); };
+    await command('start'); await until(function() { return state().state !== 'open' && state().state !== 'opening'; }); await delay(300);
+    assert.strictEqual(levelBacks(), 1, 'a raise and its put-back failing, then the end of the run: ' + JSON.stringify(reqs.slice(from)));
+    assert.strictEqual((state().error.match(/default log level not put back/g) || []).length, 1, state().error);
+    refuseIf = null;
+    console.log('ok the default log level put back at most once a run');
 
     daemon.kill('SIGKILL'); await daemon.result; behavior = 'ok';
     cleanup = spawn(['restore']); await cleanup.result;
