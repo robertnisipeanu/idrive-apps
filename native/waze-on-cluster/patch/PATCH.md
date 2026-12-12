@@ -1020,17 +1020,6 @@ hook that finds anything it does not expect sends nothing
 (`preload/wocpatch.c`, "The phone's guidance"; the datagrams:
 `src/guidance_hook.h`).
 
-**Android Auto TCP receive buffer.** Once an `aapd` plan is applied (redirecting
-`/etc/aapd.conf` or armed with `WOC_GUIDANCE_HOOK=someip`), `libwocpatch.so`'s
-`setsockopt` interposer skips `SO_RCVBUF` calls of 16 KB or less (`<= 16384`)
-on `AF_INET`/`AF_INET6` `SOCK_STREAM` sockets and returns `0`. On iDrive 7,
-`libNmeAndroidAuto.so` ignores `TCP_BUFFER_5_GHZ` in `aapd.conf` and calls
-`setsockopt(SO_RCVBUF, 16384)` after `accept()`, locking the buffer to 32 KB
-(~16 KB advertised window) and disabling Linux's receive-buffer autotuning once
-the cluster stream shares the TCP connection. Skipping that call keeps kernel
-autotuning enabled; larger `SO_RCVBUF` values, non-TCP sockets, `carplay`, and
-unapplied or child processes pass through unchanged.
-
 - **carplay** makes its iAP2 session with the Cinemo SDK's
   `CinemoCreateIAP(ICinemoIAP **)`, bound by name, which the library
   exports: it calls the SDK's and, when the session is what it expects,
@@ -1244,6 +1233,34 @@ from the running aapd's `/proc/<pid>/environ`: aapd runs the patch while its
 memory holds the plan's bytes and it was started with the record's copy.
 Disarming removes the env file only; the copy stays in `/run` until the
 next head-unit start, for an aapd that still reads it.
+
+**The receive buffer.** On iDrive 7, aapd's Cinemo Android Auto library
+(`libNmeAndroidAuto.so`, build-id `523deb44…`) sets the receive buffer of
+each phone connection right after `accept()` to a built-in 16384 bytes,
+through `NmeSockBase::SetRecvBuffer` in libNmeBaseClasses
+(`setsockopt(SO_RCVBUF, 16384)`); `TCP_BUFFER_5_GHZ` in aapd.conf does not
+reach the socket. On the head unit's kernel that fixes the buffer at 32 KB,
+about 16 KB of window (about 2.9 Mbit/s at 45 ms of round trip), and turns
+the kernel's receive-buffer autotuning off for the connection, which
+carries the video of both screens and the audio, in every session. Once
+aapd's plan is applied (a plan that redirects `/etc/aapd.conf`), the
+library exports `setsockopt` for this: the built-in 16 KB call after
+accept is skipped (it returns 0, and the connection keeps autotuning, up
+to `tcp_rmem`'s 6 MB); the phone's own setting passes. A size the phone
+sends later (its connection configuration, which the library sets on the
+same socket the same way) reaches the socket whatever it is, 16384
+included.
+
+The library takes the first `SO_RCVBUF` of exactly 16384 on a connected
+IPv4 or IPv6 TCP socket for the built-in call, so it relies on that call
+coming first on each socket. It knows a socket by its inode, kept per fd
+(below 4096, aapd's hard limit of open files), so a new connection on a
+reused fd counts as new; an unrelated TCP socket whose first `SO_RCVBUF`
+is exactly 16384 keeps autotuning too. Other sizes, other options,
+listening, unconnected, UDP and `AF_UNIX` sockets, carplay, a start whose
+plan was not applied and aapd's exec'd children pass unchanged. The newer
+Cinemo build `945c30d1…` (iDrive 8's aapd 23.16.5) sets 65536 or more
+itself; this tool does not arm iDrive 8.
 
 **Arming.** The tool's drop-in for `aapd.service` has
 `EnvironmentFile=-/run/woc-preload/aapd.env`. `aapd.service` has

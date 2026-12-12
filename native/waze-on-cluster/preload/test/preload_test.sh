@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Robert Nisipeanu
 # libwocpatch.so against a test program (target.c): all or nothing, only the
-# plan's program, the result file, the redirects; its guidance hooks against
+# plan's program, the result file, the redirects, Android Auto's receive
+# buffer (fstatfail.c fails fstat); its guidance hooks against
 # stand-ins of the Cinemo SDK and vsomeip (guide.c, someip.cpp). Run by `make test-preload` in the unit's
 # toolchain image: preload_test.sh <libwocpatch.so> <target> <work dir>
 set -eu
@@ -212,36 +213,55 @@ out=$(grun "$W/ps" cinemo "$SOMEIP")
 out=$(WOC_GUIDANCE_SOCKET=$SOCK WOC_GUIDANCE_HOOK=someip LD_PRELOAD=$LIB "$SOMEIP" 2>&1)
 [ "$(echo "$out" | grep -c '^someip')" -eq 0 ] && [ "$(echo "$out" | grep -c '^sent')" -eq 4 ] && ok "aapd: no plan, nothing passed on" || bad "someip unarmed: '$out'"
 
-# TCP receive-buffer autotuning for aapd: skips SO_RCVBUF <= 16384 on TCP
-# sockets once an aapd plan (WOC_GUIDANCE_HOOK=someip or /etc/aapd.conf
-# redirect) is applied; larger TCP sizes, UDP sockets, carplay and unarmed
-# runs pass through unchanged.
-out=$(WOC_GUIDANCE_HOOK=someip run "$W/p1" sock)
-[ "$out" = "patched message 2a
-tcp16 kept
-tcp32 set
-udp16 set" ] && ok "aapd (someip): TCP SO_RCVBUF 16384 skipped; 32768 and UDP passed through" || bad "aapd sock (someip): '$out' $(cat "$W/err")"
+# Android Auto's receive buffer: in a program whose plan redirects
+# /etc/aapd.conf, the first SO_RCVBUF of exactly 16384 on each connected TCP
+# socket is skipped; every later call on it, and every other socket, passes.
+armed="accepted 16384 kept
+accepted 16384 set
+accepted 65536 set
+accepted 16384 set
+reconnect 16384 kept
+reconnect 16384 set
+other-first 40000 set
+other-first 16384 set
+smaller 8192 set
+listener 16384 set
+unconnected 16384 set
+udp 16384 set
+udp-connected 16384 set
+unix 16384 set
+after-others 16384 kept"
+passed=$(echo "$armed" | sed 's/ kept$/ set/')
 plan "$W/p14" "$id" "$astock" "redirect /etc/aapd.conf $W/to"
 out=$(run "$W/p14" sock)
 [ "$out" = "patched message 2a
-tcp16 kept
-tcp32 set
-udp16 set" ] && ok "aapd (redirect /etc/aapd.conf): TCP SO_RCVBUF 16384 skipped" || bad "aapd sock (redirect): '$out' $(cat "$W/err")"
+$armed" ] && ok "aapd: the first SO_RCVBUF 16384 of each connection skipped, later calls and other sockets passed, errno kept" || bad "aapd sock: '$out' $(cat "$W/err")"
+out=$(WOC_GUIDANCE_HOOK=someip run "$W/p14" sock)
+[ "$out" = "patched message 2a
+$armed" ] && ok "aapd with its guidance hook: the same" || bad "aapd sock, someip: '$out' $(cat "$W/err")"
+: > "$W/result"
+out=$(WOC_PATCH_PLAN=$W/p14 WOC_PATCH_RESULT=$W/result LD_PRELOAD="$LIB $(dirname "$BIN")/libfstatfail.so" "$BIN" sock-fstat 2> "$W/err")
+[ "$out" = "patched message 2a
+fstat-fails 16384 set
+then 16384 set
+then 16384 set
+reconnect 16384 kept" ] && ok "aapd: a socket fstat fails on passes, its next calls too, the next connection skipped again" || bad "aapd sock, fstat fails: '$out' $(cat "$W/err")"
+out=$(WOC_GUIDANCE_HOOK=someip run "$W/p1" sock)
+[ "$out" = "patched message 2a
+$passed" ] && ok "a plan without the aapd.conf redirect, aapd's hook named: every SO_RCVBUF passed" || bad "someip, no redirect: '$out' $(cat "$W/err")"
 out=$(WOC_GUIDANCE_HOOK=cinemo run "$W/p1" sock)
 [ "$out" = "patched message 2a
-tcp16 set
-tcp32 set
-udp16 set" ] && ok "carplay (cinemo): SO_RCVBUF passed through unchanged" || bad "carplay sock: '$out' $(cat "$W/err")"
-out=$(WOC_GUIDANCE_HOOK=someip run "$W/p3" sock)
+$passed" ] && ok "carplay: every SO_RCVBUF passed" || bad "carplay sock: '$out' $(cat "$W/err")"
+plan "$W/p15" "$id" 00000000 "redirect /etc/aapd.conf $W/to"
+out=$(run "$W/p15" sock)
 [ "$out" = "$stock
-tcp16 set
-tcp32 set
-udp16 set" ] && ok "aapd plan not applied: SO_RCVBUF passed through unchanged" || bad "unapplied sock: '$out' $(cat "$W/err")"
+$passed" ] && grep -q '"applied":false' "$W/result" && ok "aapd plan not applied: every SO_RCVBUF passed" || bad "unapplied sock: '$out' $(cat "$W/err")"
 out=$(LD_PRELOAD=$LIB "$BIN" sock 2>/dev/null)
 [ "$out" = "$stock
-tcp16 set
-tcp32 set
-udp16 set" ] && ok "unarmed: SO_RCVBUF passed through unchanged" || bad "unarmed sock: '$out'"
+$passed" ] && ok "no plan: every SO_RCVBUF passed" || bad "unarmed sock: '$out'"
+out=$("$BIN" sock)
+[ "$out" = "$stock
+$passed" ] && ok "the test program alone: every SO_RCVBUF set" || bad "no library: '$out'"
 
 # Only the linker's own symbols (_init, _fini, the section bounds), the
 # open functions the redirects take, setsockopt, and the two the guidance hooks take.

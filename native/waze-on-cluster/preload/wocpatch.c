@@ -60,10 +60,11 @@
  * Once the plan is applied, and only then, the library also passes the
  * phone's route guidance to waze-on-cluster ("The phone's guidance" below),
  * when the env names its socket (WOC_GUIDANCE_SOCKET) and which hook this
- * program takes (WOC_GUIDANCE_HOOK: "cinemo" in carplay, "someip" in aapd),
- * and for aapd skips small SO_RCVBUF calls (<= 16 KB) on TCP sockets so
- * libNmeAndroidAuto's hardcoded 16 KB receive buffer does not disable
- * Linux's TCP receive-buffer autotuning.
+ * program takes (WOC_GUIDANCE_HOOK: "cinemo" in carplay, "someip" in aapd).
+ * In aapd (a plan that redirects /etc/aapd.conf), it also skips the Android
+ * Auto library's own 16 KB receive buffer on each phone connection, which
+ * keeps the kernel's receive-buffer autotuning on ("Android Auto's receive
+ * buffer" below).
  *
  * Built with the unit's toolchain (gcc 7.5, glibc 2.27). Exports the open
  * functions above, setsockopt, CinemoCreateIAP and
@@ -85,6 +86,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/uio.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -126,10 +128,6 @@ struct plan {
  * is applied; read by the open functions of every thread. */
 static struct redirect active[REDIRECTS_MAX];
 static int nactive;
-
-/* Set once by the constructor for an applied aapd plan: skips small
- * SO_RCVBUF calls on TCP sockets so kernel receive autotuning stays on. */
-static int tcp_rcvbuf_autotune;
 
 struct image {
     uintptr_t base;
@@ -587,31 +585,70 @@ static void *next(void **slot, const char *name) {
 #define DEFINE(kind, fn, sym) kind(fn, sym)
 INTERPOSERS(DEFINE)
 
-/* Keeps Linux's TCP receive-buffer autotuning enabled on aapd's projection
- * socket: libNmeAndroidAuto calls setsockopt(SO_RCVBUF, 16384) after accept(),
- * locking the buffer to 32 KB (~16 KB window) and disabling autotuning. */
-#define AA_RCVBUF_SKIP_MAX 16384
-static void *real_setsockopt;
-static int is_inet_stream(int fd) {
-    int saved = errno, stype = 0;
-    socklen_t slen = sizeof stype;
-    struct sockaddr_storage sa;
-    socklen_t salen = sizeof sa;
-    int ok = getsockopt(fd, SOL_SOCKET, SO_TYPE, &stype, &slen) == 0 && stype == SOCK_STREAM &&
-             getsockname(fd, (struct sockaddr *)&sa, &salen) == 0 &&
-             (sa.ss_family == AF_INET || sa.ss_family == AF_INET6);
-    errno = saved;
-    return ok;
+/* ---- Android Auto's receive buffer ------------------------------------- *
+ *
+ * aapd's Cinemo Android Auto library (libNmeAndroidAuto.so) sets the
+ * receive buffer of each phone connection right after accept(), through
+ * NmeSockBase::SetRecvBuffer in libNmeBaseClasses, which calls
+ * setsockopt(SO_RCVBUF) with the size as given: 16384, built in, in the
+ * build iDrive 7 ships (build-id 523deb44...); 65536 or more in the newer
+ * build 945c30d1... On the head unit's kernel 16384 fixes the buffer at
+ * 32 KB (about 16 KB of window) and turns the kernel's receive-buffer
+ * autotuning off for the connection, which carries every video stream and
+ * the audio. The phone may send a size of its own later (its connection
+ * configuration), which the library sets on the same socket the same way.
+ *
+ * In aapd, once its plan is applied, the first SO_RCVBUF call of exactly
+ * 16384 on a connected TCP socket is skipped (returns 0, the socket keeps
+ * autotuning); every later call on that socket, whatever its size, reaches
+ * the socket. This relies on the library's own call being the first on
+ * each socket. A socket is known by its inode (sockfs numbers each new
+ * socket afresh), kept per fd, so a new connection on a reused fd counts
+ * as new. An unrelated TCP socket whose first SO_RCVBUF is exactly 16384
+ * keeps autotuning too. Listening, unconnected, UDP and AF_UNIX sockets,
+ * other options and an fd of RCVBUF_FDS or more pass and leave the table
+ * as it is; a socket whose inode cannot be read passes, and its next call
+ * passes too. errno is kept on every path. */
+#define RCVBUF_STOCK 16384
+/* aapd's hard RLIMIT_NOFILE on the unit: no fd it can open is beyond it.
+ * Untouched pages of the table take no memory. */
+#define RCVBUF_FDS 4096
+#define INO_UNKNOWN ((ino_t)-1)
+static int rcvbuf_armed;
+static ino_t rcvbuf_seen[RCVBUF_FDS];   /* 0: none seen; INO_UNKNOWN: inode unread */
+
+/* fd's inode when it is a connected TCP socket over IPv4 or IPv6, else 0
+ * (INO_UNKNOWN when it is one whose inode could not be read). */
+static ino_t connected_tcp(int fd) {
+    int type = 0;
+    socklen_t tlen = sizeof type;
+    struct sockaddr_storage peer;
+    socklen_t plen = sizeof peer;
+    if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &tlen) != 0 || type != SOCK_STREAM) return 0;
+    if (getpeername(fd, (struct sockaddr *)&peer, &plen) != 0) return 0;
+    if (peer.ss_family != AF_INET && peer.ss_family != AF_INET6) return 0;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || st.st_ino == 0 || st.st_ino == INO_UNKNOWN) return INO_UNKNOWN;
+    return st.st_ino;
 }
-EXPORT int woc_setsockopt(int fd, int level, int optname, const void *optval, socklen_t optlen) __asm__("setsockopt");
-int woc_setsockopt(int fd, int level, int optname, const void *optval, socklen_t optlen) {
-    if (__atomic_load_n(&tcp_rcvbuf_autotune, __ATOMIC_ACQUIRE) &&
-        level == SOL_SOCKET && optname == SO_RCVBUF && optval && optlen == sizeof(int)) {
-        int req = 0;
-        memcpy(&req, optval, sizeof req);
-        if (req > 0 && req <= AA_RCVBUF_SKIP_MAX && is_inet_stream(fd)) return 0;
+
+static void *real_setsockopt;
+EXPORT int woc_setsockopt(int fd, int level, int name, const void *val, socklen_t len) __asm__("setsockopt");
+int woc_setsockopt(int fd, int level, int name, const void *val, socklen_t len) {
+    if (__atomic_load_n(&rcvbuf_armed, __ATOMIC_ACQUIRE) && level == SOL_SOCKET && name == SO_RCVBUF &&
+        val && len == sizeof(int) && fd >= 0 && fd < RCVBUF_FDS) {
+        int saved = errno, skip = 0;
+        ino_t ino = connected_tcp(fd);
+        if (ino) {
+            ino_t prev = __atomic_exchange_n(&rcvbuf_seen[fd], ino, __ATOMIC_ACQ_REL);
+            int size;
+            memcpy(&size, val, sizeof size);
+            skip = size == RCVBUF_STOCK && ino != INO_UNKNOWN && prev != ino && prev != INO_UNKNOWN;
+        }
+        errno = saved;
+        if (skip) return 0;
     }
-    return ((int (*)(int, int, int, const void *, socklen_t))next(&real_setsockopt, "setsockopt"))(fd, level, optname, optval, optlen);
+    return ((int (*)(int, int, int, const void *, socklen_t))next(&real_setsockopt, "setsockopt"))(fd, level, name, val, len);
 }
 
 /* Every one of them looked up now, so no call after this one looks one up
@@ -1292,11 +1329,8 @@ __attribute__((constructor)) static void wocpatch_init(void) {
         } else {
             memcpy(active, s->plan.redirects, sizeof active);
             __atomic_store_n(&nactive, s->plan.nr, __ATOMIC_RELEASE);
-            const char *hook = getenv("WOC_GUIDANCE_HOOK");
-            int is_aapd = hook && strcmp(hook, "someip") == 0;
-            for (int i = 0; !is_aapd && i < s->plan.nr; i++)
-                if (strcmp(s->plan.redirects[i].from, "/etc/aapd.conf") == 0) is_aapd = 1;
-            if (is_aapd) __atomic_store_n(&tcp_rcvbuf_autotune, 1, __ATOMIC_RELEASE);
+            for (int i = 0; i < s->plan.nr; i++)
+                if (strcmp(s->plan.redirects[i].from, "/etc/aapd.conf") == 0) __atomic_store_n(&rcvbuf_armed, 1, __ATOMIC_RELEASE);
             report(s, 1);
             applied = 1;
             guidance_init();
