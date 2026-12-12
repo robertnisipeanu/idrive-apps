@@ -3,6 +3,9 @@
 ## Unreleased
 
 Android Auto's projection TCP socket keeps Linux's receive-buffer autotuning enabled instead of being locked to 16 KB by `libNmeAndroidAuto.so`, reducing video frame drops and panning ramp-up stutter when the cluster map shares the connection with the main display and audio.
+## 0.16.3
+
+The shutdown checks for CarPlay and Android Auto run together and wait up to half a second for service status. A slow check leaves the other service’s recovery record intact.
 
 ## 0.16.2
 
