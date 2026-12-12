@@ -5,6 +5,7 @@ var assert = require('assert'), fs = require('fs');
 var net = require('net'), path = require('path'), cp = require('child_process');
 var dir = require('./tmp.js').dir();
 var helper = path.join(__dirname, '..', 'dlt_capture.js');
+var modeAt = [];
 var children = [], sockets = [], modes = [], levels = [], reqs = [], behavior = 'ok', tcp, level = 4, ctxDelay = 0, ctxReject = false, modeDelay = 0;
 var env = Object.assign({}, process.env, {
     WOC_CAPTURE_DIR: path.join(dir, 'capture'), WOC_DLT_SOCKET: path.join(dir, 'ctrl'),
@@ -25,8 +26,8 @@ function command(cmd) {
         c.on('data', function (d) { buf += d; if (buf.indexOf('\n') >= 0) { c.destroy(); resolve(JSON.parse(buf)); } });
     });
 }
-function spawn(args) {
-    var child = cp.spawn(process.execPath, [helper].concat(args || []), { env: env, stdio: ['ignore', 'pipe', 'pipe'] });
+function spawn(args, extraEnv) {
+    var child = cp.spawn(process.execPath, [helper].concat(args || []), { env: Object.assign({}, env, extraEnv || {}), stdio: ['ignore', 'pipe', 'pipe'] });
     children.push(child); var text = '';
     child.stderr.on('data', function(d) { text += d; });
     child.result = new Promise(function (resolve) { child.on('exit', function (code, sig) { resolve({code:code, signal:sig, text:text}); }); });
@@ -169,7 +170,7 @@ async function closeTCP() {
                 reply = '3500001b4d47485300000000260141505000434f4e00110000000' + (refuse ? '1' : '0');
             } else {
                 assert.strictEqual(req.slice(0,26).toString('hex'), '3500001b4d47485300000000160141505000434f4e00130f0000');
-                var mode = req[26]; modes.push(mode); reqs.push('mode ' + mode);
+                var mode = req[26]; modes.push(mode); reqs.push('mode ' + mode); modeAt.push([mode, Date.now()]);
                 if (behavior === 'hang' || (behavior === 'restore-hang' && mode !== 1)) return;
                 if (modeDelay) await delay(modeDelay);
                 var rejectMode = behavior === 'reject' || (behavior === 'reject-on' && mode === 1) ||
@@ -458,6 +459,73 @@ async function closeTCP() {
     assert.strictEqual(state().state, 'closed', 'a follow\'s put-back failure stays out of the window: ' + JSON.stringify(state()));
     ctxReject = false; await off();
     console.log('ok a follow\'s put-back failure does not show in the capture row');
+
+    /* the window's row from the window's own steps only */
+    apps(); level = 0; records(RESUME); await openTCP();
+    seen = await command('start'); await until(function() { return state().state === 'refused'; }); await closeTCP();
+    await followOpen('carplay', 'o1'); behavior = 'raise-and-restore-reject';
+    await command('unfollow'); await until(function() { return state().follow_state === 'closing' && state().follow_error; });
+    await delay(200);
+    assert.strictEqual(state().state, 'refused', 'a follow\'s mode put-back failing after a refused window: ' + JSON.stringify(state()));
+    assert(/rejected mode/.test(state().follow_error), state().follow_error);
+    behavior = 'ok'; await off(); assert.strictEqual(state().state, 'refused');
+    console.log('ok a follow\'s put-back failure after a refused window stays on the follow\'s row');
+    /* an open that fails and is put back leaves nothing to retry and no
+     * error for the next window (a slow retry, so a stale one would show) */
+    daemon.kill('SIGTERM'); await daemon.result;
+    daemon = spawn([], { WOC_CAPTURE_RETRY_MS: '5000' });
+    await until(async function() { try { await command('status'); return true; } catch(e) { return false; } });
+    behavior = 'reject-on';
+    await command('start'); await until(function() { return state().state !== 'opening' && !state().owned && modes[modes.length - 1] === 0; });
+    assert.strictEqual(state().state, 'refused'); assert(/rejected mode/.test(state().error)); behavior = 'ok';
+    modeDelay = 300;
+    seen = await command('start');
+    assert.strictEqual(seen.error, null, 'a new start has none of the last window\'s errors');
+    await delay(100);
+    seen = await command('stop');
+    assert(seen.state === 'closing' || seen.state === 'closed', 'the next window\'s stop while it opens: ' + JSON.stringify(seen));
+    modeDelay = 0;
+    await until(function() { return state().state === 'closed' && !state().owned; });
+    daemon.kill('SIGTERM'); await daemon.result;
+    daemon = spawn(); await until(async function() { try { await command('status'); return true; } catch(e) { return false; } });
+    console.log('ok a window whose open fails and is put back: refused with its reason, nothing to retry, no error left for the next window');
+    behavior = 'reject'; modeAt = [];
+    await command('start'); await until(function() { return modeAt.filter(function (m) { return m[0] === 0; }).length >= 4; });
+    var backs = modeAt.filter(function (m) { return m[0] === 0; });
+    for (var q = 1; q < backs.length; q++) assert(backs[q][1] - backs[q - 1][1] >= 50, 'one put-back a run, not two: ' + JSON.stringify(backs));
+    behavior = 'ok'; await until(function() { return !state().owned; });
+    console.log('ok one put-back of the mode a run');
+
+    /* the window's bound on a monotonic clock: a step back of the wall clock does not keep it open */
+    daemon.kill('SIGTERM'); await daemon.result;
+    var STEP = path.join(dir, 'step'), PRE = path.join(dir, 'step.js');
+    fs.writeFileSync(PRE, "var fs = require('fs'), real = Date.now; Date.now = function () { return real() - (fs.existsSync(" + JSON.stringify(STEP) + ") ? 3600000 : 0); };\n");
+    daemon = spawn([], { NODE_OPTIONS: '--require ' + PRE });
+    await until(async function() { try { await command('status'); return true; } catch(e) { return false; } });
+    await command('start'); await until(function() { return state().state === 'open'; });
+    fs.writeFileSync(STEP, '');
+    await until(function() { return state().state === 'closed'; });
+    fs.unlinkSync(STEP);
+    console.log('ok a step back of the wall clock does not keep a window open past its bound');
+
+    /* a restore that fails at the service's start stays shown, on its row */
+    await command('start'); await until(function() { return state().state === 'open'; });
+    daemon.kill('SIGKILL'); await daemon.result; behavior = 'reject';
+    daemon = spawn(); await until(async function() { try { await command('status'); return true; } catch(e) { return false; } });
+    await delay(300);
+    seen = await command('status');
+    assert.strictEqual(seen.state, 'restore_failed', 'a window\'s lease left from before the start: ' + JSON.stringify(seen));
+    assert.strictEqual(seen.follow, 'off');
+    behavior = 'ok'; await until(function() { return state().state === 'closed' && !state().owned; });
+    await followOpen('carplay', 'k1');
+    daemon.kill('SIGKILL'); await daemon.result; behavior = 'reject';
+    daemon = spawn(); await until(async function() { try { await command('status'); return true; } catch(e) { return false; } });
+    await delay(300);
+    seen = await command('status');
+    assert.strictEqual(seen.state, 'closed', 'a follow\'s lease is not shown on the window\'s row: ' + JSON.stringify(seen));
+    assert.strictEqual(seen.follow, 'closing'); assert(/rejected/.test(seen.follow_error), JSON.stringify(seen));
+    behavior = 'ok'; await until(function() { return !state().owned && !state().restore_contexts.length; });
+    console.log('ok a restore that fails at the service\'s start stays shown: a window\'s on its row, a follow\'s on the follow\'s');
 
     apps(); level = 0; records(RESUME);
     await followOpen('carplay', 's8');

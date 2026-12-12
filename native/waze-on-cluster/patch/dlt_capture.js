@@ -319,6 +319,8 @@ function recordLines() {
     return fs.readFileSync(path.join(TRACE, newest + '_dltd.idlt'), 'utf8').split('\n').filter(Boolean).length;
 }
 
+function monoMs() { var t = process.hrtime(); return t[0] * 1000 + t[1] / 1e6; }
+
 function delay(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); }
 
 /* One restore at a time in this process: a caller while one runs gets its
@@ -454,11 +456,19 @@ async function restore() {
  * closed (or a daemon that restarted) has its levels put back and is given
  * up without a mode request, then opened again if still wanted.
  *
+ * The lease records whom it is held for (lease_owner: the window while
+ * both are wanted, the one left once one ends); a mode put-back's failure
+ * is its owner's, a default log level's the window's, a context's the
+ * follow's. Durations (the window's bound, a refusal's wait) run on a
+ * monotonic clock.
+ *
  * Replies carry the window as state ("opening", "open", "closing",
- * "closed", "refused", "restore_failed") with closes_at and error, and the
- * follow apart: follow ("off", "opening", "open", "refused", "closing"),
- * follow_error and contexts (what was raised, or why not), so the app's
- * capture row shows only windows.
+ * "closed", "refused", "restore_failed") with closes_at and error, from the
+ * window's own steps and what it left, and the follow apart: follow ("off",
+ * "opening", "open", "refused", "closing"), follow_error and contexts (what
+ * was raised, or why not), so the app's capture row shows only windows. A
+ * put-back that failed before the service started stays shown, on its
+ * owner's row, until it is done.
  *
  * fault(err) is called once with what would end the standalone process (a
  * failed start, a restore that throws, a socket error); the service is down
@@ -483,13 +493,15 @@ function serve(fault, holder, up) {
     var st = null, server = null, down = false, stopped = null, sock = path.join(DIR, 'control.sock'), ino = null;
     var queue = Promise.resolve(), queued = false, running = 0, idle = [];
     var windowTimer = null, retryTimer = null, backoff = RETRY;
-    /* the wants: the window's end (ms) or null; { app, session } or null */
+    /* the wants: the window ({ until: monotonic ms, closes_at: wall ms }) or
+     * null; the follow ({ app, session }) or null */
     var want = { window: null, follow: null };
-    var windowRaised = false, windowClosing = false, windowError = null, windowRefused = false;
-    var followClosing = false;   /* a follow ended; its lease is still to give up */
-    var windowRestoreError = null;   /* why the window's own put-back failed */
-    var refused = null;          /* { session, at, error } of the last follow refused */
-    var failing = null;          /* why the last run left something undone */
+    /* the last window: its raise done, how it ended (null: none since the
+     * service started or since the next start; 'ended'; 'refused'), why it
+     * was refused, why what it left could not be put back */
+    var windowRaised = false, windowOutcome = null, windowError = null, windowRestoreError = null;
+    var followRestoreError = null;   /* why what a follow left could not be put back */
+    var refused = null;              /* { session, at (monotonic), error } of the last follow refused */
     function own() { try { return ino !== null && fs.statSync(sock).ino === ino; } catch (e) { return false; } }
     function end(err) {
         if (down) return;
@@ -516,32 +528,39 @@ function serve(fault, holder, up) {
         serial(function () { queued = false; return down ? null : reconcile(); });
     }
     function followRefused() {
-        return !!(want.follow && refused && refused.session === want.follow.session && Date.now() - refused.at < FOLLOW_RETRY_MS);
+        return !!(want.follow && refused && refused.session === want.follow.session && monoMs() - refused.at < FOLLOW_RETRY_MS);
     }
     function followWanted() { return !!want.follow && !followRefused(); }
-    /* What a window that ended left: its default log level, or the lease
-     * while no follow holds it. */
-    function windowLeft() {
-        return st.restore_level !== null && st.restore_level !== undefined || (st.owned && !followWanted());
+    function levelLeft() { return st.restore_level !== null && st.restore_level !== undefined; }
+    /* The lease's owner: the want it is held for (the window while both are
+     * wanted), kept once none is, for whom its put-back is. */
+    function ownLease() {
+        if (!st.owned) return;
+        if (want.window) st.lease_owner = 'window';
+        else if (followWanted()) st.lease_owner = 'follow';
     }
+    /* What the last window left: its default log level, or the lease it owns. */
+    function windowLeft() { return levelLeft() || (st.owned && st.lease_owner === 'window' && !want.window); }
+    /* What the last follow left: its contexts, or the lease it owns. */
+    function followLeft() { return (st.restore_contexts || []).length > 0 || (st.owned && st.lease_owner === 'follow' && !followWanted()); }
     function windowState() {
         if (want.window) return windowRaised ? 'open' : 'opening';
-        if (windowRefused) return !windowLeft() ? 'refused' : windowRestoreError ? 'restore_failed' : 'closing';
-        if (windowClosing) return !windowLeft() ? 'closed' : windowRestoreError ? 'restore_failed' : 'closing';
-        return 'closed';
+        if (windowOutcome === null) return 'closed';
+        if (windowLeft()) return windowRestoreError ? 'restore_failed' : 'closing';
+        return windowOutcome === 'refused' ? 'refused' : 'closed';
     }
     function followState() {
         if (want.follow) return followRefused() ? 'refused' : st.lease === 'open' && st.contexts_session === want.follow.session ? 'open' : 'opening';
-        return (st.restore_contexts || []).length || (followClosing && st.owned && !want.window) ? 'closing' : 'off';
+        return followLeft() ? 'closing' : 'off';
     }
     function save() {
-        st.state = windowState();
-        st.closes_at = want.window;
-        var ws = windowState();
-        st.error = ws === 'closed' ? null : ws === 'restore_failed' ? windowRestoreError || windowError : windowError;
+        var ws = windowState(), fs_ = followState();
+        st.state = ws;
+        st.closes_at = want.window ? want.window.closes_at : null;
+        st.error = ws === 'refused' ? windowError : ws === 'restore_failed' ? windowRestoreError : null;
         st.follow = want.follow ? want.follow.app : null;
-        st.follow_state = followState();
-        st.follow_error = st.follow_state === 'refused' ? refused.error : st.follow_state === 'off' ? null : failing;
+        st.follow_state = fs_;
+        st.follow_error = fs_ === 'refused' ? refused.error : fs_ === 'off' ? null : followRestoreError;
         if (holder) st.holder = holder;
         writeState(st);
     }
@@ -554,7 +573,14 @@ function serve(fault, holder, up) {
         st = await restoreOnce();
         if (down) return;
         st.restore_contexts = st.restore_contexts || [];
-        if (left(st)) { failing = st.error; kick(); }
+        if (left(st)) {
+            /* a restore that failed stays shown, on the row of whom it is for */
+            if (levelLeft() || (st.owned && st.lease_owner !== 'follow')) { windowOutcome = 'ended'; windowRestoreError = st.error; }
+            if (st.restore_contexts.length || (st.owned && st.lease_owner === 'follow')) followRestoreError = st.error;
+            if (st.owned && !st.lease_owner) st.lease_owner = 'window';
+            save();
+            kick();
+        }
         server = net.createServer(accept);
         server.on('error', end);
         var bound = sock + '.' + process.pid + '-' + (++binds);
@@ -587,38 +613,36 @@ function serve(fault, holder, up) {
         });
     }
     /* A command's change of the wants, saved (a save that throws takes the
-     * service down), and the reconciler kicked. */
-    /* A command that only repeats the wants kicks nothing while a run is
-     * under way or a retry waits: only the backoff tries again. */
+     * service down), and the reconciler kicked. A command that only repeats
+     * the wants kicks nothing while a run is under way or a retry waits:
+     * only the backoff tries again. */
     function busyNow() { return !!retryTimer || running > 0; }
     function command(msg) {
         if (msg.cmd === 'start' && !want.window) {
-            want.window = Date.now() + DURATION;
-            windowRaised = windowClosing = windowRefused = false;
-            windowError = null;
+            want.window = { until: monoMs() + DURATION, closes_at: Date.now() + DURATION };
+            windowRaised = false;
+            windowOutcome = 'ended';
+            windowError = windowRestoreError = null;
             save();
             kick();
         } else if (msg.cmd === 'stop' && want.window) {
             want.window = null;
-            windowClosing = true;
-            windowError = null;
             save();
             kick();
         } else if (msg.cmd === 'follow' && APPS[msg.app] && typeof msg.session === 'string') {
             if (!want.follow || want.follow.app !== msg.app || want.follow.session !== msg.session) {
                 want.follow = { app: msg.app, session: msg.session };
-                followClosing = false;
                 save();
                 if (!followRefused()) kick();
             } else if (!busyNow() && !followRefused()) kick();
         } else if (msg.cmd === 'unfollow' && want.follow) {
             want.follow = null;
-            followClosing = true;
             save();
             kick();
         } else if (msg.cmd === 'unfollow' && !busyNow() && followState() === 'closing') kick();
     }
-    /* Tracing ON: checks that change nothing, then the mode saved and set. */
+    /* Tracing ON: checks that change nothing, then the mode saved, with whom
+     * the lease is for, and set. */
     async function open(followOnly) {
         if (await listening()) throw new Error('Existing DLT listener active; capture refused');
         if (!(await registeredClient())) throw new Error('No registered DLT client; capture refused');
@@ -633,6 +657,7 @@ function serve(fault, holder, up) {
         st.owned = true;
         st.restore_mode = mode;
         st.lease = 'opening';
+        st.lease_owner = followOnly ? 'follow' : 'window';
         save();
         await setMode(1);
         if (!(await listening())) throw new Error('DLT acknowledged ON but listener did not open');
@@ -663,7 +688,7 @@ function serve(fault, holder, up) {
             var info = await appInfo(a.apid);
             if (!info) throw new Error('DLT lists no app ' + a.apid);
             if (!a.desc.test(info.desc)) throw new Error('DLT app ' + a.apid + ' is "' + info.desc + '", not ' + app + '\'s');
-            var def = st.restore_level !== null && st.restore_level !== undefined ? st.restore_level : await getLevel();
+            var def = levelLeft() ? st.restore_level : await getLevel();
             var list = info.contexts.filter(function (c) { return CINEMO_CONTEXT.test(c.desc) && (c.level < 0 ? def : c.level) < LEVEL; });
             for (var i = 0; i < list.length; i++) {
                 var c = list[i];
@@ -686,62 +711,79 @@ function serve(fault, holder, up) {
     }
     /* One run: the daemon brought step by step to the wants as they are
      * after each step (a command may change them while a step waits); a step
-     * acts for the wants it was started for. what the window's own steps
-     * leave undone is the window's error; the rest the follow's. */
+     * acts for the wants it was started for. Each step's failure is the
+     * window's or the follow's: a default log level the window's, contexts
+     * the follow's, the mode the lease owner's. The lease is put back at
+     * most once a run. */
     async function reconcile() {
         clearTimeout(retryTimer);
         retryTimer = null;
-        var why = [], windowWhy = [];
-        if (want.window && want.window <= Date.now()) { want.window = null; windowClosing = true; windowError = null; }
+        var why = { window: [], follow: [] }, modeTried = false;
+        function blame(owner, msg) { why[owner === 'follow' ? 'follow' : 'window'].push(msg); }
+        /* the mode back, once a run, its failure the owner's */
+        async function modeBack() {
+            if (modeTried || !st.owned) return;
+            modeTried = true;
+            try { await putContextsBack(st); } catch (err) { why.follow.push(err.message); }
+            try {
+                await setMode(st.restore_mode);
+                if (await listening()) throw new Error('DLT listener still open after restore');
+                st.owned = false;
+                st.lease = 'closed';
+            } catch (err) { blame(st.lease_owner, err.message); }
+            save();
+        }
+        if (want.window && want.window.until <= monoMs()) { want.window = null; windowOutcome = 'ended'; }
+        ownLease();
         if (st.owned && st.lease === 'open' && !(await listening()) && (await delay(LOST_MS), !(await listening()))) {
             /* another client switched tracing off, or the daemon restarted:
              * a listener missing from two reads LOST_MS apart (one read of
              * the socket tables can miss a line while they change) */
-            try { await putContextsBack(st); } catch (err) { why.push(err.message); }
-            if (st.restore_level !== null && st.restore_level !== undefined) {
+            try { await putContextsBack(st); } catch (err) { why.follow.push(err.message); }
+            if (levelLeft()) {
                 try { await setLevel(st.restore_level); st.restore_level = null; }
-                catch (err) { windowWhy.push('default log level not put back: ' + err.message); }
+                catch (err) { why.window.push('default log level not put back: ' + err.message); }
             }
+            blame(st.lease_owner, 'DLT listener closed by another client');
             st.owned = false;
             st.lease = 'closed';
             st.contexts_app = st.contexts_session = null;
             windowRaised = false;
-            why.push('DLT listener closed by another client');
             save();
         }
-        if (st.owned && st.lease !== 'open') {
-            /* half open (an open or a restore that failed): put back first */
-            try { await putBack(st); } catch (err) { why.push(err.message); }
-        }
+        /* half open (an open, or a put-back, that failed): put back first */
+        if (st.owned && st.lease !== 'open') await modeBack();
         var known = null;
         var forWindow = !!want.window, forFollow = followWanted() ? want.follow : null;
-        if ((forWindow || forFollow) && !st.owned) {
+        if ((forWindow || forFollow) && !st.owned && !modeTried) {
             try { known = await open(!forWindow); }
             catch (err) {
                 if (forWindow && want.window) {
                     want.window = null;
-                    windowRefused = true;
+                    windowOutcome = 'refused';
                     windowError = err.message;
                 }
-                if (forFollow) refused = { session: forFollow.session, at: Date.now(), error: err.message };
-                if (st.owned) (forWindow ? windowWhy : why).push(err.message);
+                if (forFollow) refused = { session: forFollow.session, at: monoMs(), error: err.message };
                 save();
+                /* changed before it failed: put back now */
+                await modeBack();
             }
         }
         if (want.window && !windowRaised && st.lease === 'open') {
             try { await raiseDefault(known); windowRaised = true; }
             catch (err) {
                 want.window = null;
-                windowRefused = true;
+                windowOutcome = 'refused';
                 windowError = 'default log level not raised: ' + err.message;
             }
             save();
         }
-        if (!want.window && st.restore_level !== null && st.restore_level !== undefined) {
+        if (!want.window && levelLeft()) {
             try { await setLevel(st.restore_level); st.restore_level = null; save(); }
-            catch (err) { windowWhy.push('default log level not put back: ' + err.message); }
+            catch (err) { why.window.push('default log level not put back: ' + err.message); }
         }
         if (!want.window) windowRaised = false;
+        ownLease();
         /* the contexts of an app no longer followed (or another session's)
          * back; the followed app's saved levels are raised again as they are */
         var fol = followWanted() && st.lease === 'open' ? want.follow : null;
@@ -749,7 +791,7 @@ function serve(fault, holder, up) {
         if (st.contexts_session !== (fol && fol.session) || st.restore_contexts.some(function (c) { return c.apid !== mine; })) {
             if (!fol || st.contexts_app !== fol.app) {
                 try { await putContextsBack(st, function (c) { return c.apid !== mine; }); }
-                catch (err) { why.push(err.message); }
+                catch (err) { why.follow.push(err.message); }
             }
             if (st.contexts_session !== (fol && fol.session)) { st.contexts_app = st.contexts_session = null; st.contexts = null; }
             save();
@@ -757,27 +799,16 @@ function serve(fault, holder, up) {
         fol = followWanted() && st.lease === 'open' ? want.follow : null;
         if (fol && st.contexts_session !== fol.session && !st.restore_contexts.some(function (c) { return c.apid !== APPS[fol.app].apid; }))
             await raiseContexts(fol.app, fol.session);
-        if (!want.window && !followWanted() && st.owned) {
-            try { await putContextsBack(st); } catch (err) { why.push(err.message); }
-            try {
-                await setMode(st.restore_mode);
-                if (await listening()) throw new Error('DLT listener still open after restore');
-                st.owned = false;
-                st.lease = 'closed';
-            } catch (err) { (windowClosing || windowRefused ? windowWhy : why).push(err.message); }
-            save();
-        }
-        if (!st.owned || want.window || followWanted()) followClosing = followClosing && !!(st.restore_contexts || []).length;
-        failing = why.concat(windowWhy).length ? why.concat(windowWhy).join('; ') : null;
-        windowRestoreError = windowWhy.length ? windowWhy.join('; ') : null;
-        if (windowClosing && !windowLeft()) windowClosing = false;
+        if (!want.window && !followWanted()) await modeBack();
+        windowRestoreError = why.window.length ? why.window.join('; ') : null;
+        followRestoreError = why.follow.length ? why.follow.join('; ') : null;
         save();
-        if (failing || left(st) && !want.window && !followWanted()) {
+        if (why.window.length || why.follow.length || left(st) && !want.window && !followWanted()) {
             retryTimer = setTimeout(kick, backoff);
             backoff = Math.min(backoff * 2, RETRY_MAX);
         } else backoff = RETRY;
         clearTimeout(windowTimer);
-        if (want.window) windowTimer = setTimeout(kick, Math.max(0, want.window - Date.now()));
+        if (want.window) windowTimer = setTimeout(kick, Math.max(0, want.window.until - monoMs()));
     }
     return {
         ownsSocket: function () { return ino === null ? null : own(); },
