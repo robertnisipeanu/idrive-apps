@@ -527,6 +527,65 @@ async function closeTCP() {
     behavior = 'ok'; await until(function() { return !state().owned && !state().restore_contexts.length; });
     console.log('ok a restore that fails at the service\'s start stays shown: a window\'s on its row, a follow\'s on the follow\'s');
 
+    /* one run's effects, on a service whose retry is slow */
+    daemon.kill('SIGTERM'); await daemon.result;
+    async function slow() {
+        daemon = spawn([], { WOC_CAPTURE_RETRY_MS: '5000', WOC_CAPTURE_MS: '5000' });
+        await until(async function() { try { await command('status'); return true; } catch(e) { return false; } });
+    }
+    async function fresh() {
+        daemon.kill('SIGTERM'); await daemon.result; behavior = 'ok';
+        cleanup = spawn(['restore']); await cleanup.result;
+        await slow();
+    }
+    apps(); level = 4; records(RESUME); await slow();
+    behavior = 'reject'; await command('start'); await until(function() { return state().state === 'restore_failed'; });
+    behavior = 'ok'; from = reqs.length;
+    await command('start'); await until(function() { return state().state === 'open' || state().state === 'closed'; });
+    assert.strictEqual(state().state, 'open', 'a start after a half-open lease is put back opens in the same run: ' + JSON.stringify(state()));
+    assert.deepStrictEqual(reqs.slice(from).filter(function (r) { return /^mode/.test(r); }), ['mode 0', 'mode 1']);
+    await command('stop'); await until(function() { return state().state === 'closed' && !state().owned; });
+    console.log('ok a start after a half-open lease is put back opens in that run');
+
+    await fresh(); behavior = 'reject';
+    await follow('carplay', 'b1'); await until(function() { return state().follow_state === 'refused' && state().owned; });
+    await command('start'); await delay(200); await command('stop'); await delay(200);
+    assert.notStrictEqual(state().state, 'restore_failed', 'a follow\'s half-open lease is not the window\'s: ' + JSON.stringify(state()));
+    await fresh(); behavior = 'reject';
+    await command('start'); await until(function() { return state().state === 'restore_failed'; });
+    await follow('aapd', 'b2'); await delay(300);
+    assert.strictEqual(state().state, 'restore_failed', 'a window\'s half-open lease stays the window\'s: ' + JSON.stringify(state()));
+    console.log('ok a half-open lease stays its opener\'s until it is put back');
+
+    await fresh(); from = reqs.length;
+    await command('start'); await until(function() { return state().state === 'open'; });
+    await closeTCP(); records({ '20001_dltd.idlt': [line(1, 'Tracing ON: Switched to buffer state for socket connections ')] });
+    await follow('carplay', 'd1'); await until(function() { return reqs.slice(from).filter(function (r) { return r === 'mode 1'; }).length === 2 && state().state === 'open' && state().follow_state === 'open'; });
+    seen = await command('stop');
+    assert.notStrictEqual(seen.state, 'restore_failed', 'a lost listener whose lease opened again is no window error: ' + JSON.stringify(seen));
+    await command('unfollow'); await until(function() { return !state().owned; });
+    assert.strictEqual(state().state, 'closed', JSON.stringify(state()));
+    console.log('ok a lost listener whose lease opens again leaves no error');
+
+    await fresh(); apps(); level = 0;
+    await followOpen('carplay', 'e1'); ctxReject = true; from = reqs.length;
+    await command('unfollow'); await delay(600);
+    var sets = reqs.slice(from).filter(function (r) { return r === 'ctx ACP/CCIN -1'; }).length;
+    assert.strictEqual(sets, 1, 'each context put back once a run: ' + JSON.stringify(reqs.slice(from)));
+    assert.strictEqual((state().follow_error.match(/context levels not put back/g) || []).length, 1, state().follow_error);
+    ctxReject = false;
+    console.log('ok each context put back once a run');
+
+    daemon.kill('SIGKILL'); await daemon.result; behavior = 'ok';
+    cleanup = spawn(['restore']); await cleanup.result;
+    fs.writeFileSync(path.join(env.WOC_CAPTURE_DIR, 'state.json'), JSON.stringify({ state: 'opening', owned: false, closes_at: Date.now() + 300000,
+        error: null, follow: 'carplay', follow_state: 'refused', follow_error: 'Existing DLT listener active; capture refused', restore_contexts: [] }) + '\n');
+    daemon = spawn(); await until(async function() { try { await command('status'); return true; } catch(e) { return false; } });
+    seen = await command('status');
+    assert.strictEqual(seen.state, 'closed'); assert.strictEqual(seen.closes_at, null);
+    assert.strictEqual(seen.follow, 'off'); assert.strictEqual(seen.follow_error, null);
+    console.log('ok a start leaves no window, follow or error of the last run that is not still to put back');
+
     apps(); level = 0; records(RESUME);
     await followOpen('carplay', 's8');
     daemon.kill('SIGKILL'); await daemon.result;
