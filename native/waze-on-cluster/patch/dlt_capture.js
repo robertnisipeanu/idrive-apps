@@ -374,8 +374,8 @@ async function putContextsBack(st, which) {
 /* Everything the lease changed put back, as far as each step goes: the
  * contexts, the default log level, then the tracing mode whatever the
  * first two did. The lease is given up once the mode is back and the
- * listener closed; what is not put back stays in st, with its reason
- * thrown. */
+ * listener closed (and is no longer open when that fails); what is not put
+ * back stays in st, with its reason thrown. */
 async function putBack(st) {
     var why = [];
     try { await putContextsBack(st); } catch (err) { why.push(err.message); }
@@ -392,8 +392,11 @@ async function putBack(st) {
             if (await listening()) throw new Error('DLT listener still open after restore');
             st.owned = false;
             st.lease = 'closed';
-            writeState(st);
-        } catch (err) { why.push(err.message); }
+        } catch (err) {
+            st.lease = 'closing';
+            why.push(err.message);
+        }
+        writeState(st);
     }
     if (why.length) throw new Error(why.join('; '));
 }
@@ -505,7 +508,7 @@ function serve(fault, holder, up, note) {
     var windowRaised = false, windowOutcome = null, windowError = null, windowRestoreError = null;
     var followRestoreError = null;   /* why what a follow left could not be put back */
     var refused = null;              /* { session, at (monotonic), error } of the last follow refused */
-    var leases = 0;                  /* leases opened since the service started */
+    var leases = 0, raises = 0;      /* leases opened, default level raises saved, since the service started */
     function own() { try { return ino !== null && fs.statSync(sock).ino === ino; } catch (e) { return false; } }
     function end(err) {
         if (down) return;
@@ -681,7 +684,7 @@ function serve(fault, holder, up, note) {
     async function raiseDefault(known) {
         var level = known === null || known === undefined ? await getLevel() : known;
         if (level >= LEVEL) return;
-        if (!levelLeft()) st.restore_level = level;
+        if (!levelLeft()) { st.restore_level = level; raises++; }
         save();
         await setLevel(LEVEL);
     }
@@ -720,18 +723,21 @@ function serve(fault, holder, up, note) {
      * after each step (a command may change them while a step waits); a step
      * acts for the wants it was started for. Each step's failure is the
      * window's or the follow's: a default log level the window's, contexts
-     * the follow's, the mode the lease owner's. Each lease's mode, the
-     * default log level and each context are put back at most once a run. */
+     * the follow's, the mode the lease owner's. Each put-back is tried at
+     * most once a run for what it is for: a lease's mode once for that
+     * lease, the default log level once for that raise, a context once for
+     * that save; a lease, raise or save after one put back gets its own. */
     async function reconcile() {
         clearTimeout(retryTimer);
         retryTimer = null;
-        var why = { window: [], follow: [] }, modeFor = -1, levelTried = false, contextsTried = false;
+        var why = { window: [], follow: [] }, modeFor = -1, levelFor = -1, ctxTried = [];
         function blame(owner, msg) { why[owner === 'follow' ? 'follow' : 'window'].push(msg); }
-        /* the contexts not of apid (all with none) back: all of them once a run */
+        /* the saved contexts not of apid (all with none) back, each saved
+         * context once a run */
         async function contextsBack(apid) {
-            if (!apid && contextsTried) return;
-            if (!apid) contextsTried = true;
-            try { await putContextsBack(st, apid ? function (c) { return c.apid !== apid; } : null); }
+            function due(c) { return (!apid || c.apid !== apid) && ctxTried.indexOf(c) < 0; }
+            if (!st.restore_contexts.some(due)) return;
+            try { await putContextsBack(st, function (c) { if (!due(c)) return false; ctxTried.push(c); return true; }); }
             catch (err) { why.follow.push(err.message); }
         }
         /* the mode back, once a run for each lease, its failure the owner's;
@@ -751,10 +757,10 @@ function serve(fault, holder, up, note) {
             }
             save();
         }
-        /* the default log level back, once a run */
+        /* the default log level back, once a run for each raise */
         async function levelBack() {
-            if (levelTried || !levelLeft()) return;
-            levelTried = true;
+            if (!levelLeft() || levelFor === raises) return;
+            levelFor = raises;
             try { await setLevel(st.restore_level); st.restore_level = null; }
             catch (err) { why.window.push('default log level not put back: ' + err.message); }
             save();

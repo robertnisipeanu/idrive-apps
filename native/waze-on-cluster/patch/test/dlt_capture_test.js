@@ -624,6 +624,49 @@ async function closeTCP() {
     refuseIf = null;
     console.log('ok the default log level put back at most once a run');
 
+    /* each put-back once a run for what it is for: a level raised after one
+     * put back, a context saved after one put back, get their own */
+    var BUFFER = { '20001_dltd.idlt': [line(1, 'Tracing ON: Switched to buffer state for socket connections ')] };
+    var since;
+    function ctxSince(r) { return reqs.slice(from).filter(function (x) { return x === r; }).length; }
+    await fresh(); apps(); level = 0;
+    await command('start'); await until(function() { return state().state === 'open'; });
+    await closeTCP(); records(BUFFER); behavior = 'raise-reject'; from = reqs.length;
+    await follow('carplay', 'r1'); await until(function() { return state().state !== 'open' && state().state !== 'opening'; }); await delay(300);
+    assert.deepStrictEqual([levelBacks(), state().state, state().restore_level], [2, 'refused', null],
+        'a level raised after a lost listener\'s put-back, whose raise fails: ' + JSON.stringify([reqs.slice(from), state()]));
+    behavior = 'ok'; await off();
+    console.log('ok a level raised again after a put-back in the same run is put back in that run');
+
+    await fresh(); apps(); level = 0;
+    await followOpen('carplay', 't1'); ctxReject = true; ctxDelay = 150; from = reqs.length;
+    await follow('aapd', 't2'); await until(function() { return ctxSince('ctx ACP/CCIN -1') > 0; });
+    await command('unfollow'); await until(function() { return !state().owned; });
+    since = reqs.slice(from); since = since.slice(0, since.indexOf('mode 2'));
+    assert.deepStrictEqual(since.filter(function (r) { return r === 'ctx ACP/CCIN -1'; }).length, 1, 'an app switch, then an unfollow, in one run: ' + JSON.stringify(reqs.slice(from)));
+    ctxReject = false; ctxDelay = 0;
+    await fresh(); apps(); level = 0;
+    await followOpen('carplay', 'u1'); await closeTCP(); records(BUFFER); ctxDelay = 150; from = reqs.length;
+    await follow('carplay', 'u1'); await until(function() { return ctxSince('ctx ACP/CCIN 4') > 0; });
+    await command('unfollow'); await until(function() { return !state().owned; }); ctxDelay = 0;
+    since = reqs.slice(from); var back = since.lastIndexOf('ctx ACP/CCIN -1'), lastMode = since.length - 1 - since.slice().reverse().findIndex(function (r) { return /^mode/.test(r); });
+    assert(back > since.indexOf('ctx ACP/CCIN 4') && back < lastMode, 'a context saved after the run\'s first put-back goes back before the mode: ' + JSON.stringify(since));
+    assert.deepStrictEqual(state().restore_contexts, []);
+    console.log('ok each saved context put back once a run, before the mode, whichever step asks');
+
+    /* a startup restore that fails leaves the follow's lease its own */
+    await fresh(); apps(); level = 0;
+    await followOpen('carplay', 'v1');
+    daemon.kill('SIGKILL'); await daemon.result;
+    behavior = 'raise-and-restore-reject'; ctxReject = true; ctxDelay = 100;
+    await slow(); await command('start'); await delay(800);
+    assert.strictEqual(state().lease_owner, 'follow', JSON.stringify(state()));
+    assert.notStrictEqual(state().state, 'restore_failed', 'a follow\'s lease the startup restore could not put back is not the window\'s: ' + JSON.stringify(state()));
+    assert(/rejected mode/.test(state().follow_error), JSON.stringify(state()));
+    behavior = 'ok'; ctxReject = false; ctxDelay = 0;
+    await command('stop'); await until(function() { return !state().owned && !state().restore_contexts.length; });
+    console.log('ok a follow\'s lease the startup restore could not put back stays the follow\'s');
+
     daemon.kill('SIGKILL'); await daemon.result; behavior = 'ok';
     cleanup = spawn(['restore']); await cleanup.result;
     fs.writeFileSync(path.join(env.WOC_CAPTURE_DIR, 'state.json'), JSON.stringify({ state: 'opening', owned: false, closes_at: Date.now() + 300000,
