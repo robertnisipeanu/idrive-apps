@@ -62,6 +62,8 @@ public:
         uint64_t lost = 0;      /* packets missing by sequence number, over all gaps */
         uint64_t dropped = 0;   /* NAL units or fragments discarded (loss, unsupported) */
         uint64_t bad = 0;       /* datagrams that are not a parseable RTP H.264 packet */
+        uint64_t bytes = 0;     /* of the RTP packets parsed, with their headers */
+        uint64_t largest_au = 0;   /* NAL bytes of the largest access unit since take_largest_au */
     };
 
     /* One datagram. Returns false, and drops it, if it is not an RTP v2
@@ -76,6 +78,13 @@ public:
     void flush_au(const Sink &sink);
 
     const Stats &stats() const { return stats_; }
+    /* The largest access unit's NAL bytes since the last call; starts again. */
+    uint64_t take_largest_au()
+    {
+        const uint64_t n = stats_.largest_au;
+        stats_.largest_au = 0;
+        return n;
+    }
 
     /* Whether the last access unit end delivered came from the marker bit
      * (false: from the next timestamp). */
@@ -97,6 +106,7 @@ private:
     bool au_vcl_ = false;        /* at least one complete VCL slice in the open access unit */
     bool vcl_done_ = false;      /* this packet completed a slice */
     bool ended_by_marker_ = false;
+    uint64_t au_bytes_ = 0;      /* NAL bytes delivered in the open access unit */
     Stats stats_;
 };
 

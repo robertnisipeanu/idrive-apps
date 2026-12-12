@@ -3,6 +3,7 @@
 #include "map_feeds.h"
 
 #include <algorithm>
+#include <cstdio>
 
 #include "log.h"
 
@@ -313,7 +314,10 @@ void MapFeeds::request_report()
 
 std::string MapFeeds::report() const
 {
-    return (cluster_ ? cluster_->report() : std::string()) + (hud_ ? "--- hud\n" + hud_->report() : std::string());
+    char line[96];
+    std::snprintf(line, sizeof line, "pictures: cluster=%llu hud=%llu\n",
+                  (unsigned long long)(cluster_ ? cluster_->offered() : 0), (unsigned long long)(hud_ ? hud_->offered() : 0));
+    return line + (cluster_ ? cluster_->report() : std::string()) + (hud_ ? "--- hud\n" + hud_->report() : std::string());
 }
 
 }  // namespace woc

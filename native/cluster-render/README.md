@@ -286,6 +286,10 @@ within one budget (`src/governor.h`, `kit/upload_pacer.h`):
 
 `cluster-render status` and `/run/cluster-render/status.txt` show the cap,
 why it is what it is, and the remembered ceiling.
+`/run/cluster-render/counters.txt` holds the bytes, frames and budget holds
+every layer has written since the start (`upload: bytes=… frames=…
+holds=…`), rewritten each second something is written, for the upload's
+rate a second.
 
 ### Layers
 

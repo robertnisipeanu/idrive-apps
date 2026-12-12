@@ -4818,8 +4818,45 @@ static void idle_cadence_and_status_file()
     r.pump(100);
     ok("dropping timed effect returns shown static target to 250 ms cadence", r.svc->timeout_ms(r.now) == 250);
 
+    /* counters.txt: every layer's writes since the start, a dropped layer's
+     * kept, rewritten only in a second something was written. */
+    const std::string counters_path = dir + "/counters.txt";
+    auto counters = [&counters_path]() {
+        std::ifstream in(counters_path);
+        std::string line;
+        std::getline(in, line);
+        return line;
+    };
+    ok("counters.txt: written once nothing was written yet", counters() == "upload: bytes=0 frames=0 holds=0");
+    cr::LayerOptions vl;
+    vl.target = "map";
+    const uint32_t video = c.video(vl, cr::VideoOptions());
+    const std::vector<uint8_t> f = atlas(1);
+    uint64_t sent = 0;
+    for (int k = 0; k < 3; k++) {
+        c.frame(video, f.data(), f.size(), 1 + k);
+        r.pump(400);
+    }
+    r.pump(1100);
+    unsigned long long bytes = 0, frames = 0, holds = 0;
+    const std::string after = counters();
+    const bool parsed = std::sscanf(after.c_str(), "upload: bytes=%llu frames=%llu holds=%llu", &bytes, &frames, &holds) == 3;
+    sent = frames;
+    ok("counters.txt: the video's frames and bytes counted", parsed && frames >= 1 && bytes > 0);
+    c.drop(video);
+    r.pump(1100);
+    struct stat sc0, sc1;
+    const bool c0 = stat(counters_path.c_str(), &sc0) == 0;
+    r.pump(2200);
+    const bool c1 = stat(counters_path.c_str(), &sc1) == 0;
+    unsigned long long bytes2 = 0, frames2 = 0, holds2 = 0;
+    std::sscanf(counters().c_str(), "upload: bytes=%llu frames=%llu holds=%llu", &bytes2, &frames2, &holds2);
+    ok("counters.txt: a dropped layer's writes kept, not rewritten while nothing is written",
+       c0 && c1 && sc0.st_ino == sc1.st_ino && frames2 == sent && bytes2 == bytes);
+
     r.svc.reset();
     unlink(status_path.c_str());
+    unlink(counters_path.c_str());
     rmdir(dir.c_str());
 }
 

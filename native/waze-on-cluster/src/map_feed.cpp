@@ -520,8 +520,10 @@ bool MapFeed::sending() const
 /* Counted as the frames the client would send, whether or not they go. */
 void MapFeed::offer(std::vector<uint8_t> *atlas, uint64_t id, int64_t now_ms)
 {
-    if (layer_ && client_.connected())
+    if (layer_ && client_.connected()) {
         frames_++;
+        offered_++;
+    }
     if (scaling_ || !sending() || unseen() || !client_.frame(layer_, atlas, id)) {
         hold(atlas, id);
     } else {
@@ -536,8 +538,10 @@ void MapFeed::offer_part(std::vector<uint8_t> *atlas, uint64_t id, const OutputP
 {
     if (!part_.set() || part != part_)
         return;   /* made for a part the layer no longer shows */
-    if (layer_ && client_.connected())
+    if (layer_ && client_.connected()) {
         frames_++;
+        offered_++;
+    }
     hold(atlas, id);
     held_part_ = part;
     send_pending(now_ms);
@@ -547,8 +551,10 @@ void MapFeed::offer_part(std::vector<uint8_t> *atlas, uint64_t id, const OutputP
 void MapFeed::repeat(uint64_t id, int64_t now_ms)
 {
     id_ = id;
-    if (layer_ && client_.connected())
+    if (layer_ && client_.connected()) {
         frames_++;
+        offered_++;
+    }
     if (sending() && !unseen())
         send_newest();
     count_second(now_ms);

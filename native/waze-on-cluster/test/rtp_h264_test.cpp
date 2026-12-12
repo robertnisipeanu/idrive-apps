@@ -88,6 +88,28 @@ static void single_nal_units()
     CHECK(r.stats().gaps == 0 && r.stats().dropped == 0 && r.stats().bad == 0);
 }
 
+/* The bytes of the packets parsed, and the largest access unit's NAL bytes
+ * since it was last taken. */
+static void bytes_and_largest_au()
+{
+    RtpH264 r;
+    Out o;
+    const Bytes p1 = rtp(1, 1000, true, kSps), p2 = rtp(2, 1000, true, kPps), p3 = rtp(3, 1000, false, kIdr);
+    const Bytes p4 = rtp(4, 2500, true, kP), p5 = rtp(5, 4000, true, kP);
+    push(r, o, p1);
+    push(r, o, p2);
+    push(r, o, p3);
+    CHECK(r.stats().largest_au == 0);   /* the access unit is still open */
+    push(r, o, p4);                     /* ends the IDR's, then the P slice's */
+    CHECK(r.stats().bytes == p1.size() + p2.size() + p3.size() + p4.size());
+    const uint64_t idr_au = raw_nal(kSps).size() + raw_nal(kPps).size() + raw_nal(kIdr).size();
+    CHECK(r.take_largest_au() == idr_au);
+    CHECK(r.take_largest_au() == 0);
+    push(r, o, p5);
+    CHECK(r.take_largest_au() == raw_nal(kP).size());
+    CHECK(!push(r, o, Bytes(5, 0x80)) && r.stats().bytes == p1.size() + p2.size() + p3.size() + p4.size() + p5.size());
+}
+
 static void marker_ends_au_on_slice()
 {
     RtpH264 r;
@@ -527,6 +549,7 @@ static void idle_au_flush()
 int main(int argc, char **argv)
 {
     single_nal_units();
+    bytes_and_largest_au();
     marker_ends_au_on_slice();
     idle_au_flush();
     fu_a_three_parts();

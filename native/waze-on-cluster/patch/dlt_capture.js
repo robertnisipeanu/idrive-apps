@@ -134,6 +134,62 @@ function setLevel(level) {
     });
 }
 
+/* A context's log level (OFF=0 .. VERBOSE=6; -1: it follows the default),
+ * as dlt-control -l sets it: the daemon passes it to the app. */
+function setContextLevel(apid, ctid, level) {
+    var data = Buffer.alloc(13);
+    data.write(apid, 0, 4, 'latin1');
+    data.write(ctid, 4, 4, 'latin1');
+    data[8] = level & 0xff;
+    data.write('remo', 9, 4, 'latin1');
+    return request(0x01, data).then(function (reply) {
+        if (reply[0] !== 0) throw new Error('DLT rejected the log level of ' + apid + '/' + ctid + ': ' + reply[0]);
+    });
+}
+
+/* get_log_info's reply with descriptions (options 7): [{ apid, desc,
+ * contexts: [{ ctid, level, desc }] }]. */
+function parseLogInfo(reply) {
+    if (reply[0] !== 7) throw new Error('DLT log info unavailable: status ' + reply[0]);
+    var o = 1, apps = [];
+    function take(n) {
+        if (o + n > reply.length) throw new Error('DLT log info cut short');
+        o += n;
+        return reply.slice(o - n, o);
+    }
+    function u16() { return take(2).readUInt16LE(0); }
+    function id() { return take(4).toString('latin1').replace(/\0+$/, ''); }
+    for (var a = u16(), i = 0; i < a; i++) {
+        var app = { apid: id(), contexts: [] };
+        for (var c = u16(), j = 0; j < c; j++) {
+            var ctid = id(), level = take(2).readInt8(0);
+            app.contexts.push({ ctid: ctid, level: level, desc: take(u16()).toString('latin1') });
+        }
+        app.desc = take(u16()).toString('latin1');
+        apps.push(app);
+    }
+    return apps;
+}
+
+/* The apps a follow names: CarPlay's and Android Auto's DLT app, each
+ * checked by its description before its contexts change. Their Cinemo
+ * contexts (by the context's description) carry Cinemo's lines. */
+var APPS = { carplay: { apid: 'ACP', desc: /carplay/i }, aapd: { apid: 'AAPD', desc: /android auto/i } };
+var CINEMO_CONTEXT = /^cinemo/i;
+
+/* One app's entry of get_log_info, or null when DLT does not list it; asked
+ * of that app alone, so the reply stays small. */
+function appInfo(apid) {
+    var data = Buffer.alloc(13);
+    data[0] = 7;
+    data.write(apid, 1, 4, 'latin1');
+    data.write('remo', 9, 4, 'latin1');
+    return request(0x03, data).then(function (reply) {
+        if (reply[0] === 8) return null;   /* no such app */
+        return parseLogInfo(reply).filter(function (a) { return a.apid === apid; })[0] || null;
+    });
+}
+
 async function listening() {
     // Connecting a probe client would drain the daemon's buffered startup logs.
     var read = false, open = false;
@@ -252,6 +308,19 @@ function baseline() {
     throw new Error('Starting DLT mode unknown; capture refused');
 }
 
+/* Lines in the daemon's record of the newest lifecycle (0 with none). */
+function recordLines() {
+    var newest = -1;
+    fs.readdirSync(TRACE).forEach(function (name) {
+        var m = /^(\d+)_dltd\.idlt$/.exec(name);
+        if (m && Number(m[1]) > newest) newest = Number(m[1]);
+    });
+    if (newest < 0) return 0;
+    return fs.readFileSync(path.join(TRACE, newest + '_dltd.idlt'), 'utf8').split('\n').filter(Boolean).length;
+}
+
+function monoMs() { var t = process.hrtime(); return t[0] * 1000 + t[1] / 1e6; }
+
 function delay(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); }
 
 /* One restore at a time in this process: a caller while one runs gets its
@@ -264,44 +333,153 @@ function restoreOnce() {
     return restoring;
 }
 
+function validContexts(list) {
+    return Array.isArray(list) && list.every(function (c) {
+        return c && typeof c.apid === 'string' && typeof c.ctid === 'string' && c.apid.length <= 4 && c.ctid.length <= 4 &&
+            Number.isInteger(c.level) && c.level >= -1 && c.level <= 6;
+    });
+}
+
+/* Whether anything the lease changed is still to put back. */
+function left(st) {
+    return !!(st.owned || (st.restore_level !== null && st.restore_level !== undefined) || (st.restore_contexts || []).length);
+}
+
+/* The contexts st.restore_contexts lists (those which(c) picks, or all) put
+ * back at their levels. One DLT
+ * no longer lists is done (its app ended); one it lists but refuses stays
+ * listed, for a later try, and its reason is thrown once the others are
+ * done. st is written after each. */
+async function putContextsBack(st, which) {
+    var keep = [], why = [];
+    var list = (st.restore_contexts || []).slice();
+    for (var i = 0; i < list.length; i++) {
+        var c = list[i];
+        if (which && !which(c)) { keep.push(c); continue; }
+        try { await setContextLevel(c.apid, c.ctid, c.level); }
+        catch (err) {
+            var still = true;
+            try {
+                var app = await appInfo(c.apid);
+                still = !!app && app.contexts.some(function (x) { return x.ctid === c.ctid; });
+            } catch (e) { /* unknown: kept */ }
+            if (still) { keep.push(c); why.push(c.apid + '/' + c.ctid + ': ' + err.message); }
+        }
+        st.restore_contexts = keep.concat(list.slice(i + 1));
+        writeState(st);
+    }
+    if (why.length) throw new Error('context levels not put back: ' + why.join('; '));
+}
+
+/* Everything the lease changed put back, as far as each step goes: the
+ * contexts, the default log level, then the tracing mode whatever the
+ * first two did. The lease is given up once the mode is back and the
+ * listener closed (and is no longer open when that fails); what is not put
+ * back stays in st, with its reason thrown. */
+async function putBack(st) {
+    var why = [];
+    try { await putContextsBack(st); } catch (err) { why.push(err.message); }
+    if (st.restore_level !== null && st.restore_level !== undefined) {
+        try {
+            await setLevel(st.restore_level);
+            st.restore_level = null;
+            writeState(st);
+        } catch (err) { why.push('default log level not put back: ' + err.message); }
+    }
+    if (st.owned) {
+        try {
+            await setMode(st.restore_mode);
+            if (await listening()) throw new Error('DLT listener still open after restore');
+            st.owned = false;
+            st.lease = 'closed';
+        } catch (err) {
+            st.lease = 'closing';
+            why.push(err.message);
+        }
+        writeState(st);
+    }
+    if (why.length) throw new Error(why.join('; '));
+}
+
+/* What state.json says the lease changed, put back (at the service's start
+ * and stop, and as the unit's ExecStopPost): up to 3 tries. */
 async function restore() {
-    var state = readState();
-    if (!state.owned) return state;
-    if (state.restore_mode !== 0 && state.restore_mode !== 2) throw new Error('Invalid saved DLT restore mode');
-    var level = state.restore_level;
+    var st = readState();
+    /* what is raised is only what the lease still lists */
+    st.contexts_app = st.contexts_session = null;
+    st.contexts = null;
+    st.lease = st.owned ? st.lease : 'closed';
+    if (!left(st)) return st;
+    if (st.owned && st.restore_mode !== 0 && st.restore_mode !== 2) throw new Error('Invalid saved DLT restore mode');
+    var level = st.restore_level;
     if (level !== undefined && level !== null && !(Number.isInteger(level) && level >= 0 && level < LEVEL))
         throw new Error('Invalid saved DLT restore level');
-    state.state = 'closing';
-    state.closes_at = null;
-    writeState(state);
+    if (st.restore_contexts !== undefined && !validContexts(st.restore_contexts)) throw new Error('Invalid saved DLT context levels');
+    st.state = 'closing';
+    st.closes_at = null;
+    writeState(st);
     var last;
     for (var i = 0; i < 3; i++) {
         try {
-            await setMode(state.restore_mode);
-            if (level !== undefined && level !== null) await setLevel(level);
-            if (await listening()) throw new Error('DLT listener still open after restore');
-            state.state = 'closed';
-            state.owned = false;
-            state.error = null;
-            writeState(state);
-            return state;
+            await putBack(st);
+            st.state = 'closed';
+            st.error = null;
+            st.follow = null;
+            st.follow_state = 'off';
+            st.follow_error = null;
+            writeState(st);
+            return st;
         } catch (err) {
             last = err;
             if (i < 2) await delay(200);
         }
     }
-    state.state = 'restore_failed';
-    state.error = last.message;
-    writeState(state);
-    return state;
+    st.state = 'restore_failed';
+    st.error = last.message;
+    writeState(st);
+    return st;
 }
 
-/* The capture service: its control socket (start, stop, status), the
- * capture window of at most DURATION and the restore retried every RETRY.
+/* The capture service: its control socket and the lease it keeps on the DLT
+ * daemon. Two wants decide the lease: a capture window (start, stop; at most
+ * DURATION) and a follow of CarPlay's or Android Auto's app (follow with app
+ * and session, unfollow). One reconciler, its runs one after another
+ * (kick), brings the daemon to them step by step:
+ * - tracing ON while either is wanted (open: refused without a change while
+ *   another listener is open, no app is registered, the starting mode
+ *   cannot be read, or, for a follow alone, the daemon's record of this
+ *   lifecycle has FOLLOW_LINES lines or more);
+ * - the default log level at INFO only while a window is wanted (a window
+ *   whose raise fails is refused, the level put back);
+ * - the Cinemo contexts of the followed app at INFO only while it is
+ *   followed.
+ * Each value to put back is in state.json before its change and stays there
+ * until it is put back; a step that fails is tried again, the wait doubling
+ * from RETRY to RETRY_MAX. A follow refused is not tried again for the same
+ * session before FOLLOW_RETRY_MS. A lease whose listener another client
+ * closed (or a daemon that restarted) has its levels put back and is given
+ * up without a mode request, then opened again if still wanted; that is
+ * noted in the capture's log, and is an error only if a put-back or the
+ * reopen fails.
+ *
+ * The lease records whom it is held for (lease_owner: the window while
+ * both are wanted, the one left once one ends); a mode put-back's failure
+ * is its owner's, a default log level's the window's, a context's the
+ * follow's. Durations (the window's bound, a refusal's wait) run on a
+ * monotonic clock.
+ *
+ * Replies carry the window as state ("opening", "open", "closing",
+ * "closed", "refused", "restore_failed") with closes_at and error, from the
+ * window's own steps and what it left, and the follow apart: follow ("off",
+ * "opening", "open", "refused", "closing"), follow_error and contexts (what
+ * was raised, or why not), so the app's capture row shows only windows. A
+ * put-back that failed before the service started stays shown, on its
+ * owner's row, until it is done.
+ *
  * fault(err) is called once with what would end the standalone process (a
  * failed start, a restore that throws, a socket error); the service is down
  * then: socket closed, timers cleared. holder (in a daemon that hosts it)
- * marks the captures it opens in state.json.
+ * marks the leases it opens in state.json.
  *
  * The socket is bound under a name of its own and renamed over
  * control.sock, so it replaces a stale one at once; when the service goes
@@ -309,39 +487,113 @@ async function restore() {
  * one another service (a waze-on-cluster-capture.service) bound since.
  *
  * Returns { stop(cb), ownsSocket() }. stop takes the service down, waits for
- * a step in progress (an opening capture, a restore) to end and restores a
- * capture this holder opened (with no holder, any capture), then cb(err).
- * ownsSocket: whether control.sock is still the service's socket (null
- * while it is not listening). */
+ * a run in progress to end and restores a lease this holder opened (with no
+ * holder, any lease), then cb(err). ownsSocket: whether control.sock is still
+ * the service's socket (null while it is not listening). */
+var RETRY_MAX = Number(process.env.WOC_CAPTURE_RETRY_MAX_MS) || 60000;
+var FOLLOW_RETRY_MS = Number(process.env.WOC_FOLLOW_RETRY_MS) || 600000;
+var FOLLOW_LINES = 400;
+var LOST_MS = 300;
 var binds = 0;
-function serve(fault, holder, up) {
-    var state = null, busy = false, timer = null, stopping = false, server = null, retry = null;
-    var down = false, running = 0, idle = [], stopped = null, sock = path.join(DIR, 'control.sock'), ino = null;
+function serve(fault, holder, up, note) {
+    var st = null, server = null, down = false, stopped = null, sock = path.join(DIR, 'control.sock'), ino = null;
+    var queue = Promise.resolve(), queued = false, running = 0, idle = [];
+    var windowTimer = null, retryTimer = null, backoff = RETRY;
+    /* the wants: the window ({ until: monotonic ms, closes_at: wall ms }) or
+     * null; the follow ({ app, session }) or null */
+    var want = { window: null, follow: null };
+    /* the last window: its raise done, its outcome (null: no window since
+     * the service started; 'ended': one wanted, or one that ended; 'refused'),
+     * why it was refused, why what it left could not be put back */
+    var windowRaised = false, windowOutcome = null, windowError = null, windowRestoreError = null;
+    var followRestoreError = null;   /* why what a follow left could not be put back */
+    var refused = null;              /* { session, at (monotonic), error } of the last follow refused */
+    var leases = 0, raises = 0;      /* leases opened, default level raises saved, since the service started */
     function own() { try { return ino !== null && fs.statSync(sock).ino === ino; } catch (e) { return false; } }
     function end(err) {
         if (down) return;
         down = true;
-        clearTimeout(timer);
-        timer = null;
-        clearInterval(retry);
+        clearTimeout(windowTimer);
+        clearTimeout(retryTimer);
         var mine = own();
         if (server) try { server.close(); } catch (e) {}
         if (mine) try { fs.unlinkSync(sock); } catch (e) {}
         ino = null;
         if (err) fault(err);
     }
-    /* Each asynchronous step; one that fails takes the service down. */
-    function step(fn) {
+    function whenIdle(f) { if (running) idle.push(f); else f(); }
+    /* One run of fn after those before it; one that throws takes the
+     * service down. */
+    function serial(fn) {
         running++;
-        fn().then(settled, function (err) { settled(); end(err); });
+        queue = queue.then(fn).then(settled, function (err) { settled(); end(err); });
     }
     function settled() { if (--running === 0) idle.splice(0).forEach(function (f) { f(); }); }
-    function whenIdle(f) { if (running) idle.push(f); else f(); }
-    function closeLater() { if (!down) step(close); }
-    step(async function () {
+    function kick() {
+        if (down || queued) return;
+        queued = true;
+        serial(function () { queued = false; return down ? null : reconcile(); });
+    }
+    function followRefused() {
+        return !!(want.follow && refused && refused.session === want.follow.session && monoMs() - refused.at < FOLLOW_RETRY_MS);
+    }
+    function followWanted() { return !!want.follow && !followRefused(); }
+    function levelLeft() { return st.restore_level !== null && st.restore_level !== undefined; }
+    /* The lease's owner: the want it is held for (the window while both are
+     * wanted), kept once none is, for whom its put-back is. Only an open
+     * lease changes hands: one half open (an open or a put-back that
+     * failed) stays its opener's until put back. */
+    function ownLease() {
+        if (!st.owned || st.lease !== 'open') return;
+        if (want.window) st.lease_owner = 'window';
+        else if (followWanted()) st.lease_owner = 'follow';
+    }
+    /* What the last window left: its default log level, or the lease it owns. */
+    function windowLeft() { return levelLeft() || (st.owned && st.lease_owner === 'window' && !want.window); }
+    /* What the last follow left: its contexts, or the lease it owns. */
+    function followLeft() { return (st.restore_contexts || []).length > 0 || (st.owned && st.lease_owner === 'follow' && !followWanted()); }
+    function windowState() {
+        if (want.window) return windowRaised ? 'open' : 'opening';
+        if (windowOutcome === null) return 'closed';
+        if (windowLeft()) return windowRestoreError ? 'restore_failed' : 'closing';
+        return windowOutcome === 'refused' ? 'refused' : 'closed';
+    }
+    function followState() {
+        if (want.follow) return followRefused() ? 'refused' : st.lease === 'open' && st.contexts_session === want.follow.session ? 'open' : 'opening';
+        return followLeft() ? 'closing' : 'off';
+    }
+    function save() {
+        var ws = windowState(), fs_ = followState();
+        st.state = ws;
+        st.closes_at = want.window ? want.window.closes_at : null;
+        st.error = ws === 'refused' ? windowError : ws === 'restore_failed' ? windowRestoreError : null;
+        st.follow = want.follow ? want.follow.app : null;
+        st.follow_state = fs_;
+        st.follow_error = fs_ === 'refused' ? refused.error : fs_ === 'off' ? null : followRestoreError;
+        if (holder) st.holder = holder;
+        writeState(st);
+    }
+    function view() {
+        return { state: st.state, closes_at: st.closes_at, error: st.error, follow: st.follow_state,
+            follow_error: st.follow_error, contexts: st.follow_state === 'open' ? st.contexts : undefined };
+    }
+    serial(async function () {
         secureDir();
-        state = await restoreOnce();
+        st = await restoreOnce();
         if (down) return;
+        /* only what is left to put back carries over; every want and state
+         * starts afresh */
+        var why0 = st.error;
+        st = { owned: !!st.owned, restore_mode: st.restore_mode, restore_level: Number.isInteger(st.restore_level) ? st.restore_level : null,
+            restore_contexts: st.restore_contexts || [], lease: st.owned ? st.lease : 'closed', lease_owner: st.lease_owner || null };
+        if (left(st)) {
+            /* a restore that failed stays shown, on the row of whom it is for */
+            if (levelLeft() || (st.owned && st.lease_owner !== 'follow')) { windowOutcome = 'ended'; windowRestoreError = why0; }
+            if (st.restore_contexts.length || (st.owned && st.lease_owner === 'follow')) followRestoreError = why0;
+            if (st.owned && !st.lease_owner) st.lease_owner = 'window';
+        }
+        save();
+        if (left(st)) kick();
         server = net.createServer(accept);
         server.on('error', end);
         var bound = sock + '.' + process.pid + '-' + (++binds);
@@ -355,67 +607,232 @@ function serve(fault, holder, up) {
             if (down) { try { fs.unlinkSync(sock); } catch (e) {} return; }
             if (up) up();
         });
-        retry = setInterval(function () { if (state.owned && state.state === 'restore_failed' && !busy) closeLater(); }, RETRY);
     });
     function accept(socket) {
         var buf = '';
         socket.setTimeout(3000, function () { socket.destroy(); });
         socket.on('error', function () {});
         socket.on('data', function (data) {
-            if (down) return socket.destroy();
+            if (down || !st) return socket.destroy();
             buf += data;
             if (buf.length > 256) return socket.destroy();
             var i = buf.indexOf('\n');
             if (i < 0) return;
             socket.removeAllListeners('data');
-            var command;
-            try { command = JSON.parse(buf.slice(0, i)).cmd; } catch (err) { return socket.destroy(); }
-            if (command === 'start' && !busy && !stopping && !state.owned) {
-                busy = true;
-                state = { state: 'opening', owned: false, closes_at: null, error: null };
-                step(function () { return begin().then(function () { busy = false; if (stopping) closeLater(); }); });
-            } else if (command === 'stop') closeLater();
-            socket.end(JSON.stringify(state) + '\n');
+            var msg;
+            try { msg = JSON.parse(buf.slice(0, i)); } catch (err) { return socket.destroy(); }
+            try { command(msg); } catch (err) { socket.destroy(); end(err); return; }
+            socket.end(JSON.stringify(view()) + '\n');
         });
     }
-    async function begin() {
-        try {
-            if (await listening()) throw new Error('Existing DLT listener active; capture refused');
-            if (!(await registeredClient())) throw new Error('No registered DLT client; capture refused');
-            var mode = baseline();
-            var level = await getLevel();
-            if (down) throw new Error('Capture service stopping; capture refused');
-            state = { state: 'opening', owned: true, restore_mode: mode,
-                restore_level: level < LEVEL ? level : null, closes_at: Date.now() + DURATION, error: null };
-            if (holder) state.holder = holder;
-            // Record ownership before a change can reach the daemon.
-            writeState(state);
-            timer = setTimeout(closeLater, DURATION);
-            if (state.restore_level !== null) await setLevel(LEVEL);
-            await setMode(1);
-            if (!(await listening())) throw new Error('DLT acknowledged ON but listener did not open');
-            state.state = 'open';
-            writeState(state);
-        } catch (err) {
-            clearTimeout(timer);
-            timer = null;
-            state.error = err.message;
-            if (state.owned) {
-                var openingError = err.message;
-                state = await restoreOnce();
-                state.error = openingError;
-            } else state.state = 'refused';
-            writeState(state);
-        }
+    /* A command's change of the wants, saved (a save that throws takes the
+     * service down), and the reconciler kicked. A command that only repeats
+     * the wants kicks nothing while a run is under way or a retry waits:
+     * only the backoff tries again. */
+    function busyNow() { return !!retryTimer || running > 0; }
+    function command(msg) {
+        if (msg.cmd === 'start' && !want.window) {
+            want.window = { until: monoMs() + DURATION, closes_at: Date.now() + DURATION };
+            windowRaised = false;
+            windowOutcome = 'ended';
+            windowError = windowRestoreError = null;
+            save();
+            kick();
+        } else if (msg.cmd === 'stop' && want.window) {
+            want.window = null;
+            save();
+            kick();
+        } else if (msg.cmd === 'follow' && APPS[msg.app] && typeof msg.session === 'string') {
+            if (!want.follow || want.follow.app !== msg.app || want.follow.session !== msg.session) {
+                want.follow = { app: msg.app, session: msg.session };
+                save();
+                if (!followRefused()) kick();
+            } else if (!busyNow() && !followRefused()) kick();
+        } else if (msg.cmd === 'unfollow' && want.follow) {
+            want.follow = null;
+            save();
+            kick();
+        } else if (msg.cmd === 'unfollow' && !busyNow() && followState() === 'closing') kick();
     }
-    async function close() {
-        clearTimeout(timer);
-        timer = null;
-        if (busy) { stopping = true; return; }
-        busy = true;
-        state = await restoreOnce();
-        busy = false;
-        stopping = false;
+    /* Tracing ON: checks that change nothing, then the mode saved, with whom
+     * the lease is for, and set. */
+    async function open(followOnly) {
+        if (await listening()) throw new Error('Existing DLT listener active; capture refused');
+        if (!(await registeredClient())) throw new Error('No registered DLT client; capture refused');
+        var mode = baseline();
+        /* a window's default log level is read before any change */
+        var level = followOnly ? null : await getLevel();
+        if (followOnly) {
+            var lines = recordLines();
+            if (lines >= FOLLOW_LINES)
+                throw new Error('DLT state record at ' + lines + ' of 500 lines; the follow is refused to keep room for captures');
+        }
+        st.owned = true;
+        leases++;
+        st.restore_mode = mode;
+        st.lease = 'opening';
+        st.lease_owner = followOnly ? 'follow' : 'window';
+        save();
+        await setMode(1);
+        if (!(await listening())) throw new Error('DLT acknowledged ON but listener did not open');
+        st.lease = 'open';
+        save();
+        return level;
+    }
+    /* The default log level at INFO for a window, the level before any
+     * change saved first. */
+    async function raiseDefault(known) {
+        var level = known === null || known === undefined ? await getLevel() : known;
+        if (level >= LEVEL) return;
+        if (!levelLeft()) { st.restore_level = level; raises++; }
+        save();
+        await setLevel(LEVEL);
+    }
+    /* The followed app's Cinemo contexts below INFO at INFO, each saved
+     * before it changes; st.contexts says which were raised, and why not
+     * the rest. */
+    async function raiseContexts(app, session) {
+        var a = APPS[app], raised = [];
+        function still() { return followWanted() && want.follow.app === app && want.follow.session === session; }
+        try {
+            var info = await appInfo(a.apid);
+            if (!info) throw new Error('DLT lists no app ' + a.apid);
+            if (!a.desc.test(info.desc)) throw new Error('DLT app ' + a.apid + ' is "' + info.desc + '", not ' + app + '\'s');
+            var def = levelLeft() ? st.restore_level : await getLevel();
+            var list = info.contexts.filter(function (c) { return CINEMO_CONTEXT.test(c.desc) && (c.level < 0 ? def : c.level) < LEVEL; });
+            for (var i = 0; i < list.length; i++) {
+                var c = list[i];
+                if (!still()) return;
+                if (!st.restore_contexts.some(function (k) { return k.apid === a.apid && k.ctid === c.ctid; })) {
+                    st.restore_contexts.push({ apid: a.apid, ctid: c.ctid, level: c.level });
+                    save();
+                }
+                await setContextLevel(a.apid, c.ctid, LEVEL);
+                raised.push(a.apid + '/' + c.ctid);
+            }
+            st.contexts = raised.length ? 'at INFO: ' + raised.join(' ') : 'none of ' + a.apid + ' below INFO';
+        } catch (err) {
+            st.contexts = (raised.length ? 'at INFO: ' + raised.join(' ') + '; ' : '') + 'not raised: ' + err.message;
+        }
+        if (!still()) return;
+        st.contexts_app = app;
+        st.contexts_session = session;
+        save();
+    }
+    /* One run: the daemon brought step by step to the wants as they are
+     * after each step (a command may change them while a step waits); a step
+     * acts for the wants it was started for. Each step's failure is the
+     * window's or the follow's: a default log level the window's, contexts
+     * the follow's, the mode the lease owner's. Each put-back is tried at
+     * most once a run for what it is for: a lease's mode once for that
+     * lease, the default log level once for that raise, a context once for
+     * that save; a lease, raise or save after one put back gets its own. */
+    async function reconcile() {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+        var why = { window: [], follow: [] }, modeFor = -1, levelFor = -1, ctxTried = [];
+        function blame(owner, msg) { why[owner === 'follow' ? 'follow' : 'window'].push(msg); }
+        /* the saved contexts not of apid (all with none) back, each saved
+         * context once a run */
+        async function contextsBack(apid) {
+            function due(c) { return (!apid || c.apid !== apid) && ctxTried.indexOf(c) < 0; }
+            if (!st.restore_contexts.some(due)) return;
+            try { await putContextsBack(st, function (c) { if (!due(c)) return false; ctxTried.push(c); return true; }); }
+            catch (err) { why.follow.push(err.message); }
+        }
+        /* the mode back, once a run for each lease, its failure the owner's;
+         * a lease not put back is no longer open, so it stays its owner's */
+        async function modeBack() {
+            if (!st.owned || modeFor === leases) return;
+            modeFor = leases;
+            await contextsBack(null);
+            try {
+                await setMode(st.restore_mode);
+                if (await listening()) throw new Error('DLT listener still open after restore');
+                st.owned = false;
+                st.lease = 'closed';
+            } catch (err) {
+                st.lease = 'closing';
+                blame(st.lease_owner, err.message);
+            }
+            save();
+        }
+        /* the default log level back, once a run for each raise */
+        async function levelBack() {
+            if (!levelLeft() || levelFor === raises) return;
+            levelFor = raises;
+            try { await setLevel(st.restore_level); st.restore_level = null; }
+            catch (err) { why.window.push('default log level not put back: ' + err.message); }
+            save();
+        }
+        if (want.window && want.window.until <= monoMs()) { want.window = null; windowOutcome = 'ended'; }
+        ownLease();
+        if (st.owned && st.lease === 'open' && !(await listening()) && (await delay(LOST_MS), !(await listening()))) {
+            /* another client switched tracing off, or the daemon restarted:
+             * a listener missing from two reads LOST_MS apart (one read of
+             * the socket tables can miss a line while they change); noted
+             * for the log, an error only if a put-back or reopen fails */
+            if (note) note('DLT listener closed by another client; the lease opened again if still wanted');
+            await contextsBack(null);
+            await levelBack();
+            st.owned = false;
+            st.lease = 'closed';
+            st.contexts_app = st.contexts_session = null;
+            windowRaised = false;
+            save();
+        }
+        /* half open (an open, or a put-back, that failed): put back first */
+        if (st.owned && st.lease !== 'open') await modeBack();
+        var known = null;
+        var forWindow = !!want.window, forFollow = followWanted() ? want.follow : null;
+        if ((forWindow || forFollow) && !st.owned) {
+            try { known = await open(!forWindow); }
+            catch (err) {
+                if (forWindow && want.window) {
+                    want.window = null;
+                    windowOutcome = 'refused';
+                    windowError = err.message;
+                }
+                if (forFollow) refused = { session: forFollow.session, at: monoMs(), error: err.message };
+                save();
+                /* changed before it failed: put back now */
+                await modeBack();
+            }
+        }
+        if (want.window && !windowRaised && st.lease === 'open') {
+            try { await raiseDefault(known); windowRaised = true; }
+            catch (err) {
+                want.window = null;
+                windowOutcome = 'refused';
+                windowError = 'default log level not raised: ' + err.message;
+            }
+            save();
+        }
+        if (!want.window) await levelBack();
+        if (!want.window) windowRaised = false;
+        ownLease();
+        /* the contexts of an app no longer followed (or another session's)
+         * back; the followed app's saved levels are raised again as they are */
+        var fol = followWanted() && st.lease === 'open' ? want.follow : null;
+        var mine = fol ? APPS[fol.app].apid : null;
+        if (st.contexts_session !== (fol && fol.session) || st.restore_contexts.some(function (c) { return c.apid !== mine; })) {
+            if (!fol || st.contexts_app !== fol.app) await contextsBack(mine);
+            if (st.contexts_session !== (fol && fol.session)) { st.contexts_app = st.contexts_session = null; st.contexts = null; }
+            save();
+        }
+        fol = followWanted() && st.lease === 'open' ? want.follow : null;
+        if (fol && st.contexts_session !== fol.session && !st.restore_contexts.some(function (c) { return c.apid !== APPS[fol.app].apid; }))
+            await raiseContexts(fol.app, fol.session);
+        if (!want.window && !followWanted()) await modeBack();
+        windowRestoreError = why.window.length ? why.window.join('; ') : null;
+        followRestoreError = why.follow.length ? why.follow.join('; ') : null;
+        save();
+        if (why.window.length || why.follow.length || left(st) && !want.window && !followWanted()) {
+            retryTimer = setTimeout(kick, backoff);
+            backoff = Math.min(backoff * 2, RETRY_MAX);
+        } else backoff = RETRY;
+        clearTimeout(windowTimer);
+        if (want.window) windowTimer = setTimeout(kick, Math.max(0, want.window.until - monoMs()));
     }
     return {
         ownsSocket: function () { return ino === null ? null : own(); },
@@ -427,8 +844,8 @@ function serve(fault, holder, up) {
                 function done(err) { stopped.forEach(function (f) { f(err || null); }); }
                 var disk = null;
                 try { disk = readState(); } catch (e) { /* unreadable: the restore says why */ }
-                if (disk && (!disk.owned || (holder && disk.holder !== holder))) { done(null); return; }
-                restoreOnce().then(function (s) { done(s.owned ? new Error('restore failed: ' + s.error) : null); }, done);
+                if (disk && (!left(disk) || (holder && disk.holder !== holder))) { done(null); return; }
+                restoreOnce().then(function (s) { done(left(s) ? new Error('restore failed: ' + s.error) : null); }, done);
             });
         }
     };
@@ -465,7 +882,7 @@ function host(log) {
                 if (part === me) part = null;
                 if (!quit) timer = setTimeout(start, wait);
             });
-        }, holder, function () { upAt = Date.now(); });
+        }, holder, function () { upAt = Date.now(); }, function (line) { log('dlt-capture: ' + line); });
     }
     start();
     return {
@@ -486,7 +903,7 @@ if (require.main === module) {
     var fail = function (err) { process.stderr.write('dlt-capture: ' + err.message + '\n'); process.exit(1); };
     if (action === 'restore') {
         Promise.resolve().then(function () { secureDir(); return restoreOnce(); }).then(function (s) {
-            if (s.owned) throw new Error(s.error);
+            if (left(s)) throw new Error(s.error);
         }).catch(fail);
     } else {
         // On its own, as a downgrade's waze-on-cluster-capture.service runs
@@ -498,4 +915,4 @@ if (require.main === module) {
         process.on('SIGINT', function () { process.exit(0); });
     }
 }
-module.exports = { listening: listening, getLevel: getLevel, registeredClient: registeredClient, host: host };
+module.exports = { listening: listening, getLevel: getLevel, registeredClient: registeredClient, host: host, APPS: APPS };

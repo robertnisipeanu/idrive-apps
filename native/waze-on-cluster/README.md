@@ -406,9 +406,9 @@ and reporting a problem"), or run as root on the unit
 `sh /var/opt/waze-on-cluster/current/collect-logs.sh [-o <folder>]`: it
 writes `woc-logs-<UTC date and time>.tar.gz` into the folder (`/tmp` by
 default) and prints its path. The archive holds both tools' logs, the kept
-journal, patchd's CarPlay and DLT lines and the DLT capture's own log
-(`patchd-logs.json`), the status files, the patchers' state and the head
-unit's restart records.
+journal, the samples of each second (`samples.log`), patchd's CarPlay, DLT
+and audio lines and the DLT capture's own log (`patchd-logs.json`), the
+status files, the patchers' state and the head unit's restart records.
 `kombi-net.txt` shows the head unit's link to the cluster (KOMBI), whose
 display service the map needs, as it is when you press Save logs:
 strongSwan's IPsec associations (`ipsec statusall`) and journal, the
@@ -445,6 +445,52 @@ sources are left out.
   last 10 minutes not written yet, lines that repeat with other numbers
   kept only 3 times. It keeps 16 files, 2 MiB at most, and removes the
   oldest of a shutdown before the oldest of a failure.
+- The journal keeper samples once a second, in RAM only
+  (`/run/waze-on-cluster-journal/samples.log` and its rotations: 6 files
+  of 512 KiB, 3 MiB: the last hour or so), never
+  on the eMMC. Each line has the second's counts: the cluster stream's RTP
+  bytes, packets and frames, its largest frame, the oldest packet's wait
+  in the render's queue and its lost, unparseable and dropped packets
+  (`rtp=bytes/packets/frames max= wait= lost= bad= drop=`) and the
+  pictures given to the cluster's and the HUD's layers (`pic=`), then
+  cluster-render's upload (`up=bytes/frames holds=`), each group with the
+  ms its writer's counts span (`over=`: two of its seconds read in one show
+  as about 2000); each P2P interface's and wlan1's
+  received and sent bytes, and errors (`e`) and drops (`d`) when there are
+  any (`net=`); and the CPU time and run-queue wait in ms of carplay, aapd,
+  the AVB stream handler, the ALSA routing adapter and the tool's own
+  processes, by name and PID, then of each of their threads that ran or
+  waited 0.1 ms or more (`cpu=name/pid:cpu/wait[tid:cpu/wait …]`, from
+  `schedstat`; `?` when its threads cannot be read). Lines with
+  `#` say what changed: a process found or gone (a new PID is a restart),
+  a thread's name and scheduling policy and priority, an interface that
+  appears or goes and its carrier changes, the interface CarPlay's and
+  Android Auto's connections use, the CarPlay Wi-Fi band and frequency
+  patchd reads, the map's state, host and HUD, and each source that cannot
+  be read, with why. Processes are looked for every 10 s.
+- While a wireless CarPlay or Android Auto session runs, patchd keeps the
+  DLT daemon's tracing on, which the daemon needs to take a reader, and
+  raises to INFO only the Cinemo contexts of the app in session (CarPlay's
+  `ACP` or Android Auto's `AAPD`, checked by the app's description, the
+  contexts by theirs); the default log level and every other context stay
+  as they are. A session runs while carplay or aapd holds an established
+  connection to another device whose address is on a P2P interface that is
+  up, or on the bridge the P2P groups are in while one of its P2P ports is
+  up and receives 128 B/s or more (as the Wi-Fi band keeps a session). A
+  restart of carplay or aapd is a new session: its contexts are raised
+  again. 25 s after the session ends, or when patchd stops, the
+  contexts and then the tracing mode go back as they were; one the daemon
+  will not take back is tried again, and the mode goes back regardless.
+  The follow is refused, with its reason in patchd's log, while another
+  DLT reader is open or the daemon's record of this lifecycle holds 400
+  lines, keeping room for **Start capture**; it is tried again at the next
+  session. Of the DLT lines of those two apps, Cinemo's CarPlay receiver's
+  and its audio output's lines about glitches, underruns, lost, late and
+  concealed packets and retransmissions, which Android Auto's player
+  shares, are kept in RAM (the newest 600) and go to Save logs as `audio`
+  in `patchd-logs.json`, with the daemon's time and the message's
+  timestamp. Tracing on writes nothing to the eMMC: the head unit's
+  `dlt.conf` sets no offline trace or log storage.
 - **Save logs** keeps at most 5 archives in `/var/opt/waze-on-cluster/saved`.
   The Logs page serves them to a phone on the car's Wi-Fi hotspot, at the
   address it shows, while the page is open and for 15 minutes after a save.
@@ -459,7 +505,7 @@ as few as it safely can, and native code where it can:
 | `waze-on-cluster` | the render (C++) | `hmi_5000` |
 | `waze-on-cluster-patchd` | the patches and settings (`patchd.js`) and the DLT capture (`dlt_capture.js`) | root |
 | `waze-on-cluster-recovery` | boot recovery's watcher (`woc-recovery`, Rust; `recovery.js` for each start's boot decision) | root |
-| `waze-on-cluster-journal` | the journal keeper (`woc-journal`, Rust), from 10 s after boot | dynamic user |
+| `waze-on-cluster-journal` | the journal keeper and the samples (`woc-journal`, Rust), from 10 s after boot | dynamic user |
 | `waze-on-cluster-logs`, `-logs-fw` | Save logs, only while the Logs page needs them | dynamic user, root |
 
 The DLT capture runs inside patchd: both run as root, and a failure of the

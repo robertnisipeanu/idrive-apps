@@ -127,7 +127,13 @@ private:
     LinkTrace trace_;
     int64_t second_ms_ = -1;
     WriteStats written_;   /* every target's, at the last sample */
+    /* Every layer's writes since the start, gone layers' included, as
+     * counters.txt beside status.txt has them; counters_written_: whether
+     * it was written yet. */
+    WriteStats uploaded_;
+    bool counters_written_ = false;
     void sample(int64_t now_ms);
+    void write_counters();
 };
 
 }  // namespace crs

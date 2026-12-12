@@ -275,6 +275,9 @@ public:
     void set_picture_coming(bool coming) { picture_coming_ = coming; }
     /* Frames scaled for this feed. */
     uint64_t scaled_frames() const { return worker_.frames(); }
+    /* Pictures offered to the layer since the start, as the frames/s of
+     * the status counts them. */
+    uint64_t offered() const { return offered_; }
 
     /* Whether CarPlay's cluster stream is live, whether it is frozen and
      * what it has to show: the layer is visible only while it is live, not
@@ -379,6 +382,7 @@ private:
     bool down_long_ = false;
     int64_t second_ms_ = 0;
     int frames_ = 0, rate_ = 0;
+    uint64_t offered_ = 0;
     ScaleWorker worker_;
     ScaleShape shape_;
     bool scaling_ = false;

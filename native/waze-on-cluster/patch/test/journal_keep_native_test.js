@@ -144,8 +144,16 @@ async function service(impl, backlog, live, inRam) {
     return { d, ram, kept, out };
 }
 
+/* The journal's files; the native keeper's samples (samples.log, sampler.rs),
+ * which journal_keep.js does not keep, are left out. */
+function journalFiles(d) {
+    const f = files(d);
+    Object.keys(f).filter((n) => /^samples\.log/.test(n)).forEach((n) => { delete f[n]; });
+    return f;
+}
+
 function sameFiles(a, b, what) {
-    const fa = files(a), fb = files(b);
+    const fa = journalFiles(a), fb = journalFiles(b);
     assert.deepStrictEqual(Object.keys(fb), Object.keys(fa), what + ': the same files');
     for (const n of Object.keys(fa)) {
         if (!fa[n].equals(fb[n])) {
@@ -180,6 +188,8 @@ test('this boot so far and live lines: the same lines in the same files, the sam
     if (runs.length < 2) return;
     sameFiles(runs[0].ram, runs[1].ram, 'RAM');
     sameKept(runs[0].kept, runs[1].kept, '/var/opt');
+    const samples = (files(runs[1].ram)['samples.log'] || Buffer.alloc(0)).toString('utf8');
+    assert(/^\d{4}-\d\d-\d\dT[\d:.]+Z (# proc woc-journal\/\d+ found|dt=\d+ took=\d+ )/m.test(samples), 'the native keeper samples: ' + samples.slice(0, 400));
 });
 
 test('a restart: only what follows the newest line kept, over the other keeper\'s files too', async (impls) => {
