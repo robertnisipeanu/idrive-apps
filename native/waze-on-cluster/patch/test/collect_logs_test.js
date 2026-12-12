@@ -416,7 +416,7 @@ var lx = require(path.join(CUR, 'logs_extra.js'));
     fs.writeFileSync(server, "var net = require('net'), mode = process.argv[3];\n" +
         "net.createServer(function (c) { c.on('data', function () { if (mode === 'hang') return; c.end(JSON.stringify({ ev: 'logs', now: 1, " +
         "carplay: [{ t: 1, msg: 'DLT CarPlay session with Alex\\'s iPhone (4e:56:8d:d6:ba:f4)', marker: true }], markers: [], avb: [], " +
-        "audio: { lines: 1, kept: [{ t: 2, msg: '2026/11/14 21:00:02.000000 9 000 MGHS CPAA NME0 log warn V 1 [### Lost packets 5-9 (+5, 5 total) from 203.0.113.77]' }] }, " +
+        "audio: { lines: 1, kept: [{ t: 2, msg: '2026/11/14 21:00:02.000000 9 000 MGHS ACP CCLG log warn V 1 [### Lost packets 5-9 (+5, 5 total) from 203.0.113.77]' }] }, " +
         "dlt: { state: 'receiving' }, patchd: ['[t] vin WBA5R1C50KAB12345'] }) + '\\n'); }); }).listen(process.argv[2]);\n");
     function serve(mode) {
         try { fs.unlinkSync(sock); } catch (e) { /* none */ }

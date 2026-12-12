@@ -386,6 +386,40 @@ async function sessionGates() {
     fake.server.close();
 }
 
+/* A step back of the wall clock (the head unit sets it at boot) does not keep
+ * an ended session's follow; a status from before an unfollow does not bring
+ * the follow back. */
+async function followRaces() {
+    var fake = fakeCapture(path.join(dir, 'capture3.sock'));
+    var d = path.join(dir, 'race'), env = session(d, true);
+    var STEP = path.join(dir, 'clock-step'), PRE = path.join(dir, 'clock.js');
+    fs.writeFileSync(PRE, "var fs = require('fs'), real = Date.now; Date.now = function () { return real() + (fs.existsSync(" +
+        JSON.stringify(STEP) + ") ? -3600000 : 0); };\n");
+    setMode('hold');
+    var p = startPatchd('r', FAKE, Object.assign({ WOC_CAPTURE_SOCK: path.join(dir, 'capture3.sock'), WOC_SESSION_END_MS: '800',
+        NODE_OPTIONS: '--require ' + PRE }, env));
+    await until(function () { return fake.follow === 'open'; });
+    fs.writeFileSync(STEP, '');
+    session(d, false);
+    await sleep(2000);
+    ok('a step back of the wall clock: the ended session\'s follow still ends', fake.unfollows === 1, fake.unfollows);
+    fs.unlinkSync(STEP);
+    session(d, true);
+    await until(function () { return fake.follow === 'open'; });
+    var c = await client(p);
+    await sleep(300);
+    fake.delay = 1500;
+    for (var i = 0; i < 100 && !fake.held; i++) await sleep(20);
+    session(d, false);
+    await until(function () { return fake.unfollows >= 1; });
+    for (i = 0; i < 200 && fake.held; i++) await sleep(20);
+    await sleep(1200);
+    ok('a status from before the unfollow does not bring the follow back', fake.unfollows === 2, fake.unfollows);
+    c.c.destroy();
+    p.child.kill('SIGTERM');
+    fake.server.close();
+}
+
 async function main() {
     var defaultCapture = fakeCapture(DEFAULT_CAPTURE_SOCK);
     /* The fault runs are separate processes with their own directories:
@@ -498,13 +532,16 @@ async function main() {
     function dltLine(i, text, app) { return '2026/10/25 12:00:02.000000 ' + (100 + i) + ' 000 ECU1 ' + (app || 'ACP') + ' CCLG log warn V 1 [' + text + ']'; }
     var audioAll = audioIn.concat(audioOut);
     var other = audioIn.map(function (t, i) { return dltLine(200 + i, t, 'HMI'); });
+    /* a timestamp with a fraction and no counter, as some dlt-receive builds print */
+    var odd = '2026/10/25 12:00:03.000000 12.3456 - ECU1 AAPD CILG log warn V 1 [[0x7f00] OnBufferMix() -> underrun]';
+    other.push(odd);
     fs.writeFileSync(AUDIO_FILE, audioAll.map(function (t, i) { return dltLine(i, t) + '\n'; }).concat(other.map(function (l) { return l + '\n'; })).join(''));
     setMode('audio');
     r = await waitFor(p, 'the audio lines', function (r) { return r.dlt.run && r.dlt.run.lines === audioAll.length + other.length; });
     var kept = r.audio.kept.slice(2).map(function (e) { return e.msg; });
     ok('audio: every Cinemo and ALSA diagnostic of CarPlay\'s and Android Auto\'s apps kept, nothing else, no other app\'s',
-        r.audio.lines === 2 + audioIn.length &&
-        JSON.stringify(kept) === JSON.stringify(audioIn.map(function (t, i) { return dltLine(i, t); })), JSON.stringify(kept));
+        r.audio.lines === 3 + audioIn.length &&
+        JSON.stringify(kept) === JSON.stringify(audioIn.map(function (t, i) { return dltLine(i, t); }).concat([odd])), JSON.stringify(kept));
 
     setMode('quit');
     await sleep(100);
@@ -544,6 +581,7 @@ async function main() {
 
     await capturePolls();
     await sessionGates();
+    await followRaces();
 
     /* A run that fails before patchd answers, after, or with an uncaught
      * exception still reports the failure and leaves no patchd behind. */

@@ -12,12 +12,13 @@
  * (/proc/net/route) for IPv4 and v4-mapped addresses. The car bridges its
  * P2P groups into a bridge (wlan_bridge) that holds the address; then the
  * connection counts while one of the bridge's p2p-* ports is up and has
- * received MIN_RX bytes since the last poll (the phone's traffic: an idle
- * group receives nothing). Connections over any other interface (the
+ * received MIN_RX bytes a second since the last poll (the phone's traffic,
+ * as the Wi-Fi band keeps a session: an idle group receives nothing). Connections over any other interface (the
  * internal networks woc-aa-relays and others use with aapd's uid) and to
  * the head unit itself do not count.
  *
- * poll(now) reads it again: the processes' comm, the socket tables, the
+ * poll(now) (now: a monotonic clock in ms) reads it again: the processes'
+ * comm, the socket tables, the
  * routes and addresses, and the P2P interfaces' operstate and received
  * bytes in /sys/class/net; /proc is scanned for a process only while it is
  * not known, at most every SCAN_MS.
@@ -25,9 +26,12 @@
  * Node 8 on the unit. No dependencies. */
 var fs = require('fs');
 var path = require('path');
+var wifiBand = require('./wifi_band.js');
 
 var SCAN_MS = 30000;
-var MIN_RX = 1024;
+/* bytes/s from the phone that keep a session: the Wi-Fi band's (a still
+ * screen and no audio) */
+var MIN_RX = wifiBand.KEEP_RX;
 var NAMES = ['carplay', 'aapd'];
 var P2P = /^p2p-/;
 
@@ -75,14 +79,6 @@ function ifaceOf(hex, rt, v6) {
     return null;
 }
 
-/* The head unit's own address (loopback or unset), as wifi_band's local(). */
-function own(hex) {
-    if (/^0+$/.test(hex)) return true;
-    if (hex.length === 8) return hex.slice(6).toUpperCase() === '7F';
-    var h = hex.toUpperCase();
-    return h === '00000000000000000000000001000000' || (h.slice(0, 24) === '0000000000000000FFFF0000' && h.slice(30) === '7F');
-}
-
 /* The interfaces of uid's established connections to another device. */
 function connections(tables, uid, rt, v6) {
     var out = [];
@@ -90,8 +86,8 @@ function connections(tables, uid, rt, v6) {
         String(t || '').split('\n').slice(1).forEach(function (line) {
             var f = line.trim().split(/\s+/);
             if (f.length < 8 || f[3] !== '01' || Number(f[7]) !== uid) return;
-            var local = f[1].split(':')[0], remote = f[2].split(':')[0];
-            if (own(remote)) return;
+            var local = f[1].split(':')[0];
+            if (wifiBand.local(f[2])) return;
             var i = ifaceOf(local, rt, v6);
             if (i) out.push(i);
         });
@@ -105,7 +101,7 @@ function Watch(o) {
     this.procs = {};            /* name: { pid, uid } */
     this.scanned = -Infinity;
     this.rx = {};               /* p2p interface: received bytes at the last poll */
-    this.session = null;
+    this.rxAt = null;           /* when (ms, the caller's monotonic clock) */
 }
 
 /* The process of each name, its pid still running under that name. */
@@ -131,15 +127,17 @@ Watch.prototype.poll = function (now) {
     this.find(now);
     var proc = this.o.proc, net = path.join(this.o.sys, 'class', 'net'), self = this;
     function up(i) { return (read(path.join(net, i, 'operstate')) || '').trim() === 'up'; }
-    /* the P2P interfaces that received MIN_RX since the last poll */
-    var fresh = {}, rx = {};
+    /* the P2P interfaces that received MIN_RX a second since the last poll */
+    var fresh = {}, rx = {}, secs = this.rxAt === null ? 0 : (now - this.rxAt) / 1000;
     list(net).filter(function (i) { return P2P.test(i); }).forEach(function (i) {
-        var b = Number(read(path.join(net, i, 'statistics', 'rx_bytes')));
+        var t = read(path.join(net, i, 'statistics', 'rx_bytes'));
+        var b = t === null || !/^\s*\d+\s*$/.test(t) ? NaN : Number(t);
         if (!isFinite(b)) return;
         rx[i] = b;
-        if (self.rx[i] !== undefined && b - self.rx[i] >= MIN_RX) fresh[i] = true;
+        if (self.rx[i] !== undefined && secs > 0 && b - self.rx[i] >= MIN_RX * secs) fresh[i] = true;
     });
     this.rx = rx;
+    this.rxAt = now;
     function p2pOf(iface) {
         if (P2P.test(iface)) return up(iface) ? iface : null;
         return list(path.join(net, iface, 'brif')).filter(function (m) { return P2P.test(m) && up(m) && fresh[m]; })[0] || null;
@@ -160,10 +158,7 @@ Watch.prototype.poll = function (now) {
         });
         return found;
     });
-    this.session = found;
     return found;
 };
-
-Watch.prototype.current = function () { return this.session; };
 
 module.exports = { Watch: Watch };

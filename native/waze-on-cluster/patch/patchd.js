@@ -1507,7 +1507,7 @@ var audioLines = [];
 var audio = { lines: 0, since: Date.now() };
 /* dlt-receive -a: "<date> <time> <timestamp> <counter> <ECU> <app> <context> ..." */
 var AUDIO_APPS = Object.keys(require('./dlt_capture.js').APPS).map(function (k) { return require('./dlt_capture.js').APPS[k].apid; });
-var DLT_APP = /^\S+ \S+\s+\d+ \d+ \S+ (\S+) /;
+var DLT_APP = /^\S+ \S+\s+[\d.-]+ [\d-]+ \S+ (\S+) /;
 function isAudioLine(line) {
     var m = DLT_APP.exec(line);
     return !!m && AUDIO_APPS.indexOf(m[1]) >= 0 && AUDIO.test(line);
@@ -1662,12 +1662,13 @@ var CAPTURE_SOCK = process.env.WOC_CAPTURE_SOCK || '/run/woc-dlt-capture/control
  * so, and after a failed one, until a status says otherwise. A reply to a
  * request sent before the last start or stop does not change it. */
 var captureMayBeOpen = true;
-var captureSent = 0, captureChanged = 0;
+var captureSent = 0, captureChanged = 0, followChanged = 0;
 function captureCommand(command, cb) {
     var msg = typeof command === 'string' ? { cmd: command } : command;
     command = msg.cmd;
     var socket = net.connect(CAPTURE_SOCK), buf = '', done = false, sent = ++captureSent;
     if (command === 'start' || command === 'stop') captureChanged = sent;
+    if (command === 'follow' || command === 'unfollow') followChanged = sent;
     var timer = setTimeout(function () { finish(new Error('capture service timed out')); }, 3000);
     function finish(err, result) {
         if (done) return;
@@ -1677,7 +1678,7 @@ function captureCommand(command, cb) {
         var state = err ? { state: 'unavailable', error: err.message } : result;
         if (sent >= captureChanged) captureMayBeOpen = !!err || state.state === 'opening' || state.state === 'open';
         if (sent >= captureChanged) captureWindow = !err && state.state === 'open';
-        if (!err && state.follow) followSeen(state);
+        if (!err && state.follow && sent >= followChanged) followSeen(state);
         if (dltWanted()) dltRetryNow();
         cb(state);
     }
@@ -1729,7 +1730,7 @@ function followSeen(st) {
 }
 function followSync() {
     if (quitting) return;
-    var now = Date.now(), session = projection.poll(now);
+    var now = monoMs(), session = projection.poll(now);
     if (session) {
         /* a session begins when none ran, or another app's or process's does */
         if (!followApp || followApp.name !== session.name || followApp.pid !== session.pid) followApp = { name: session.name, pid: session.pid, since: now };

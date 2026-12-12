@@ -373,9 +373,6 @@ impl Stamp {
     }
 }
 
-fn stamp(p: &str) -> Option<Stamp> {
-    fs::metadata(p).ok().map(|m| Stamp(m.ino(), m.size(), m.mtime(), m.mtime_nsec()))
-}
 
 pub struct Sampler {
     r: Roots,
@@ -651,14 +648,19 @@ impl Sampler {
         }
     }
 
-    /// A small file read again only when it changed; None when it cannot be
-    /// read (said once) or did not change.
+    /// A small file read again only when it changed, its stamp taken from
+    /// the open file it is read from (one write gives both); None when it
+    /// cannot be read (said once) or did not change.
     fn changed(&mut self, source: &str, p: &str, which: fn(&mut Sampler) -> &mut Option<Stamp>) -> Option<String> {
-        let st = stamp(p);
+        let opened = fs::File::open(p).map_err(|e| sys_err(&e, "open", p, None).message);
+        let f = self.check(source, opened)?;
+        let st = f.metadata().ok().map(|m| Stamp(m.ino(), m.size(), m.mtime(), m.mtime_nsec()));
         if st.is_some() && st == *which(self) {
             return None;
         }
-        let text = self.check(source, read(p))?;
+        let mut b = Vec::new();
+        let text = std::io::Read::read_to_end(&mut &f, &mut b).map(|_| utf8(&b)).map_err(|e| sys_err(&e, "read", p, None).message);
+        let text = self.check(source, text)?;
         *which(self) = st;
         Some(text)
     }
@@ -722,16 +724,19 @@ impl Sampler {
                 _ => 0,
             };
             let kv = parse_kv(&text, &["upload"]);
-            if let Some(prev) = self.cr.replace(kv) {
-                let cur = self.cr.as_ref().unwrap();
-                let d = |k: &str| delta(*cur.get(k).unwrap_or(&0), *prev.get(k).unwrap_or(&0));
-                parts.push(format!("up={}/{} holds={} over={}", d("upload.bytes"), d("upload.frames"), d("upload.holds"), over));
+            let ok = if kv.contains_key("upload.bytes") { Ok(()) } else { Err(format!("{}: no upload counts", counters)) };
+            if self.check("cluster-render counters.txt content", ok).is_some() {
+                if let Some(prev) = self.cr.replace(kv) {
+                    let cur = self.cr.as_ref().unwrap();
+                    let d = |k: &str| delta(*cur.get(k).unwrap_or(&0), *prev.get(k).unwrap_or(&0));
+                    parts.push(format!("up={}/{} holds={} over={}", d("upload.bytes"), d("upload.frames"), d("upload.holds"), over));
+                }
             }
         }
         /* the map's state */
         let status = join(&self.r.render, "status.json");
         if let Some(text) = self.changed("render status.json", &status, |s| &mut s.map_stamp) {
-            if let Some(j) = self.check("render status.json", Json::parse(&text).ok_or_else(|| format!("{}: not JSON", status))) {
+            if let Some(j) = self.check("render status.json content", Json::parse(&text).ok_or_else(|| format!("{}: not JSON", status))) {
                 let f = |k: &str| {
                     let v = j.get(k);
                     if v.is_undef() { "-".to_string() } else { v.js_string() }
@@ -749,7 +754,7 @@ impl Sampler {
         /* patchd's CarPlay Wi-Fi band */
         let wifi = self.r.wifi.clone();
         if let Some(text) = self.changed("CarPlay Wi-Fi band", &wifi, |s| &mut s.wifi_stamp) {
-            if let Some(j) = self.check("CarPlay Wi-Fi band", Json::parse(&text).ok_or_else(|| format!("{}: not JSON", wifi))) {
+            if let Some(j) = self.check("CarPlay Wi-Fi band content", Json::parse(&text).ok_or_else(|| format!("{}: not JSON", wifi))) {
                 let f = |k: &str| {
                     let v = j.get(k);
                     if v.is_undef() { "-".to_string() } else { v.js_string() }
@@ -1036,6 +1041,7 @@ mod tests {
         /* unreadable sources: each said with its exact reason */
         fs::remove_file(join(&t.0, "sys/class/net/p2p-wfd0-0/carrier_changes")).unwrap();
         t.put("render/status.json", "{\"state\":");
+        t.put("cr/counters.txt", "upload ok\n");
         let root = unsafe { libc::geteuid() } == 0;
         let task = join(&t.0, "proc/300/task");
         if !root {
@@ -1049,7 +1055,9 @@ mod tests {
             assert!(!bad.iter().any(|l| l.contains("patchd/300 gone")), "{:?}", bad);
         }
         assert!(bad.iter().any(|l| l.contains("# carrier changes of p2p-wfd0-0: ENOENT: no such file or directory, open '")), "{:?}", bad);
-        assert!(bad.iter().any(|l| l.contains("# render status.json: ") && l.ends_with("status.json: not JSON")), "{:?}", bad);
+        assert!(bad.iter().any(|l| l.contains("# render status.json content: ") && l.ends_with("status.json: not JSON")), "{:?}", bad);
+        assert!(!bad.iter().any(|l| l.contains("readable again")), "the file was readable all along: {:?}", bad);
+        assert!(bad.iter().any(|l| l.contains("# cluster-render counters.txt content: ") && l.ends_with("counters.txt: no upload counts")), "{:?}", bad);
 
         /* carplay restarts; its schedstat unreadable on this kernel */
         fs::remove_dir_all(join(&t.0, "proc/2725")).unwrap();

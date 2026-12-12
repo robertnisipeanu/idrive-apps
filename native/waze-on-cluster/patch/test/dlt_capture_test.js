@@ -5,7 +5,7 @@ var assert = require('assert'), fs = require('fs');
 var net = require('net'), path = require('path'), cp = require('child_process');
 var dir = require('./tmp.js').dir();
 var helper = path.join(__dirname, '..', 'dlt_capture.js');
-var children = [], sockets = [], modes = [], levels = [], reqs = [], behavior = 'ok', tcp, level = 4, ctxDelay = 0, ctxReject = false;
+var children = [], sockets = [], modes = [], levels = [], reqs = [], behavior = 'ok', tcp, level = 4, ctxDelay = 0, ctxReject = false, modeDelay = 0;
 var env = Object.assign({}, process.env, {
     WOC_CAPTURE_DIR: path.join(dir, 'capture'), WOC_DLT_SOCKET: path.join(dir, 'ctrl'),
     WOC_TRACE_DIR: dir, WOC_CAPTURE_MS: '400',
@@ -163,17 +163,21 @@ async function closeTCP() {
                 assert.strictEqual(req.slice(27).toString(), 'remo');
                 reqs.push('level ' + req[26]); levels.push(req[26]);
                 if (behavior === 'hang' || (behavior === 'restore-hang' && req[26] !== 4)) return;
-                var refuse = behavior === 'reject' || (behavior === 'restore-level-reject' && req[26] !== 4) || (behavior === 'raise-reject' && req[26] === 4);
+                var refuse = behavior === 'reject' || (behavior === 'restore-level-reject' && req[26] !== 4) ||
+                    ((behavior === 'raise-reject' || behavior === 'raise-and-restore-reject') && req[26] === 4);
                 if (!refuse) level = req[26];
                 reply = '3500001b4d47485300000000260141505000434f4e00110000000' + (refuse ? '1' : '0');
             } else {
                 assert.strictEqual(req.slice(0,26).toString('hex'), '3500001b4d47485300000000160141505000434f4e00130f0000');
                 var mode = req[26]; modes.push(mode); reqs.push('mode ' + mode);
                 if (behavior === 'hang' || (behavior === 'restore-hang' && mode !== 1)) return;
-                if (behavior !== 'reject') {
+                if (modeDelay) await delay(modeDelay);
+                var rejectMode = behavior === 'reject' || (behavior === 'reject-on' && mode === 1) ||
+                    (behavior === 'raise-and-restore-reject' && mode !== 1);
+                if (!rejectMode) {
                     if (mode === 1) await openTCP(); else { await closeTCP(); trace(mode); }
                 }
-                reply = '3500001b4d47485300000000260141505000434f4e00130f00000' + (behavior === 'reject' ? '1' : '0');
+                reply = '3500001b4d47485300000000260141505000434f4e00130f00000' + (rejectMode ? '1' : '0');
             }
             reply = Buffer.from(reply,'hex');
             // Fragmented acknowledgement exercises stream reassembly.
@@ -212,8 +216,9 @@ async function closeTCP() {
     trace(2); behavior='reject'; await command('start');
     await until(function() { return state().state === 'restore_failed'; });
     assert.strictEqual(state().owned,true); assert(/rejected/.test(state().error));
-    behavior='ok'; await until(function() { return state().state === 'closed'; });
-    console.log('ok rejected acknowledgement, visible failed restore, recovery');
+    behavior='ok'; await until(function() { return !state().owned; });
+    assert.strictEqual(state().state, 'refused'); assert(/rejected mode/.test(state().error)); assert.strictEqual(modes[modes.length-1], 2);
+    console.log('ok rejected acknowledgement, visible failed restore, recovery; then the window shows as refused, with its reason');
     trace(2); await command('start'); await until(function() { return state().state === 'open'; });
     daemon.kill('SIGKILL'); await daemon.result;
     assert.strictEqual(state().owned,true);
@@ -390,6 +395,69 @@ async function closeTCP() {
     await command('unfollow'); await command('start'); await until(function() { return state().state === 'open'; });
     await command('stop'); await until(function() { return state().state === 'closed'; });
     console.log('ok a follow is refused from 400 lines of the daemon\'s record on; a capture window still opens');
+
+    /* commands that arrive while a step waits */
+    apps(); level = 0; records(RESUME); behavior = 'reject-on'; modeDelay = 300;
+    var opening = follow('aapd', 'r1'); await delay(80); await command('unfollow'); await opening;
+    await until(function() { return modes[modes.length - 1] === 0 && !state().owned; });
+    behavior = 'ok'; modeDelay = 0;
+    assert((await command('status')).follow === 'off', 'the service is still up after an unfollow during an open that fails');
+    console.log('ok an unfollow during a follow\'s open that fails: no crash, the lease put back');
+    from = reqs.length; modeDelay = 300;
+    opening = follow('aapd', 'r2'); await delay(80); await command('unfollow'); await opening;
+    await until(function() { return modes[modes.length - 1] === 0 && !state().owned; }); modeDelay = 0;
+    assert.deepStrictEqual(reqs.slice(from).filter(function (r) { return /^ctx/.test(r); }), [], 'no context raised for a follow ended meanwhile');
+    console.log('ok an unfollow during a follow\'s open that succeeds: no context raised, the lease put back');
+    var near = []; for (j = 0; j < 400; j++) near.push(line(j, 'Setting default loglevel and trace status successful '));
+    for (k = 0; k < 8; k++) {
+        records({ '31_dltd.idlt': near.concat([line(500, 'Tracing ON: Switched to buffer state for socket connections ')]) });
+        var both = [follow('carplay', 'h' + k), command('start')];
+        await Promise.all(both);
+        await until(function() { return state().state === 'open' || state().state === 'refused'; });
+        assert.strictEqual(state().state, 'open', 'a window started during a follow-only refusal is not refused: ' + state().error);
+        await command('unfollow'); await command('stop'); await until(function() { return state().state === 'closed' && !state().owned; });
+    }
+    console.log('ok a window started during a follow\'s open is refused only for a window\'s reasons');
+
+    /* the backoff stands while the same command repeats */
+    records(RESUME); apps(); level = 0;
+    await followOpen('carplay', 'b1'); ctxReject = true; from = reqs.length;
+    var t0 = Date.now();
+    while (Date.now() - t0 < 1200) { await command('unfollow'); await delay(40); }
+    var tries = reqs.slice(from).filter(function (r) { return r === 'ctx ACP/CCIN -1'; }).length;
+    assert(tries >= 2 && tries <= 6, 'put-backs tried by the backoff only, not per command: ' + tries);
+    ctxReject = false; await off();
+    console.log('ok repeated unfollows do not cut the backoff short (' + tries + ' tries in 1.2 s)');
+    modeDelay = 300; await command('start'); await until(function() { return state().state === 'open'; });
+    await command('stop'); await delay(100);
+    assert.strictEqual((await command('status')).follow, 'off', 'a window closing is no follow closing');
+    modeDelay = 0; await until(function() { return state().state === 'closed'; });
+    console.log('ok a window that closes with no follow shows no follow closing');
+
+    /* a restart of the followed app (a new session for it): its contexts
+     * raised again if it registered them at their defaults */
+    await followOpen('carplay', 'n1'); from = reqs.length;
+    APPS[0].contexts.forEach(function (c) { c.level = c.ctid === 'CCLG' ? 2 : -1; });
+    await followOpen('carplay', 'n2');
+    assert.deepStrictEqual(reqs.slice(from).filter(function (r) { return /^ctx/.test(r); }), ['ctx ACP/CCIN 4', 'ctx ACP/CCLG 4']);
+    assert.deepStrictEqual(state().restore_contexts, [{ apid: 'ACP', ctid: 'CCIN', level: -1 }, { apid: 'ACP', ctid: 'CCLG', level: 2 }]);
+    await off();
+    console.log('ok a new session of the same app raises its contexts again, the levels to put back as first saved');
+
+    /* the window's row: its own errors only */
+    behavior = 'raise-and-restore-reject';
+    await command('start'); await until(function() { return state().state === 'restore_failed'; });
+    assert(state().owned && /rejected mode/.test(state().error), JSON.stringify(state()));
+    behavior = 'ok'; await until(function() { return !state().owned; });
+    assert.strictEqual(state().state, 'refused'); assert(/default log level not raised/.test(state().error));
+    console.log('ok a window whose raise fails and whose put-back fails shows restore_failed, then refused once put back');
+    await followOpen('carplay', 'w1'); ctxReject = true; await command('unfollow');
+    await until(function() { return !state().owned; });
+    await command('start'); await until(function() { return state().state === 'open'; });
+    await command('stop'); await until(function() { return !state().owned && state().state !== 'closing'; });
+    assert.strictEqual(state().state, 'closed', 'a follow\'s put-back failure stays out of the window: ' + JSON.stringify(state()));
+    ctxReject = false; await off();
+    console.log('ok a follow\'s put-back failure does not show in the capture row');
 
     apps(); level = 0; records(RESUME);
     await followOpen('carplay', 's8');

@@ -64,19 +64,23 @@ try {
     put(S, 'class/net/wlan_bridge/bridge/forward_delay', '0\n');
     put(S, 'class/net/wlan_bridge/brif/p2p-wfd0-1', '');
     put(S, 'class/net/wlan_bridge/brif/vlan67', '');
-    assert.strictEqual(w.poll(7), null, 'bridged, its P2P port receiving nothing: none');
+    assert.strictEqual(w.poll(7000), null, 'bridged, its P2P port receiving nothing: none');
     iface('p2p-wfd0-1', 'up', 5000);
-    assert.deepStrictEqual(w.poll(8), { name: 'carplay', pid: '100', iface: 'p2p-wfd0-1' });
-    iface('p2p-wfd0-1', 'up', 5100);
-    assert.strictEqual(w.poll(9), null, 'its port quiet since: none');
-    console.log('ok   bridged: only while a P2P port of the bridge is up and receives');
+    assert.deepStrictEqual(w.poll(12000), { name: 'carplay', pid: '100', iface: 'p2p-wfd0-1' });
+    iface('p2p-wfd0-1', 'up', 5700);
+    assert.deepStrictEqual(w.poll(17000), { name: 'carplay', pid: '100', iface: 'p2p-wfd0-1' }, 'a quiet session (140 B/s) is still one');
+    iface('p2p-wfd0-1', 'up', 5800);
+    assert.strictEqual(w.poll(22000), null, 'its port near silent since (20 B/s): none');
+    put(S, 'class/net/p2p-wfd0-1/statistics/rx_bytes', '');
+    assert.strictEqual(w.poll(27000), null, 'an unreadable counter is no traffic');
+    console.log('ok   bridged: only while a P2P port of the bridge is up and receives 128 B/s or more');
 
     put(P, 'net/tcp', HEAD + conn(13005, '01', '012BA8C0', '022BA8C0'));
     put(P, '200/comm', 'other\n');
-    assert.strictEqual(w.poll(10), null, 'the pid no longer aapd: no session until a scan finds it');
+    assert.strictEqual(w.poll(27010), null, 'the pid no longer aapd: no session until a scan finds it');
     proc('201', 'aapd', 13005);
-    assert.strictEqual(w.poll(500), null, 'scanned at most every scanMs');
-    assert.deepStrictEqual(w.poll(1100), { name: 'aapd', pid: '201', iface: 'p2p-wfd0-0' });
+    assert.strictEqual(w.poll(27500), null, 'scanned at most every scanMs');
+    assert.deepStrictEqual(w.poll(28100), { name: 'aapd', pid: '201', iface: 'p2p-wfd0-0' });
     console.log('ok   a restart is found again: a new session');
     console.log('projection: all passed');
 } finally {

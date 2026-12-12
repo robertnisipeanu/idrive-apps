@@ -476,7 +476,9 @@ sources are left out.
   as they are. A session runs while carplay or aapd holds an established
   connection to another device whose address is on a P2P interface that is
   up, or on the bridge the P2P groups are in while one of its P2P ports is
-  up and receiving. 25 s after the session ends, or when patchd stops, the
+  up and receives 128 B/s or more (as the Wi-Fi band keeps a session). A
+  restart of carplay or aapd is a new session: its contexts are raised
+  again. 25 s after the session ends, or when patchd stops, the
   contexts and then the tracing mode go back as they were; one the daemon
   will not take back is tried again, and the mode goes back regardless.
   The follow is refused, with its reason in patchd's log, while another

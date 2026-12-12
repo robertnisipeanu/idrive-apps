@@ -912,7 +912,8 @@ recovery.
 **Removal.** The Store removes the app, then the tool. After `deactivate`
 the deploy tool stops and removes the tool's units, recmgr entries and
 `/var/opt/waze-on-cluster`; the renderer releases the map's slot, and the
-capture restores the DLT tracing mode and default log level as it stops.
+capture puts back the DLT tracing mode, the default log level and the log
+levels of CarPlay's and Android Auto's contexts it raised as it stops.
 
 ## In memory
 

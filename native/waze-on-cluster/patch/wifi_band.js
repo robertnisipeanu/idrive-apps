@@ -345,6 +345,6 @@ function start(log, onChange, dir, env) {
     }).start();
 }
 
-module.exports = { parseNetDev: parseNetDev, sessionIn: sessionIn, pick: pick, band: band, parseValue: parseValue,
+module.exports = { parseNetDev: parseNetDev, sessionIn: sessionIn, local: local, KEEP_RX: KEEP_RX, pick: pick, band: band, parseValue: parseValue,
     readFreq: readFreq, describe: describe, Sampler: Sampler, start: start,
     POLL_MS: POLL_MS, WINDOW_MS: WINDOW_MS, RESAMPLE_MS: RESAMPLE_MS, MIN_RX: MIN_RX, KEEP_RX: KEEP_RX, FACTOR: FACTOR, CARPLAY_UID: CARPLAY_UID };
