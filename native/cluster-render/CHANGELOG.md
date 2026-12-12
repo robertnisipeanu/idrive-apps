@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+`/run/cluster-render/counters.txt` holds what the layers have uploaded since
+the start, so Maps on cluster's Save logs can show the upload of each
+second.
+
 ## 0.9.4
 
 On iDrive 7, the cluster map no longer stays black after a head-unit restart: when BMW's navigation map fails to load into the map area, which makes the cluster hide that area, the map is mapped again and shows.

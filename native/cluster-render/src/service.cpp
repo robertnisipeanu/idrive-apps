@@ -9,6 +9,7 @@
 #endif
 
 #include <algorithm>
+#include <cstdio>
 
 #include "log.h"
 
@@ -240,9 +241,39 @@ void Service::sample(int64_t now_ms)
             }
         }
     trace_.add(s);
+    const bool more = since(w.bytes, written_.bytes) || since(w.frames, written_.frames) || since(w.holds, written_.holds);
+    uploaded_.bytes += since(w.bytes, written_.bytes);
+    uploaded_.frames += since(w.frames, written_.frames);
+    uploaded_.holds += since(w.holds, written_.holds);
     written_ = w;
+    if (more || uploaded_ms_ < 0)
+        write_counters(now_ms);
     memory_->update(shown ? now_ms - second_ms_ : 0, comp_->governor().removal_level() / 1024);
     second_ms_ = now_ms;
+}
+
+/* counters.txt beside status.txt, rewritten each second something was
+ * written: every layer's bytes, frames and budget holds since the start,
+ * for a reader to take the rates from. */
+void Service::write_counters(int64_t now_ms)
+{
+    const size_t slash = cfg_.status_path.rfind('/');
+    if (slash == std::string::npos)
+        return;
+    const std::string path = cfg_.status_path.substr(0, slash + 1) + "counters.txt", tmp = path + ".tmp";
+    char text[160];
+    const int n = std::snprintf(text, sizeof text, "upload: bytes=%llu frames=%llu holds=%llu\n",
+                                (unsigned long long)uploaded_.bytes, (unsigned long long)uploaded_.frames,
+                                (unsigned long long)uploaded_.holds);
+    int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd < 0)
+        return;
+    const bool whole = write(fd, text, (size_t)n) == (ssize_t)n;
+    close(fd);
+    if (whole && rename(tmp.c_str(), path.c_str()) == 0)
+        uploaded_ms_ = now_ms;
+    else
+        unlink(tmp.c_str());
 }
 
 void Service::log_minute(int64_t now_ms)
