@@ -592,4 +592,24 @@ var lx = require(path.join(CUR, 'logs_extra.js'));
         'not in the snapshot; from patchd at Save, scrubbed; no patchd said; a stopped collection kills its command');
 })();
 
+/* The scrub's order: the samples last, newest first, so a scrub out of time
+ * leaves out the oldest samples before anything else; 3 MiB of samples
+ * scrubbed within the budget. */
+(function () {
+    assert.deepStrictEqual(lx.scrubOrder(['samples.log.2', 'wifi.txt', 'samples.log', 'kept-journal.log', 'samples.log.10', 'samples.log.1']),
+        ['kept-journal.log', 'wifi.txt', 'samples.log', 'samples.log.1', 'samples.log.2', 'samples.log.10']);
+    var from = path.join(dir, 'scrub-from'), to = path.join(dir, 'scrub-to');
+    fs.mkdirSync(from); fs.mkdirSync(to);
+    var line = '2026-11-14T21:00:02.000Z dt=1000 took=300 rtp=188416/140/30 max=14234 wait=3 lost=0 bad=0 drop=0 pic=30/0 over=1001 ' +
+        'net=p2p-wfd0-0:215040/12288 cpu=carplay/812:142.0/0.8[815:31.0/0.2 816:2.1/0.4 817:9.9/1.0] aapd/- woc-journal/9:1.0/0.1\n';
+    var body = new Array(Math.ceil(512 * 1024 / line.length) + 1).join(line);
+    ['samples.log', 'samples.log.1', 'samples.log.2', 'samples.log.3', 'samples.log.4', 'samples.log.5'].forEach(function (n) { fs.writeFileSync(path.join(from, n), body); });
+    fs.writeFileSync(path.join(from, 'wifi.txt'), 'wifi\n');
+    var t0 = Date.now();
+    lx.scrubDir(from, to, 60000);
+    var ms = Date.now() - t0;
+    assert(fs.existsSync(path.join(to, 'samples.log.5')) && !fs.existsSync(path.join(to, 'left-out.txt')), 'all scrubbed');
+    console.log('ok   the scrub: the samples last, newest first; 3 MiB of samples scrubbed in ' + ms + ' ms on this host');
+})();
+
 try { fs.rmSync ? fs.rmSync(dir, { recursive: true, force: true }) : null; } catch (e) { /* left in tmp */ }

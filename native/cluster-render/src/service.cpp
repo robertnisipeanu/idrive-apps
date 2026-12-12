@@ -246,8 +246,8 @@ void Service::sample(int64_t now_ms)
     uploaded_.frames += since(w.frames, written_.frames);
     uploaded_.holds += since(w.holds, written_.holds);
     written_ = w;
-    if (more || uploaded_ms_ < 0)
-        write_counters(now_ms);
+    if (more || !counters_written_)
+        write_counters();
     memory_->update(shown ? now_ms - second_ms_ : 0, comp_->governor().removal_level() / 1024);
     second_ms_ = now_ms;
 }
@@ -255,7 +255,7 @@ void Service::sample(int64_t now_ms)
 /* counters.txt beside status.txt, rewritten each second something was
  * written: every layer's bytes, frames and budget holds since the start,
  * for a reader to take the rates from. */
-void Service::write_counters(int64_t now_ms)
+void Service::write_counters()
 {
     const size_t slash = cfg_.status_path.rfind('/');
     if (slash == std::string::npos)
@@ -271,7 +271,7 @@ void Service::write_counters(int64_t now_ms)
     const bool whole = write(fd, text, (size_t)n) == (ssize_t)n;
     close(fd);
     if (whole && rename(tmp.c_str(), path.c_str()) == 0)
-        uploaded_ms_ = now_ms;
+        counters_written_ = true;
     else
         unlink(tmp.c_str());
 }

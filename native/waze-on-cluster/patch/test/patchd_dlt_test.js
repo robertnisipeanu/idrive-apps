@@ -69,8 +69,8 @@ fs.writeFileSync(FAKE, '#!' + process.execPath + '\n' + [
     "        process.stdout.write('2026/10/25 12:00:00.000000   1 000 ECU1 CPAA CPAA log info V 1 [Adding display: 2]\\n');",
     "        process.stdout.write('2026/10/25 12:00:00.000001   2 000 ECU1 AVBH AVBH log info V 1 [stream 0x301a9ee108e TalkerActive]\\n');",
     "        process.stdout.write('2026/10/25 12:00:00.000002   3 000 ECU1 SYS0 SYS0 log info V 1 [unrelated]\\n');",
-    "        process.stdout.write('2026/10/25 12:00:01.000000   4 000 ECU1 CPAA NME0 log warn V 1 [### 3 glitches in the last minute of 12 minute(s) (8% glitchy)]\\n');",
-    "        process.stdout.write('2026/10/25 12:00:01.000001   5 000 ECU1 AAPD NME0 log warn V 1 [[0x7f00] OnBufferMix() -> underrun]  \\n');",
+    "        process.stdout.write('2026/10/25 12:00:01.000000   4 000 ECU1 ACP CCLG log warn V 1 [### 3 glitches in the last minute of 12 minute(s) (8% glitchy)]\\n');",
+    "        process.stdout.write('2026/10/25 12:00:01.000001   5 000 ECU1 AAPD CILG log warn V 1 [[0x7f00] OnBufferMix() -> underrun]  \\n');",
     "    }",
     "    var until = Date.now() + 30000;",
     "    var t = setInterval(function () {",
@@ -90,19 +90,25 @@ fs.mkdirSync(BIN);
 fs.writeFileSync(path.join(BIN, 'journalctl'), '#!/bin/sh\nexit 0\n');
 fs.chmodSync(path.join(BIN, 'journalctl'), 0o755);
 
-/* A /proc for projection.js: carplay, with a connection to the phone while
- * session(d, true) and none after session(d, false), a P2P interface up. */
+/* A /proc and /sys for projection.js (d/proc, d/sys): carplay, with a
+ * connection to the phone through an up P2P interface while session(d,
+ * true), none after session(d, false). */
 function session(d, on) {
     function put(rel, text) { var f = path.join(d, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); }
     var head = '  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n';
-    put('100/comm', 'carplay\n');
-    put('100/status', 'Name:\tcarplay\nUid:\t13002\t13002\t13002\t13002\n');
-    put('net/dev', 'h\nh\np2p-wfd0-0: 10 1 0 0 0 0 0 0 10 1 0 0 0 0 0 0\n');
-    put('net/tcp6', head);
-    put('net/tcp', head + (on ? '   0: 012BA8C0:1B58 022BA8C0:C350 01 00000000:00000000 00:00000000 00000000 13002 0 1 1\n' : ''));
-    return d;
+    put('proc/100/comm', 'carplay\n');
+    put('proc/100/status', 'Name:\tcarplay\nUid:\t13002\t13002\t13002\t13002\n');
+    put('proc/net/route', 'Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\np2p-wfd0-0\t002BA8C0\t00000000\t0001\t0\t0\t0\t00FFFFFF\n');
+    put('proc/net/tcp6', head);
+    put('proc/net/tcp', head + (on ? '   0: 012BA8C0:1B58 022BA8C0:C350 01 00000000:00000000 00:00000000 00000000 13002 0 1 1\n' : ''));
+    put('sys/class/net/p2p-wfd0-0/operstate', 'up\n');
+    put('sys/class/net/p2p-wfd0-0/statistics/rx_bytes', '0\n');
+    return { WOC_PROJECTION_PROC: path.join(d, 'proc'), WOC_PROJECTION_SYS: path.join(d, 'sys') };
 }
-var SESSION = session(path.join(dir, 'proc-session'), true);
+var SESSION = session(path.join(dir, 'session'), true);
+/* The capture service every patchd asks unless a case gives its own: it
+ * opens the follow. */
+var DEFAULT_CAPTURE_SOCK = path.join(dir, 'capture-default.sock');
 
 function startPatchd(name, dltReceive, extraEnv) {
     var sock = path.join(dir, name, 'patch.sock');
@@ -113,9 +119,10 @@ function startPatchd(name, dltReceive, extraEnv) {
         WOC_DLT_RECEIVE: dltReceive,
         WOC_DLT_RETRY_MS: String(RETRY_MS),
         WOC_DLT_RETRY_MAX_MS: String(RETRY_MS),
-        WOC_PROJECTION_PROC: SESSION,
         WOC_FOLLOW_MS: '100',
-    }, extraEnv || {});
+        WOC_SESSION_END_MS: '300',
+        WOC_CAPTURE_SOCK: DEFAULT_CAPTURE_SOCK,
+    }, SESSION, extraEnv || {});
     var child = cp.spawn(process.execPath, [PATCHD], { env: env, stdio: ['ignore', 'ignore', 'inherit'] });
     if (FAULT) process.stdout.write('patchd pid ' + child.pid + '\n');
     return { sock: sock, child: child };
@@ -180,6 +187,11 @@ async function waitFor(p, what, pred) {
     return r;
 }
 
+async function until(fn) {
+    for (var i = 0; i < 300 && !fn(); i++) await sleep(25);
+    return fn();
+}
+
 function count(lines, re) { return lines.filter(function (l) { return re.test(l); }).length; }
 
 /* Runs this test with an injected fault. Resolves to its exit code (or signal),
@@ -219,7 +231,7 @@ function faultRun(fault) {
  * counts the status, follow and unfollow requests; with delay, the next status is answered that
  * many ms late with the state it had when asked. */
 function fakeCapture(sock) {
-    var f = { state: 'closed', follow: 'off', statuses: 0, follows: 0, unfollows: 0, fail: 0, delay: 0 };
+    var f = { state: 'closed', follow: 'off', followReply: 'open', sessions: {}, statuses: 0, follows: 0, unfollows: 0, fail: 0, failUnfollow: 0, delay: 0 };
     f.server = net.createServer(function (c) {
         var buf = '';
         c.on('error', function () {});
@@ -228,11 +240,17 @@ function fakeCapture(sock) {
             if (buf.indexOf('\n') < 0) return;
             var cmd = JSON.parse(buf.slice(0, buf.indexOf('\n'))).cmd;
             if (cmd === 'status') f.statuses++;
-            if (cmd === 'follow') { f.follows++; f.follow = 'open'; }
-            if (cmd === 'unfollow') { f.unfollows++; f.follow = 'off'; }
+            if (cmd === 'follow') { f.follows++; f.follow = f.followReply; f.sessions[JSON.parse(buf.slice(0, buf.indexOf('\n'))).session] = true; }
+            if (cmd === 'unfollow') {
+                f.unfollows++;
+                if (f.failUnfollow > 0) { f.failUnfollow--; c.destroy(); return; }
+                f.follow = 'off';
+            }
+            if (cmd === 'stop') f.state = 'closed';
             if (cmd === 'status' && f.fail > 0) { f.fail--; c.destroy(); return; }
             if (cmd === 'start') f.state = 'opening';
-            var reply = JSON.stringify({ state: f.state, follow: f.follow, contexts: 'at INFO: ACP/CCLG' }) + '\n';
+            var reply = JSON.stringify({ state: f.state, follow: f.follow, contexts: 'at INFO: ACP/CCLG',
+                follow_error: f.follow === 'refused' ? 'Existing DLT listener active; capture refused' : null }) + '\n';
             if (cmd === 'status' && f.delay) {
                 var ms = f.delay;
                 f.delay = 0;
@@ -308,34 +326,68 @@ async function capturePolls() {
 }
 
 /* dlt-receive and the follow only while a wireless session runs: none,
- * then one, then none again. */
+ * then one, a brief gap that keeps it, then none; an unfollow that fails is
+ * sent again until the follow is off; dlt-receive never runs while the
+ * follow is refused; a status from before a stop does not reopen the
+ * window. */
 async function sessionGates() {
     var fake = fakeCapture(path.join(dir, 'capture2.sock'));
-    var proc = session(path.join(dir, 'proc-gate'), false);
+    var d = path.join(dir, 'gate'), env = session(d, false);
     setMode('hold');
-    var p = startPatchd('g', FAKE, { WOC_CAPTURE_SOCK: path.join(dir, 'capture2.sock'), WOC_PROJECTION_PROC: proc });
+    var p = startPatchd('g', FAKE, Object.assign({ WOC_CAPTURE_SOCK: path.join(dir, 'capture2.sock'), WOC_SESSION_END_MS: '800' }, env));
     var r = await waitFor(p, 'patchd up', function (r) { return r; });
     await sleep(600);
     r = await logs(p);
     ok('no session: no dlt-receive, no follow', r.dlt.runs === 0 && r.dlt.state === 'idle' && fake.follows === 0 && fake.unfollows === 0,
         JSON.stringify(r.dlt) + ' follows ' + fake.follows);
-    session(proc, true);
+    session(d, true);
     r = await waitFor(p, 'a run in the session', function (r) { return r.dlt.runs === 1; });
     ok('a session: the follow asked for, dlt-receive started, the follow logged with its contexts', fake.follows >= 1 &&
         count(r.patchd, /DLT follow: open; Cinemo contexts at INFO: ACP\/CCLG/) === 1, r.patchd.join('\n'));
-    session(proc, false);
+    session(d, false);
+    await sleep(300);
+    session(d, true);
+    await sleep(700);
+    ok('a gap shorter than the session\'s end keeps the follow', fake.unfollows === 0, fake.unfollows);
+    fake.failUnfollow = 2;
+    session(d, false);
     await sleep(400);
     setMode('quit');
-    r = await waitFor(p, 'the run ended', function (r) { return !r.dlt.run; });
-    await sleep(400);
+    await until(function () { return fake.follow === 'off'; });
+    await sleep(300);
+    var runs = (await logs(p)).dlt.runs;
+    await sleep(600);
     r = await logs(p);
-    ok('the session ends: the follow ended once, dlt-receive not started again', fake.unfollows === 1 && r.dlt.runs === 1 &&
-        r.dlt.state === 'idle' && count(r.patchd, /DLT follow: off/) === 1, JSON.stringify(r.dlt) + ' unfollows ' + fake.unfollows);
+    ok('the session ends: the unfollow sent again until the follow is off, then no more; dlt-receive not started again',
+        fake.unfollows === 3 && r.dlt.runs === runs && r.dlt.state === 'idle' && count(r.patchd, /DLT follow: off/) === 1,
+        r.dlt.runs + ' runs, then ' + runs + '; unfollows ' + fake.unfollows + '\n' + r.patchd.join('\n'));
+    fake.followReply = 'refused';
+    setMode('hold');
+    session(d, true);
+    await until(function () { return fake.follow === 'refused'; });
+    await sleep(600);
+    r = await logs(p);
+    ok('a session after one ended is asked for under a key of its own', Object.keys(fake.sessions).length === 2, JSON.stringify(fake.sessions));
+    ok('a refused follow: no dlt-receive, its reason logged once', r.dlt.runs === runs && !r.dlt.run &&
+        count(r.patchd, /DLT follow: refused \(Existing DLT listener active; capture refused\)/) === 1, r.patchd.join('\n'));
+    session(d, false);
+    await until(function () { return fake.follow === 'off'; });
+    fake.state = 'open';
+    fake.delay = 800;
+    var c = await client(p);
+    for (var i = 0; i < 100 && !fake.held; i++) await sleep(20);
+    c.c.write('{"cmd":"capture-stop"}\n');
+    for (i = 0; i < 100 && fake.held; i++) await sleep(20);
+    await sleep(300);
+    r = await logs(p);
+    ok('a status from before a stop does not start dlt-receive', r.dlt.runs === runs, JSON.stringify(r.dlt));
+    c.c.destroy();
     p.child.kill('SIGTERM');
     fake.server.close();
 }
 
 async function main() {
+    var defaultCapture = fakeCapture(DEFAULT_CAPTURE_SOCK);
     /* The fault runs are separate processes with their own directories:
      * they run alongside the cases below, and end before the backoff case,
      * whose timing runs with nothing else in parallel. */
@@ -377,7 +429,7 @@ async function main() {
     ok('receiving: marker also in the marker ring', r.markers.length === 1 && r.markers[0].msg === r.carplay[0].msg, JSON.stringify(r.markers));
     ok('receiving: AVB stream line routed', r.avb.length === 1 && r.avb[0].msg.indexOf('301a9ee') > 0, JSON.stringify(r.avb));
     ok('receiving: audio lines kept whole with their times, trailing blanks cut', r.audio.lines === 2 && r.audio.kept.length === 2 &&
-        r.audio.kept[0].msg === '2026/10/25 12:00:01.000000   4 000 ECU1 CPAA NME0 log warn V 1 [### 3 glitches in the last minute of 12 minute(s) (8% glitchy)]' &&
+        r.audio.kept[0].msg === '2026/10/25 12:00:01.000000   4 000 ECU1 ACP CCLG log warn V 1 [### 3 glitches in the last minute of 12 minute(s) (8% glitchy)]' &&
         /OnBufferMix\(\) -> underrun\]$/.test(r.audio.kept[1].msg) && r.audio.kept[1].t >= run.started && r.audio.ring === 600,
         JSON.stringify(r.audio));
     ok('receiving: one recovery log line', count(r.patchd, /dlt-receive: receiving DLT after \d+ failed starts/) === 1, r.patchd.join('\n'));
@@ -443,13 +495,15 @@ async function main() {
         'Audio Max Unacknowledged set to: 4', 'Idle timeout after 30 seconds (audio=1 video=0)'];
     var audioOut = ['Adding display: 2', 'RTP Buffer:  60 ms, 58.20 ms avg', 'Ducking audio to 0.200000 within 0.500000 seconds',
         'Connected Participant(s): None'];
-    function dltLine(i, text) { return '2026/10/25 12:00:02.000000 ' + (100 + i) + ' 000 ECU1 CPAA NME0 log warn V 1 [' + text + ']'; }
+    function dltLine(i, text, app) { return '2026/10/25 12:00:02.000000 ' + (100 + i) + ' 000 ECU1 ' + (app || 'ACP') + ' CCLG log warn V 1 [' + text + ']'; }
     var audioAll = audioIn.concat(audioOut);
-    fs.writeFileSync(AUDIO_FILE, audioAll.map(function (t, i) { return dltLine(i, t) + '\n'; }).join(''));
+    var other = audioIn.map(function (t, i) { return dltLine(200 + i, t, 'HMI'); });
+    fs.writeFileSync(AUDIO_FILE, audioAll.map(function (t, i) { return dltLine(i, t) + '\n'; }).concat(other.map(function (l) { return l + '\n'; })).join(''));
     setMode('audio');
-    r = await waitFor(p, 'the audio lines', function (r) { return r.dlt.run && r.dlt.run.lines === audioAll.length; });
+    r = await waitFor(p, 'the audio lines', function (r) { return r.dlt.run && r.dlt.run.lines === audioAll.length + other.length; });
     var kept = r.audio.kept.slice(2).map(function (e) { return e.msg; });
-    ok('audio: every Cinemo and ALSA diagnostic kept, nothing else', r.audio.lines === 2 + audioIn.length &&
+    ok('audio: every Cinemo and ALSA diagnostic of CarPlay\'s and Android Auto\'s apps kept, nothing else, no other app\'s',
+        r.audio.lines === 2 + audioIn.length &&
         JSON.stringify(kept) === JSON.stringify(audioIn.map(function (t, i) { return dltLine(i, t); })), JSON.stringify(kept));
 
     setMode('quit');

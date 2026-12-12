@@ -1492,7 +1492,8 @@ function isDltAvbMarker(line) {
 var dltErrorLogged = false;
 function own(s) { return Buffer.from(s, 'utf8').toString('utf8'); }
 
-/* Audio diagnostics on DLT, from any app: Cinemo's CarPlay receiver (its
+/* Audio diagnostics on DLT, from CarPlay's and Android Auto's apps (whose
+ * Cinemo contexts the follow raises): Cinemo's CarPlay receiver (its
  * glitch minutes, session summaries, lost, late, concealed and
  * retransmitted packets, jitter buffer underruns) and its ALSA output, which
  * Android Auto's player shares (underruns, XRUN recoveries). Each kept line
@@ -1504,7 +1505,13 @@ var AUDIO_RING = 600;
 var AUDIO_LINE_MAX = 600;
 var audioLines = [];
 var audio = { lines: 0, since: Date.now() };
-function isAudioLine(line) { return AUDIO.test(line); }
+/* dlt-receive -a: "<date> <time> <timestamp> <counter> <ECU> <app> <context> ..." */
+var AUDIO_APPS = Object.keys(require('./dlt_capture.js').APPS).map(function (k) { return require('./dlt_capture.js').APPS[k].apid; });
+var DLT_APP = /^\S+ \S+\s+\d+ \d+ \S+ (\S+) /;
+function isAudioLine(line) {
+    var m = DLT_APP.exec(line);
+    return !!m && AUDIO_APPS.indexOf(m[1]) >= 0 && AUDIO.test(line);
+}
 function pushAudio(t, line) {
     audio.lines++;
     audioLines.push({ t: t, msg: own(line.slice(0, AUDIO_LINE_MAX)) });
@@ -1657,6 +1664,8 @@ var CAPTURE_SOCK = process.env.WOC_CAPTURE_SOCK || '/run/woc-dlt-capture/control
 var captureMayBeOpen = true;
 var captureSent = 0, captureChanged = 0;
 function captureCommand(command, cb) {
+    var msg = typeof command === 'string' ? { cmd: command } : command;
+    command = msg.cmd;
     var socket = net.connect(CAPTURE_SOCK), buf = '', done = false, sent = ++captureSent;
     if (command === 'start' || command === 'stop') captureChanged = sent;
     var timer = setTimeout(function () { finish(new Error('capture service timed out')); }, 3000);
@@ -1667,11 +1676,12 @@ function captureCommand(command, cb) {
         socket.destroy();
         var state = err ? { state: 'unavailable', error: err.message } : result;
         if (sent >= captureChanged) captureMayBeOpen = !!err || state.state === 'opening' || state.state === 'open';
-        captureWindow = !err && (state.state === 'opening' || state.state === 'open');
-        if (state.state === 'open' || state.follow === 'open') dltRetryNow();
+        if (sent >= captureChanged) captureWindow = !err && state.state === 'open';
+        if (!err && state.follow) followSeen(state);
+        if (dltWanted()) dltRetryNow();
         cb(state);
     }
-    socket.on('connect', function () { socket.write(JSON.stringify({ cmd: command }) + '\n'); });
+    socket.on('connect', function () { socket.write(JSON.stringify(msg) + '\n'); });
     socket.on('error', function (err) { finish(err); });
     socket.on('end', function () { finish(new Error('capture service closed without a reply')); });
     socket.on('data', function (data) {
@@ -1682,45 +1692,55 @@ function captureCommand(command, cb) {
         try { finish(null, JSON.parse(buf.slice(0, i))); } catch (err) { finish(err); }
     });
 }
-/* dlt-receive started now, when it is not running: the DLT daemon has a
- * listener while tracing is ON, in a capture window or the follow. */
+/* dlt-receive started now when it is neither running nor waiting for its
+ * next start (whose backoff stands): the DLT daemon has a listener while a
+ * capture window or the follow is open. */
 function dltRetryNow() {
-    if (quitting || dltProc) return;
-    if (dltRetryTimer) clearTimeout(dltRetryTimer);
-    dltRetryTimer = null;
+    if (quitting || dltProc || dltRetryTimer) return;
     followDlt();
 }
 
-/* The DLT follow: tracing ON, with CarPlay's and Android Auto's Cinemo
- * contexts at INFO (dlt_capture.js), only while a wireless CarPlay or
- * Android Auto session runs (projection.js), so the daemon has a listener
- * for dlt-receive then; the default log level and every other context stay
- * as they are. Every FOLLOW_MS the session is read again and the capture
- * service asked for the follow while one runs, or to end it once none does.
- * dlt-receive runs while a session or a capture window wants it (dltWanted)
- * and is not started again otherwise. Each change of the follow goes to the
- * log. */
+/* The DLT follow: tracing ON, with the Cinemo contexts of the app in session
+ * at INFO (dlt_capture.js), only while a wireless CarPlay or Android Auto
+ * session runs (projection.js), so the daemon has a listener for
+ * dlt-receive then; the default log level and every other context stay as
+ * they are. Every FOLLOW_MS the session is read again and the capture
+ * service asked for the follow of that app and session; once no session has
+ * run for SESSION_END_MS (a brief reconnect keeps the follow), it is asked
+ * to end it, again each time until it says the follow is off. dlt-receive
+ * runs only while a capture window or the follow is open (dltWanted), never
+ * while one opens or is refused. Each change of the follow, with its
+ * contexts or the reason it is refused, goes to the log once. */
 var FOLLOW_MS = parseInt(process.env.WOC_FOLLOW_MS, 10) || 5000;
+var SESSION_END_MS = parseInt(process.env.WOC_SESSION_END_MS, 10) || 25000;
 var projection = null;
-var captureWindow = false;   /* a capture window is opening or open */
+var captureWindow = false;   /* a capture window is open */
 var followState = 'off';     /* the follow as the capture service last said */
-function dltWanted() { return !quitting && (captureWindow || !!(projection && projection.current())); }
-function noteFollow(st) {
-    var now = st.follow || st.state;
-    if (now === followState) return;
-    followState = now;
-    log('DLT follow: ' + now + (st.contexts && now === 'open' ? '; Cinemo contexts ' + st.contexts : '') +
-        (st.error && now !== 'open' && now !== 'off' ? ' (' + st.error + ')' : ''));
+var followLogged = 'DLT follow: off';
+var followApp = null;        /* the session followed: { name, pid, since } */
+var sessionSeen = 0;         /* when a session last ran */
+function dltWanted() { return !quitting && (captureWindow || followState === 'open'); }
+function followSeen(st) {
+    followState = st.follow;
+    var line = 'DLT follow: ' + st.follow + (st.follow === 'open' && st.contexts ? '; Cinemo contexts ' + st.contexts : '') +
+        (st.follow_error && st.follow !== 'open' && st.follow !== 'off' ? ' (' + st.follow_error + ')' : '');
+    if (line !== followLogged) log(line);
+    followLogged = line;
 }
 function followSync() {
     if (quitting) return;
-    var session = projection.poll(Date.now());
+    var now = Date.now(), session = projection.poll(now);
     if (session) {
-        captureCommand('follow', function (st) {
-            noteFollow(st);
-            if (!dltProc && !dltRetryTimer && !quitting) followDlt();
-        });
-    } else if (followState === 'open' || followState === 'opening') captureCommand('unfollow', noteFollow);
+        /* a session begins when none ran, or another app's or process's does */
+        if (!followApp || followApp.name !== session.name || followApp.pid !== session.pid) followApp = { name: session.name, pid: session.pid, since: now };
+        sessionSeen = now;
+    }
+    if (followApp && now - sessionSeen < SESSION_END_MS) {
+        captureCommand({ cmd: 'follow', app: followApp.name, session: followApp.name + '-' + followApp.pid + '-' + followApp.since }, function () {});
+    } else if (followState !== 'off') {
+        followApp = null;
+        captureCommand('unfollow', function (st) { if (st.state === 'unavailable') log('DLT follow: not ended yet (' + st.error + ')'); });
+    } else followApp = null;
 }
 
 /* The capture service (dlt_capture.js) runs in this daemon when its unit
@@ -2717,7 +2737,7 @@ function handle(line, sock) {
     if (quitting && msg.cmd === 'capture-start') return;
     if (msg.cmd === 'capture-start' || msg.cmd === 'capture-stop' || msg.cmd === 'capture-status') {
         captureCommand(msg.cmd.slice(8), function (state) {
-            reply(sock, { ev: 'capture-reply', capture: state });
+            reply(sock, { ev: 'capture-reply', capture: captureWindowOf(state) });
             broadcastCapture(state);
         });
         return;
@@ -2830,7 +2850,12 @@ function handle(line, sock) {
 
 var lastCaptureKey = null;
 var lastCaptureState = null;
+/* What the app's capture row shows: the window alone, never the follow. */
+function captureWindowOf(state) {
+    return { state: state.state, closes_at: state.closes_at || null, error: state.error || null };
+}
 function broadcastCapture(state) {
+    state = captureWindowOf(state);
     var key = JSON.stringify(state);
     var changed = key !== lastCaptureKey;
     lastCaptureKey = key;
@@ -3059,7 +3084,8 @@ function main() {
         log('patchd listening on ' + SOCK);
         listenLogs();
         followCarplayJournal();
-        projection = new (require('./projection.js').Watch)({ proc: process.env.WOC_PROJECTION_PROC || '/proc' });
+        projection = new (require('./projection.js').Watch)({ proc: process.env.WOC_PROJECTION_PROC || '/proc',
+            sys: process.env.WOC_PROJECTION_SYS || '/sys' });
         followSync();
         setInterval(followSync, FOLLOW_MS);
         wifi = wifiBand.start(log, function () { if (clients.length) status(); }, dir);

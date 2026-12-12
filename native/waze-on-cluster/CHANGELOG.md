@@ -25,9 +25,9 @@ the cluster map's stream, the car's Wi-Fi or the head unit's CPU:
 
 The head unit's log daemon (DLT) takes a reader only while its tracing is
 on, so while a wireless CarPlay or Android Auto session runs the patch
-service keeps tracing on and raises only CarPlay's and Android Auto's
-Cinemo log contexts to INFO; every other app logs as it does. Both go back
-when the session ends.
+service keeps tracing on and raises only that app's Cinemo log contexts to
+INFO; every other app logs as it does. Both go back 25 s after the session
+ends. **Start capture** works as it does, also during a session.
 
 ## 0.16.3
 

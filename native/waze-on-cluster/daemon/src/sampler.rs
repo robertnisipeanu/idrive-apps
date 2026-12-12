@@ -10,20 +10,23 @@
 //! A sample line, its counts over the dt ms since the one before:
 //!
 //!   2026-12-10T20:21:10.123Z dt=1003 took=412 rtp=188416/140/30 max=14234 wait=3 lost=0 bad=0 drop=0
-//!     pic=30/0 up=1689600/30 holds=0 net=p2p-wfd0-0:215040/12288,wlan1:1200/800:e0/1:d0/0
+//!     pic=30/0 over=1001 up=1689600/30 holds=0 over=998 net=p2p-wfd0-0:215040/12288,wlan1:1200/800:e0/1:d0/0
 //!     cpu=carplay/2725:142.0/0.8[2731:31.0/0.2 2740:80.0/0.5] aapd/-
 //!
 //! - rtp: the render's RTP bytes, packets and frames (probe.txt), the
 //!   largest frame's bytes, the oldest packet's wait in its queue (ms), and
-//!   the packets lost, unparseable and dropped;
-//! - pic: the pictures offered to the cluster's and the HUD's layers; up:
-//!   cluster-render's upload bytes and frames, holds its budget holds
-//!   (counters.txt);
+//!   the packets lost, unparseable and dropped; pic: the pictures offered to
+//!   the cluster's and the HUD's layers; over: the ms between the render's
+//!   two writes these counts lie between (two of its seconds read at once
+//!   show as about 2000; a second it wrote nothing has no rtp);
+//! - up: cluster-render's upload bytes and frames, holds its budget holds
+//!   (counters.txt), over as for rtp;
 //! - net: each P2P interface's and wlan1's received and sent bytes, then
 //!   receive and send errors (e) and drops (d) when there are any;
 //! - cpu: each process watched, by name and PID, its CPU time and the time
 //!   its threads waited to run (ms, schedstat), then the threads that ran or
-//!   waited THREAD_MIN_US or more, by TID. A name with "-" has no process.
+//!   waited THREAD_MIN_US or more, by TID. A name with "-" has no process,
+//!   one with "?" threads that cannot be read (the reason in a # line).
 //!
 //! Lines with "#" after the time say what changed: a process found or gone
 //! (a new PID is a restart), a thread's name and scheduling (policy and
@@ -229,20 +232,24 @@ pub fn parse_routes(text: &str) -> Vec<(String, u32, u32)> {
     out
 }
 
-/// /proc/net/if_inet6: address (32 hex digits) to interface
-pub fn parse_if_inet6(text: &str) -> HashMap<String, String> {
-    text.lines()
-        .filter_map(|l| {
-            let f: Vec<&str> = l.split_whitespace().collect();
-            if f.len() >= 6 && f[0].len() == 32 { Some((f[0].to_ascii_lowercase(), f[5].to_string())) } else { None }
-        })
-        .collect()
+/// /proc/net/if_inet6: address (32 hex digits) to interface; Err names a
+/// line that is not one
+pub fn parse_if_inet6(text: &str) -> Result<HashMap<String, String>, String> {
+    let mut out = HashMap::new();
+    for (n, l) in text.lines().enumerate().filter(|(_, l)| !l.trim().is_empty()) {
+        let f: Vec<&str> = l.split_whitespace().collect();
+        if f.len() < 6 || f[0].len() != 32 || !f[0].bytes().all(|c| c.is_ascii_hexdigit()) {
+            return Err(format!("line {} is not an address and interface", n + 1));
+        }
+        out.insert(f[0].to_ascii_lowercase(), f[5].to_string());
+    }
+    Ok(out)
 }
 
 /// a socket's local address, from /proc/net/tcp6 or udp6's form (four
 /// 32-bit words, each in host order) to if_inet6's
 fn v6_of(h: &str) -> Option<String> {
-    if h.len() != 32 {
+    if h.len() != 32 || !h.bytes().all(|c| c.is_ascii_hexdigit()) {
         return None;
     }
     let mut s = String::new();
@@ -317,6 +324,11 @@ const OPEN_MAX: usize = 512;
 fn read_schedstat(file: &mut Option<fs::File>, path: &str, keep: bool) -> Result<(u64, u64), Option<String>> {
     let mut b = [0u8; 128];
     let gone = |e: &std::io::Error| e.raw_os_error() == Some(libc::ESRCH);
+    #[cfg(test)]
+    if file.is_some() && tests::GONE.with(|g| g.get()) {
+        *file = None;
+        return Err(None);
+    }
     let n = match file {
         Some(f) => f.read_at(&mut b, 0).map_err(|e| {
             let m = if gone(&e) { None } else { Some(sys_err(&e, "read", path, None).message) };
@@ -353,6 +365,13 @@ impl Proc {
 
 #[derive(PartialEq, Clone)]
 struct Stamp(u64, u64, i64, i64);
+
+impl Stamp {
+    /// when the file was written (ms)
+    fn ms(&self) -> i64 {
+        self.2 * 1000 + self.3 / 1_000_000
+    }
+}
 
 fn stamp(p: &str) -> Option<Stamp> {
     fs::metadata(p).ok().map(|m| Stamp(m.ino(), m.size(), m.mtime(), m.mtime_nsec()))
@@ -444,7 +463,8 @@ impl Sampler {
         }
     }
 
-    /// The watched processes, by a scan of /proc; threads' scheduling again.
+    /// The watched processes, by a scan of /proc (their threads' scheduling
+    /// is read again in the same tick's one read of them).
     fn enumerate(&mut self) {
         let proc_ = self.r.proc_.clone();
         let names = match readdir_sorted(&proc_) {
@@ -495,23 +515,29 @@ impl Sampler {
         }
         kept.sort_by(|a, b| WATCH.iter().position(|w| w.0 == a.name).unwrap_or(99).cmp(&WATCH.iter().position(|w| w.0 == b.name).unwrap_or(99)).then(a.pid.cmp(&b.pid)));
         self.procs = kept;
-        for i in 0..self.procs.len() {
-            self.threads(i, true);
-        }
         self.session();
     }
 
     /// A process's threads: schedstat each second, stat (name and
     /// scheduling) for a new thread and when sched is set. Returns the
-    /// process's (CPU µs, wait µs) and its threads' that moved, or None
-    /// when it is gone.
-    fn threads(&mut self, i: usize, sched: bool) -> Option<Usage> {
+    /// process's (CPU µs, wait µs) and its threads' that moved; Some(None)
+    /// when its threads cannot be read (the reason said once), None when it
+    /// is gone.
+    fn threads(&mut self, i: usize, sched: bool) -> Option<Option<Usage>> {
         let proc_ = self.r.proc_.clone();
         let (name, pid) = (self.procs[i].name, self.procs[i].pid.clone());
         let dir = join(&proc_, &format!("{}/task", pid));
+        let source = format!("threads of {}/{}", name, pid);
         let tids = match readdir_sorted(&dir) {
-            Ok(t) => t,
-            Err(_) => return None,
+            Ok(t) => {
+                self.check(&source, Ok(()));
+                t
+            }
+            Err(e) if e.raw_os_error() == Some(libc::ENOENT) || e.raw_os_error() == Some(libc::ESRCH) => return None,
+            Err(e) => {
+                self.check::<()>(&source, Err(sys_err(&e, "scandir", &dir, None).message));
+                return Some(None);
+            }
         };
         let mut moved = Vec::new();
         let (mut cpu, mut wait) = (0u64, 0u64);
@@ -523,7 +549,14 @@ impl Sampler {
             let mut t = prev.unwrap_or(Thread { sched: String::new(), comm: String::new(), run: u64::MAX, wait: u64::MAX, file: None });
             let had = t.file.is_some();
             let keep = had || self.open < OPEN_MAX;
-            let ss = match read_schedstat(&mut t.file, &join(&base, "schedstat"), keep) {
+            let r = read_schedstat(&mut t.file, &join(&base, "schedstat"), keep);
+            /* counted before a thread that ended is dropped */
+            match (had, t.file.is_some()) {
+                (false, true) => self.open += 1,
+                (true, false) => self.open -= 1,
+                _ => {}
+            }
+            let ss = match r {
                 Ok(v) => Some(v),
                 Err(None) => continue,
                 Err(Some(e)) if e.starts_with("ENOENT") && fs::metadata(&base).is_err() => continue,
@@ -532,11 +565,6 @@ impl Sampler {
                     None
                 }
             };
-            match (had, t.file.is_some()) {
-                (false, true) => self.open += 1,
-                (true, false) => self.open -= 1,
-                _ => {}
-            }
             if let (Some((run, w)), u64::MAX) = (ss, t.run) {
                 t.run = run;
                 t.wait = w;
@@ -582,7 +610,7 @@ impl Sampler {
                 self.check(&source, Ok(()));
             }
         }
-        Some((cpu, wait, moved))
+        Some(Some((cpu, wait, moved)))
     }
 
     /// Which interface CarPlay's and Android Auto's connections use, by their
@@ -591,7 +619,9 @@ impl Sampler {
         let p = self.r.proc_.clone();
         let routes = read(&join(&p, "net/route")).map(|t| parse_routes(&t));
         let routes = self.check("net/route", routes).unwrap_or_default();
-        let inet6 = read(&join(&p, "net/if_inet6")).map(|t| parse_if_inet6(&t)).unwrap_or_default();
+        let path6 = join(&p, "net/if_inet6");
+        let inet6 = read(&path6).and_then(|t| parse_if_inet6(&t).map_err(|e| format!("{}: {}", path6, e)));
+        let inet6 = self.check("net/if_inet6", inet6).unwrap_or_default();
         let mut tables: Vec<(String, bool)> = Vec::new();
         for (name, tcp) in [("net/tcp", true), ("net/tcp6", true), ("net/udp", false), ("net/udp6", false)] {
             if let Some(t) = self.check(name, read(&join(&p, name))) {
@@ -638,7 +668,8 @@ impl Sampler {
     pub fn tick(&mut self, now_mono: f64, now_wall: f64) -> Vec<String> {
         let t0 = mono_ms();
         let time = iso_time(now_wall);
-        if now_mono >= self.next_enum {
+        let sched = now_mono >= self.next_enum;
+        if sched {
             self.next_enum = now_mono + ENUM_MS;
             self.enumerate();
         }
@@ -646,7 +677,13 @@ impl Sampler {
 
         /* the cluster stream: the render's counters */
         let probe = join(&self.r.render, "probe.txt");
+        let before = self.render_stamp.as_ref().map(|s| s.ms());
         if let Some(text) = self.changed("render probe.txt", &probe, |s| &mut s.render_stamp) {
+            /* the span the render's counts cover: between its two writes */
+            let over = match (before, self.render_stamp.as_ref()) {
+                (Some(a), Some(b)) => b.ms() - a,
+                _ => 0,
+            };
             let kv = parse_kv(&text, &["rtp", "counters", "pictures"]);
             if !kv.contains_key("counters.bytes") {
                 self.check::<()>("render counters", Err(format!("{}: no counters line (an earlier render)", probe)));
@@ -673,22 +710,28 @@ impl Sampler {
                 if cur.contains_key("pictures.cluster") {
                     parts.push(format!("pic={}/{}", d("pictures.cluster"), d("pictures.hud")));
                 }
+                parts.push(format!("over={}", over));
             }
         }
         /* cluster-render's upload */
         let counters = join(&self.r.cluster_render, "counters.txt");
+        let before = self.cr_stamp.as_ref().map(|s| s.ms());
         if let Some(text) = self.changed("cluster-render counters.txt", &counters, |s| &mut s.cr_stamp) {
+            let over = match (before, self.cr_stamp.as_ref()) {
+                (Some(a), Some(b)) => b.ms() - a,
+                _ => 0,
+            };
             let kv = parse_kv(&text, &["upload"]);
             if let Some(prev) = self.cr.replace(kv) {
                 let cur = self.cr.as_ref().unwrap();
                 let d = |k: &str| delta(*cur.get(k).unwrap_or(&0), *prev.get(k).unwrap_or(&0));
-                parts.push(format!("up={}/{} holds={}", d("upload.bytes"), d("upload.frames"), d("upload.holds")));
+                parts.push(format!("up={}/{} holds={} over={}", d("upload.bytes"), d("upload.frames"), d("upload.holds"), over));
             }
         }
         /* the map's state */
         let status = join(&self.r.render, "status.json");
         if let Some(text) = self.changed("render status.json", &status, |s| &mut s.map_stamp) {
-            if let Some(j) = Json::parse(&text) {
+            if let Some(j) = self.check("render status.json", Json::parse(&text).ok_or_else(|| format!("{}: not JSON", status))) {
                 let f = |k: &str| {
                     let v = j.get(k);
                     if v.is_undef() { "-".to_string() } else { v.js_string() }
@@ -706,7 +749,7 @@ impl Sampler {
         /* patchd's CarPlay Wi-Fi band */
         let wifi = self.r.wifi.clone();
         if let Some(text) = self.changed("CarPlay Wi-Fi band", &wifi, |s| &mut s.wifi_stamp) {
-            if let Some(j) = Json::parse(&text) {
+            if let Some(j) = self.check("CarPlay Wi-Fi band", Json::parse(&text).ok_or_else(|| format!("{}: not JSON", wifi))) {
                 let f = |k: &str| {
                     let v = j.get(k);
                     if v.is_undef() { "-".to_string() } else { v.js_string() }
@@ -745,7 +788,7 @@ impl Sampler {
             for name in cur.keys() {
                 let base = join(&self.r.sys, &format!("class/net/{}", name));
                 let state = read(&join(&base, "operstate")).map(|s| s.trim().to_string()).unwrap_or_else(|e| e);
-                let changes = read(&join(&base, "carrier_changes")).map(|s| s.trim().to_string()).unwrap_or_else(|_| "?".into());
+                let changes = self.check(&format!("carrier changes of {}", name), read(&join(&base, "carrier_changes"))).map(|s| s.trim().to_string()).unwrap_or_else(|| "?".into());
                 let c = format!("{}, carrier changes {}", state, changes);
                 if self.carrier.get(name) != Some(&c) {
                     self.events.push(format!("net {} {}", name, c));
@@ -761,8 +804,12 @@ impl Sampler {
         let mut cpu = Vec::new();
         let mut gone = Vec::new();
         for i in 0..self.procs.len() {
-            match self.threads(i, false) {
-                Some((c, w, moved)) => {
+            match self.threads(i, sched) {
+                Some(None) => {
+                    let p = &self.procs[i];
+                    cpu.push(format!("{}/{}:?", p.name, p.pid));
+                }
+                Some(Some((c, w, moved))) => {
                     let p = &self.procs[i];
                     let mut s = format!("{}/{}:{}/{}", p.name, p.pid, ms(c), ms(w));
                     if !moved.is_empty() {
@@ -799,6 +846,8 @@ impl Sampler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local!(pub static GONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
 
     /// a stat line with these fields (the rest 0), as the kernel prints it
     fn stat_line(id: &str, comm: &str, (utime, stime): (u64, u64), nice: i64, start: u64, (prio, policy): (u64, u64)) -> String {
@@ -858,7 +907,9 @@ mod tests {
         /* 192.168.43.0/24 on p2p-wfd0-0, 160.48.199.0/25 on vlan73 */
         let routes = parse_routes("Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\np2p-wfd0-0\t002BA8C0\t00000000\t0001\t0\t0\t0\t00FFFFFF\t0\t0\t0\nvlan73\t00C730A0\t00000000\t0001\t0\t0\t0\t80FFFFFF\t0\t0\t0\neth0\t00000000\t0102A8C0\t0003\t0\t0\t0\t00000000\t0\t0\t0\n");
         assert_eq!(routes.len(), 2);
-        let inet6 = parse_if_inet6("fe80000000000000021122fffe334455 0c 40 20 80 p2p-wfd0-0\n00000000000000000000000000000001 01 80 10 80       lo\n");
+        let inet6 = parse_if_inet6("fe80000000000000021122fffe334455 0c 40 20 80 p2p-wfd0-0\n00000000000000000000000000000001 01 80 10 80       lo\n").unwrap();
+        assert_eq!(parse_if_inet6("fe80 0c\n").unwrap_err(), "line 1 is not an address and interface");
+        assert_eq!(iface_of("é000000000000000000000000000000Ä", &routes, &inet6), None);
         assert_eq!(iface_of("012BA8C0", &routes, &inet6).as_deref(), Some("p2p-wfd0-0"));
         assert_eq!(iface_of("0100007F", &routes, &inet6), None);
         /* fe80::211:22ff:fe33:4455 as tcp6 prints it */
@@ -886,6 +937,12 @@ mod tests {
             let f = join(&self.0, p);
             fs::create_dir_all(dirname(&f)).unwrap();
             fs::write(&f, text).unwrap();
+        }
+        /// put, written at ms past the epoch
+        fn put_at(&self, p: &str, text: &str, ms: u64) {
+            self.put(p, text);
+            let f = fs::File::options().write(true).open(join(&self.0, p)).unwrap();
+            f.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_millis(ms)).unwrap();
         }
         fn roots(&self) -> Roots {
             Roots {
@@ -927,7 +984,7 @@ mod tests {
         t.put("proc/net/udp6", "h\n");
         t.put("sys/class/net/p2p-wfd0-0/operstate", "up\n");
         t.put("sys/class/net/p2p-wfd0-0/carrier_changes", "2\n");
-        t.put("render/probe.txt", "rtp: packets=100 nals=50 aus=30 lost=0 dropped=0 bad=0\ncounters: bytes=100000 largest_frame=0 wait_ms=0\npictures: cluster=30 hud=0\n");
+        t.put_at("render/probe.txt", "rtp: packets=100 nals=50 aus=30 lost=0 dropped=0 bad=0\ncounters: bytes=100000 largest_frame=0 wait_ms=0\npictures: cluster=30 hud=0\n", 1000);
         t.put("render/status.json", "{\"state\":\"shown\",\"target\":\"panel\",\"hosted\":1,\"cluster\":1,\"hud\":0,\"hud_state\":\"off\",\"upload_cap_kb_per_s\":2000,\"reason\":\"\"}\n");
         let mut s = Sampler::new(t.roots());
         let first = s.tick(0.0, 1796937325000.0);
@@ -942,23 +999,61 @@ mod tests {
 
         t.thread("2725", "2731", "AudioRx", (1, 50), (9_000_000, 600_000));
         t.put("proc/net/dev", "h\nh\np2p-wfd0-0: 6000 9 1 0 0 0 0 0 900 4 0 0 0 0 0 0\n");
-        t.put("render/probe.txt", "rtp: packets=240 nals=90 aus=60 lost=2 dropped=1 bad=0\ncounters: bytes=300000 largest_frame=14234 wait_ms=3\npictures: cluster=60 hud=0\n");
+        t.put_at("render/probe.txt", "rtp: packets=240 nals=90 aus=60 lost=2 dropped=1 bad=0\ncounters: bytes=300000 largest_frame=14234 wait_ms=3\npictures: cluster=60 hud=0\n", 2003);
         t.put("cr/counters.txt", "upload: bytes=5000 frames=10 holds=0\n");
         let second = s.tick(1003.0, 1796937326003.0);
         assert_eq!(s.open, 3, "the schedstat files kept open");
         let line = second.last().unwrap();
         assert!(!line.contains("  "), "{}", line);
         assert!(line.starts_with("2026-12-10T21:15:26.003Z dt=1003 took="), "{}", line);
-        assert!(line.contains(" rtp=200000/140/30 max=14234 wait=3 lost=2 bad=0 drop=1 pic=30/0 "), "{}", line);
+        assert!(line.contains(" rtp=200000/140/30 max=14234 wait=3 lost=2 bad=0 drop=1 pic=30/0 over=1003 "), "{}", line);
         assert!(line.contains(" net=p2p-wfd0-0:5000/400:e1/0:d0/0 "), "{}", line);
         assert!(line.contains(" cpu=carplay/2725:4.0/0.5[2731:4.0/0.5] patchd/300:0.0/0.0 aapd/-"), "{}", line);
         assert_eq!((ms(0), ms(99), ms(1250), ms(142_080)), ("0.0".into(), "0.0".into(), "1.2".into(), "142.0".into()));
         assert!(!line.contains("up="), "the first counters only start the count: {}", line);
         assert!(second.iter().any(|l| l.ends_with("# cluster-render counters.txt: readable again")), "{:?}", second);
 
+        /* a second without the render's write, then two of its seconds read
+         * at once: their span says so */
+        let quiet = s.tick(2004.0, 1796937327004.0);
+        assert!(!quiet.last().unwrap().contains("rtp="), "{:?}", quiet);
+        t.put_at("render/probe.txt", "rtp: packets=300 nals=90 aus=120 lost=2 dropped=1 bad=0\ncounters: bytes=400000 largest_frame=9000 wait_ms=1\npictures: cluster=120 hud=0\n", 4009);
+        /* the enumeration's tick reads the threads once: their CPU shows */
+        t.thread("300", "300", "node", (0, 0), (3_000_000, 0));
+        let enum_tick = s.tick(10010.0, 1796937335010.0);
+        let line = enum_tick.last().unwrap();
+        assert!(line.contains(" rtp=100000/60/60 max=9000 wait=1 lost=0 bad=0 drop=0 pic=60/0 over=2006 "), "{}", line);
+        assert!(line.contains(" patchd/300:3.0/0.0[300:3.0/0.0]"), "{}", line);
+
+        /* threads that end while their schedstat is open close it */
+        GONE.with(|g| g.set(true));
+        s.tick(10500.0, 1796937335500.0);
+        GONE.with(|g| g.set(false));
+        assert_eq!(s.open, 0, "every schedstat of a thread gone closed and counted");
+        s.tick(10800.0, 1796937335800.0);
+        assert_eq!(s.open, 3);
+
+        /* unreadable sources: each said with its exact reason */
+        fs::remove_file(join(&t.0, "sys/class/net/p2p-wfd0-0/carrier_changes")).unwrap();
+        t.put("render/status.json", "{\"state\":");
+        let root = unsafe { libc::geteuid() } == 0;
+        let task = join(&t.0, "proc/300/task");
+        if !root {
+            fs::set_permissions(&task, std::os::unix::fs::PermissionsExt::from_mode(0o000)).unwrap();
+        }
+        let bad = s.tick(10900.0, 1796937335900.0);
+        if !root {
+            fs::set_permissions(&task, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+            assert!(bad.iter().any(|l| l.contains("# threads of patchd/300: EACCES: permission denied, scandir '")), "{:?}", bad);
+            assert!(bad.last().unwrap().contains(" patchd/300:? "), "{:?}", bad);
+            assert!(!bad.iter().any(|l| l.contains("patchd/300 gone")), "{:?}", bad);
+        }
+        assert!(bad.iter().any(|l| l.contains("# carrier changes of p2p-wfd0-0: ENOENT: no such file or directory, open '")), "{:?}", bad);
+        assert!(bad.iter().any(|l| l.contains("# render status.json: ") && l.ends_with("status.json: not JSON")), "{:?}", bad);
+
         /* carplay restarts; its schedstat unreadable on this kernel */
         fs::remove_dir_all(join(&t.0, "proc/2725")).unwrap();
-        let third = s.tick(2004.0, 1796937327004.0);
+        let third = s.tick(11004.0, 1796937336004.0);
         assert!(third.iter().any(|l| l.ends_with("# proc carplay/2725 gone")), "{:?}", third);
         assert_eq!(s.open, 1, "only patchd's thread's schedstat still open");
         assert!(third.last().unwrap().contains(" carplay/- aapd/-"), "{:?}", third);
@@ -966,7 +1061,9 @@ mod tests {
         t.put("proc/2800/status", "Name:\tcarplay\nUid:\t13002\t13002\t13002\t13002\n");
         t.put("proc/2800/task/2800/stat", &stat_line("2800", "carplay", (10, 5), 0, 900, (0, 0)));
         t.put("proc/net/tcp", "h\n");
-        let fourth = s.tick(12005.0, 1796937337005.0);
+        t.put("proc/net/if_inet6", "fe80 0c\n");
+        let fourth = s.tick(20020.0, 1796937345020.0);
+        assert!(fourth.iter().any(|l| l.contains("# net/if_inet6: ") && l.ends_with("if_inet6: line 1 is not an address and interface")), "{:?}", fourth);
         assert!(fourth.iter().any(|l| l.ends_with("# proc carplay/2800 found")), "{:?}", fourth);
         assert!(fourth.iter().any(|l| l.contains("# schedstat of carplay: ENOENT: no such file or directory, open '") ), "{:?}", fourth);
         assert!(fourth.iter().any(|l| l.contains("# session carplay: no connection on an interface")), "{:?}", fourth);

@@ -692,12 +692,21 @@ Scrubber.prototype.json = function (text) {
 
 function monoMs() { var t = process.hrtime(); return t[0] * 1000 + t[1] / 1e6; }
 
+/* The order files are scrubbed in, so one out of the time budget is the
+ * least needed: by name, the journal keeper's samples last, newest first
+ * (samples.log, .1, .2 ...), as they are the largest. */
+var SAMPLES = /^samples\.log(?:\.(\d+))?$/;
+function scrubOrder(names) {
+    function rank(n) { var m = SAMPLES.exec(n); return m ? 1 + Number(m[1] || 0) : 0; }
+    return names.slice().sort(function (a, b) { return rank(a) - rank(b) || (a < b ? -1 : a > b ? 1 : 0); });
+}
+
 /* Every file in from, scrubbed, into to (see the top). Streams one file at
  * a time across two passes (pass 1 learns VINs, pass 2 scrubs and writes)
  * so peak memory stays bounded to a single file. */
 function scrubDir(from, to, budgetMs) {
     var t0 = monoMs(), left = [], s = new Scrubber(), names = [];
-    try { names = fs.readdirSync(from).sort(); } catch (e) { /* nothing */ }
+    try { names = scrubOrder(fs.readdirSync(from)); } catch (e) { /* nothing */ }
     var status = {};
     try { s.learn(fs.readFileSync(r(CODING), 'latin1')); } catch (e) { /* no coding image */ }
     function read(n) {
@@ -757,5 +766,5 @@ if (require.main === module) {
 }
 
 module.exports = { scrub: scrub, readSource: readSource, redact: redact, report: report, snapshot: snapshot, CAP: CAP, ROWS: ROWS, ENTRIES: ENTRIES, SQLITE_MS: SQLITE_MS,
-    Scrubber: Scrubber, scrubDir: scrubDir, incidentsText: incidentsText, patchdLogs: patchdLogs, PATCHD_MS: PATCHD_MS,
+    Scrubber: Scrubber, scrubDir: scrubDir, scrubOrder: scrubOrder, incidentsText: incidentsText, patchdLogs: patchdLogs, PATCHD_MS: PATCHD_MS,
     kombiNet: kombiNet };
