@@ -336,9 +336,12 @@ function density(text) { return JSON.parse(text).SCREENS.KOMBI_DISPLAY.CODEC_DEF
     ok('plan: the copy asks for the geometry at 180 dpi; 10.25" and MID left stock', c.CODEC_WIDTH === g.codec.w && c.CODEC_HEIGHT === g.codec.h &&
         c.REPORTED_SCREEN_DENSITY === 180 && c.WIDTH_TARGET_VIEWPORT === g.ui.w && c.HEIGHT_TARGET_VIEWPORT === g.ui.h && sa.SA_WIDTHPIXELS === g.safe.w &&
         sa.SA_OFFSET_TOPPIXELS === g.safe.y && JSON.stringify(k.CODEC_DEFINITION.MID_1080P) === JSON.stringify(JSON.parse(SRCCONF).SCREENS.KOMBI_DISPLAY.CODEC_DEFINITION.MID_1080P));
+    ok('plan: the copy asks for 30 frames a second on the cluster (60 as it ships), the main display as it ships',
+        JSON.parse(SRCCONF).SCREENS.KOMBI_DISPLAY.CODEC_DEFINITION.HIGH_1080P.FRAME_RATE === 60 && c.FRAME_RATE === 30 && conf.CLUSTER_FPS === 30 &&
+        JSON.stringify(JSON.parse(fs.readFileSync(p.copy, 'utf8')).SCREENS.MAIN_DISPLAY) === JSON.stringify(JSON.parse(SRCCONF).SCREENS.MAIN_DISPLAY));
     var o = patcher(t, ['overlay', '--plan', p.plan, '--conf-copy', p.copy]).out;
     ok('overlay: every site patched, aapd.conf redirected, the copy\'s geometry, ok', ['gate', 'selfstart-call', 'selfstart-guard', 'screen', 'readystart'].every(function (e) {
-        return new RegExp('^' + e + ':\\s+PATCHED$', 'm').test(o); }) && /^redirect:\s+REDIRECTED \(\/etc\/aapd\.conf -> \/run\/aapd\.conf\)$/m.test(o) && /^geometry:\s+PATCHED \(180 dpi, card shown, crop 1280x720:0,0,1280,564\)$/m.test(o) && /^overlay:\s+ok$/m.test(o), o);
+        return new RegExp('^' + e + ':\\s+PATCHED$', 'm').test(o); }) && /^redirect:\s+REDIRECTED \(\/etc\/aapd\.conf -> \/run\/aapd\.conf\)$/m.test(o) && /^geometry:\s+PATCHED \(180 dpi, card shown, crop 1280x720:0,0,1280,564, 30 fps\)$/m.test(o) && /^overlay:\s+ok$/m.test(o), o);
     s = status(t);
     ok('status after a plan: the files as they ship', /^gate:\s+ORIGINAL$/m.test(s) && /^geometry:\s+ORIGINAL$/m.test(s) && /restorable:\s+no/.test(s), s);
     o = patcher(t, ['overlay', '--plan', p.plan, '--conf-copy', t.conf]).out;
@@ -358,7 +361,7 @@ function density(text) { return JSON.parse(text).SCREENS.KOMBI_DISPLAY.CODEC_DEF
     ok('card hidden: 1280x720 drawn whole, safe area 592x672 at 336,0, 240 dpi', p.code === 0 && c.VERTICAL_MARGIN_SIZE === 0 && c.HEIGHT_TARGET_VIEWPORT === 720 &&
         [sa.SA_OFFSET_LEFTPIXELS, sa.SA_OFFSET_TOPPIXELS, sa.SA_WIDTHPIXELS, sa.SA_HEIGHTPIXELS].join() === '336,0,592,672' && c.REPORTED_SCREEN_DENSITY === 240, p.out);
     ok('card hidden: the summary and the overlay name the crop', p.sum.writes.crop === '1280x720:4,160,1270,560' &&
-        /PATCHED \(240 dpi, card hidden, crop 1280x720:4,160,1270,560\)/.test(patcher(t, ['overlay', '--plan', p.plan, '--conf-copy', p.copy]).out));
+        /PATCHED \(240 dpi, card hidden, crop 1280x720:4,160,1270,560, 30 fps\)/.test(patcher(t, ['overlay', '--plan', p.plan, '--conf-copy', p.copy]).out));
     [[180, '1280x720:0,156,1280,564'], [200, '1280x720:0,156,1280,564'], [240, '1280x720:4,160,1270,560'], [300, '1280x720:46,196,1188,524'],
      [400, '1280x720:116,258,1048,462']].forEach(function (x) {
         var n = x[1].split(':')[1].split(',').map(Number);
@@ -371,11 +374,27 @@ function density(text) { return JSON.parse(text).SCREENS.KOMBI_DISPLAY.CODEC_DEF
     every = true;
     conf.DENSITIES.forEach(function (d) {
         conf.CARDS.forEach(function (cd) {
-            var e = conf.edited(origText, conf.transform(origText, d, cd));
-            if (!e || e.dpi !== d || e.card !== cd || conf.otherFile(conf.transform(origText, d, cd), origText)) every = false;
+            var e = conf.edited(origText, conf.transform(origText, d, cd)), old = conf.edited(origText, conf.transform(origText, d, cd, true));
+            if (!e || e.dpi !== d || e.card !== cd || e.fps !== 30 || conf.otherFile(conf.transform(origText, d, cd), origText)) every = false;
+            if (!old || old.dpi !== d || old.card !== cd || old.fps !== null) every = false;
         });
     });
-    ok('every density and card is recognised and is the original\'s file', every);
+    ok('every density and card is recognised and is the original\'s file, at 30 fps and as earlier releases wrote it (the frame rate as shipped)', every);
+    var noRate = origText.replace(/("HIGH_1080P": \{[^}]*?)"FRAME_RATE": 60,\s*/, '$1');
+    var nr = conf.check(noRate) === null && JSON.parse(noRate).SCREENS.KOMBI_DISPLAY.CODEC_DEFINITION.HIGH_1080P.FRAME_RATE === undefined ? conf.transform(noRate, 180, 'shown') : null;
+    ok('a codec definition without FRAME_RATE: patched without one, recognised', nr !== null && JSON.parse(nr).SCREENS.KOMBI_DISPLAY.CODEC_DEFINITION.HIGH_1080P.FRAME_RATE === undefined &&
+        JSON.stringify(conf.edited(noRate, nr)) === JSON.stringify({ dpi: 180, card: 'shown', fps: null }), nr);
+    /* The frame rate is optional: an aapd.conf whose cluster codec has no
+     * FRAME_RATE plans every edit and the geometry, and leaves the rate out. */
+    var nu = unit();
+    fs.writeFileSync(nu.conf, noRate);
+    var np = plan(nu), no = np.code === 0 ? patcher(nu, ['overlay', '--plan', np.plan, '--conf-copy', np.copy]).out : np.out;
+    ok('a codec definition without FRAME_RATE: every edit planned, the copy without a frame rate, the overlay ok', np.code === 0 && !!np.sum &&
+        np.sum.edits.join() === 'gate,selfstart-call,selfstart-guard,screen,readystart' &&
+        JSON.parse(fs.readFileSync(np.copy, 'utf8')).SCREENS.KOMBI_DISPLAY.CODEC_DEFINITION.HIGH_1080P.FRAME_RATE === undefined &&
+        /^geometry:\s+PATCHED \(180 dpi, card shown, crop 1280x720:0,0,1280,564, frame rate as shipped\)$/m.test(no) && /^overlay:\s+ok$/m.test(no), np.out + no);
+    ok('the shipped aapd.conf rebuilt from a copy earlier releases wrote and from this version\'s', conf.stockOriginal(conf.transform(origText, 200, 'hidden', true)) === origText &&
+        conf.stockOriginal(conf.transform(origText, 200, 'hidden')) === origText);
 
     /* A build no list names: planned as any other. */
     var u = unit(UNPROVEN);

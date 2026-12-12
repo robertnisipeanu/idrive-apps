@@ -56,7 +56,7 @@
  * plan is refused on a head unit that refuses our parts (head_unit.js);
  * revert works on any.
  *
- *   aapd_patch.js status  [--target <aapd>] [--conf <aapd.conf>] [--kombi <dir> | --coding-from <file>]
+ *   aapd_patch.js status  [--target <aapd>] [--conf <aapd.conf>] [--kombi <dir> | --coding-from <file>]   (its report: line, patch_report.js)
  *   aapd_patch.js probe   [<file>] [--target <aapd>]
  *   aapd_patch.js plan    --out <plan> --conf-out <aapd.conf copy> [--dpi <n>] [--card shown|hidden] [--target ...] [--conf ...] [--kombi ...]
  *   aapd_patch.js overlay --plan <plan> [--conf-copy <file>] [--target ...] [--conf ...]
@@ -84,6 +84,7 @@ var cpLocate = require('./carplay_locate.js'), buildId = cpLocate.buildId;
 var headUnit = require('./head_unit.js');
 var record = require('./patch_record.js');
 var fileMode = require('./file_mode.js');
+var report = require('./patch_report.js');
 
 /* The shipped bytes of builds an earlier release of this tool patched in
  * the file, by GNU build-id (aapd 22.39.3 of MGU P18_23w44.2-1-3). What it
@@ -318,16 +319,55 @@ function confNotOriginal(text) {
     return conf.check(text) || (conf.edited(text, text) ? 'it holds our geometry without our backup' : null);
 }
 
+/* An edit of aapd.conf (aapd_conf.js edited) as the status shows it. */
+function geometryOf(g) {
+    return g.dpi + ' dpi, card ' + g.card + ', crop ' + conf.srcCrop(g.card, g.dpi) + ', ' + (g.fps ? g.fps + ' fps' : 'frame rate as shipped');
+}
+
 function geometryText(cur, b) {
     if (!cur) return 'MISSING';
     var text = cur.toString('utf8');
     if (!b || b.err) { var why = confNotOriginal(text); return why ? 'UNKNOWN (' + why + ')' : 'ORIGINAL'; }
     if (cur.equals(b.buf)) return 'ORIGINAL';
     var g = conf.edited(b.buf.toString('utf8'), text);
-    return g ? 'PATCHED (' + g.dpi + ' dpi, card ' + g.card + ', crop ' + conf.srcCrop(g.card, g.dpi) + ')' : 'UNKNOWN (not our edit of the backup)';
+    return g ? 'PATCHED (' + geometryOf(g) + ')' : 'UNKNOWN (not our edit of the backup)';
 }
 
 function line(k, v) { process.stdout.write((k + ':                ').slice(0, 17) + v + '\n'); }
+
+/* The build's patch state for the usage statistics (patch_report.js):
+ * every site, the four of EDITS required, then what the plan does to the
+ * copy of aapd.conf (confReport); patchable when every required site and
+ * the cluster geometry are applied. */
+function reportOf(c, u) {
+    var sites = SITES.map(function (e) {
+        var s = c.loc[e[0]], name = siteName(e);
+        if (!c.loc.elf || !s) return [name, 'other', c.loc.reason];
+        if (s.ok) return [name, 'applied'];
+        return [name, EDITS.indexOf(e) >= 0 ? 'refused' : 'skipped', s.reason];
+    });
+    var copy = confReport(u);
+    return report.entry('aapd', c.loc, c.sha256, sites.concat(copy), !c.bad.length && copy[0][1] === 'applied');
+}
+
+/* What the plan does to the copy of aapd.conf, `u` its undo (undos): the
+ * edit of its original (our trusted backup, else the file) at the default
+ * density and card, as aapd_conf.js edited reads it back. conf-geometry,
+ * the cluster geometry, is required; every other field edited gives is
+ * one more edit, conf-<field>, applied when it is set, else skipped with
+ * aapd_conf.js unset's reason. */
+function confReport(u) {
+    if (!u.cur && !(u.b && !u.b.err)) return [['conf-geometry', 'other', 'aapd.conf cannot be read']];
+    var orig = (u.b && !u.b.err ? u.b.buf : u.cur).toString('utf8');
+    var why = u.b && !u.b.err ? conf.check(orig) : confNotOriginal(orig);
+    if (why) return [['conf-geometry', 'refused', 'aapd.conf: ' + why]];
+    var g;
+    try { g = conf.edited(orig, conf.transform(orig, conf.DEFAULT_DPI, conf.DEFAULT_CARD)); } catch (e) { return [['conf-geometry', 'refused', 'aapd.conf: ' + e.message]]; }
+    if (!g) return [['conf-geometry', 'refused', 'aapd.conf: the edit does not read back as ours']];
+    return [['conf-geometry', 'applied']].concat(Object.keys(g).filter(function (k) { return k !== 'dpi' && k !== 'card'; }).map(function (k) {
+        return g[k] !== null && g[k] !== undefined ? ['conf-' + k, 'applied'] : ['conf-' + k, 'skipped', 'aapd.conf: ' + conf.unset(orig)[k]];
+    }));
+}
 
 function cmdStatus(t) {
     var buf = readOr(t.target);
@@ -338,6 +378,7 @@ function cmdStatus(t) {
     line('sha256', c.sha256);
     line('build-id', c.loc.buildId || 'none');
     line('version', c.loc.version || 'unknown');
+    line('report', JSON.stringify(reportOf(c, us[1])));
     line('conf', t.conf);
     line('coding', coding.statusText(cd));
     var why = notRestorable(us);
@@ -528,7 +569,7 @@ function cmdOverlay(t, planFile, confCopy) {
     line('redirect', conf0);
     if (conf0 === 'NONE') bad.push('aapd does not read the copy of aapd.conf');
     var orig = readOr(t.conf), copy = confCopy ? readOr(confCopy) : null, g = orig && copy ? conf.edited(orig.toString('utf8'), copy.toString('utf8')) : null;
-    line('geometry', !copy ? 'MISSING' : g ? 'PATCHED (' + g.dpi + ' dpi, card ' + g.card + ', crop ' + conf.srcCrop(g.card, g.dpi) + ')' : 'UNKNOWN (not our edit of ' + t.conf + ')');
+    line('geometry', !copy ? 'MISSING' : g ? 'PATCHED (' + geometryOf(g) + ')' : 'UNKNOWN (not our edit of ' + t.conf + ')');
     if (!g) bad.push('the copy of aapd.conf is not our edit of ' + t.conf);
     line('edits', o.edits.join(' '));
     line('overlay', bad.length ? 'NO — ' + bad.join('; ') : 'ok');

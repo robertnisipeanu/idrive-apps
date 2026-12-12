@@ -4,6 +4,22 @@
 
 Android Auto's projection TCP socket keeps Linux's receive-buffer autotuning enabled instead of being locked to 16 KB by `libNmeAndroidAuto.so`, reducing video frame drops and panning ramp-up stutter when the cluster map shares the connection with the main display and audio.
 
+## 0.16.2
+
+CarPlay and Android Auto ask the phone to send the cluster map at most 30
+frames a second, the most the cluster shows, instead of up to 60, to save
+Wi-Fi the phone's audio goes over. Like any change of the patch, it takes
+effect when CarPlay or Android Auto next starts. A build where it does not
+apply gets the rest of the patch without it.
+
+For the Store's anonymous usage statistics, the tool keeps the patch state
+of the CarPlay and Android Auto builds it reads in memory (not on the
+eMMC): each build's version, a short fingerprint, whether it can be
+patched, and which edits it takes, with why for each one it does not;
+for Android Auto also what the patch does to its aapd.conf. It is read
+shortly after each head-unit start, so every start reports, whether or
+not the app is opened.
+
 ## 0.16.1
 
 Reading CarPlay's guidance for the turn card cannot crash CarPlay. On a
