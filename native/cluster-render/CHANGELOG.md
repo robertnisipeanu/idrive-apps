@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.5
+
 `/run/cluster-render/counters.txt` holds what the layers have uploaded since
 the start, so Maps on cluster's Save logs can show the upload of each
 second.

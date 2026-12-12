@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.16.5
+
 Save logs shows whether CarPlay's or Android Auto's audio glitches come with
 the cluster map's stream, the car's Wi-Fi or the head unit's CPU:
 
