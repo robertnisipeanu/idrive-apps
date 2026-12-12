@@ -306,6 +306,9 @@ private:
     std::vector<PendingLog> pending_logs_;
     mutable std::mutex stats_mutex_; /* leaf lock for probe_report() snapshot */
     ProbeSnapshot probe_snap_;
+    /* The largest access unit since probe_report last read it, under
+     * stats_mutex_. */
+    mutable uint64_t probe_largest_au_ = 0;
     std::atomic<int64_t> probe_published_ms_{-1};
     std::atomic<bool> probe_dirty_{false};
     bool sps_dirty_ = false, probe_decoder_up_ = false, probe_decoding_ = false, probe_display_order_ = false;

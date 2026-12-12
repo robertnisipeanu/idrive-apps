@@ -18,9 +18,10 @@
  * It applies no patch on its own. Each status read of a patcher also
  * leaves its build's patch report on tmpfs for the Store's usage
  * statistics (patch_report.js), and REPORT_AFTER_MS after its start it
- * reads both at the lowest priority, so every start reports. Explicit
- * capture commands go to the DLT capture service on its own socket; reading
- * logs does not change tracing mode. Started with --dlt-capture (its unit),
+ * reads both at the lowest priority, so every start reports. Capture
+ * commands go to the DLT capture service on its own socket, and so does the
+ * follow that keeps DLT tracing ON for dlt-receive while the service runs
+ * (startDlt); reading logs changes nothing. Started with --dlt-capture (its unit),
  * the daemon runs that service too (dlt_capture.js host, captureCheck): a
  * failure of it restarts the service, never the daemon, and its lines are
  * kept apart from the daemon's own log. It also reads which Wi-Fi band wireless CarPlay
@@ -47,7 +48,7 @@
  *                                   or Android Auto's, is pending; never
  *                                   stops/restarts carplay or aapd.
  *                                   reboot-reply carries ok/reason.
- *                  {"cmd":"logs"}   carplay + marker + avb log lines, dlt-receive health, patchd log,
+ *                  {"cmd":"logs"}   carplay + marker + avb + audio log lines, dlt-receive health, patchd log,
  *                                   the capture service's log ("capture")
  *                                   (to the asker, read-only). LOGS_SOCK
  *                                   (root:systemd-journal, 0660: Save logs)
@@ -1491,6 +1492,25 @@ function isDltAvbMarker(line) {
 var dltErrorLogged = false;
 function own(s) { return Buffer.from(s, 'utf8').toString('utf8'); }
 
+/* Audio diagnostics on DLT, from any app: Cinemo's CarPlay receiver (its
+ * glitch minutes, session summaries, lost, late, concealed and
+ * retransmitted packets, jitter buffer underruns) and its ALSA output, which
+ * Android Auto's player shares (underruns, XRUN recoveries). Each kept line
+ * is dlt-receive's, with the daemon's time and the message's timestamp, in
+ * audioLines (AUDIO_RING, the newest kept); audio counts every line that
+ * matched, since patchd started. */
+var AUDIO = /glitch|underrun|underflow|xrun|snd_pcm_recover|retransmit|lost packets|burst packet loss|unrecovered|late packet|late units|concealed|jitter buffer|buffer full|unacknowledged|AirPlay session ended|Idle timeout/i;
+var AUDIO_RING = 600;
+var AUDIO_LINE_MAX = 600;
+var audioLines = [];
+var audio = { lines: 0, since: Date.now() };
+function isAudioLine(line) { return AUDIO.test(line); }
+function pushAudio(t, line) {
+    audio.lines++;
+    audioLines.push({ t: t, msg: own(line.slice(0, AUDIO_LINE_MAX)) });
+    if (audioLines.length > AUDIO_RING) audioLines.shift();
+}
+
 /* dlt-receive's health, so an empty DLT capture can be told apart from no
  * CarPlay activity. Each start of dlt-receive is a run: its DLT lines, when the
  * first and last arrived, and the last DLT_TAIL chars of its own messages
@@ -1597,6 +1617,7 @@ function followDlt() {
                 dltMessage(run, (end < line.length ? line.slice(0, end) : line) + '\n');
             } else {
                 run.lines++;
+                if (isAudioLine(line)) pushAudio(now, end < line.length ? line.slice(0, end) : line);
             }
             if (isMarker(line)) {
                 var trimmed = end < line.length ? line.slice(0, end) : line;
@@ -1618,7 +1639,7 @@ function followDlt() {
         dltEnded(run, code, signal);
         if (quitting) { dlt.state = 'stopped'; return; }
         dlt.state = 'retrying';
-        dltRetryTimer = setTimeout(function () { dltRetryTimer = null; followDlt(); }, dltRetryDelay());
+        dltRetryTimer = setTimeout(function () { dltRetryTimer = null; startDlt(); }, dltRetryDelay());
     });
     j.on('error', function (e) {
         run.error = e.message;
@@ -1644,7 +1665,7 @@ function captureCommand(command, cb) {
         socket.destroy();
         var state = err ? { state: 'unavailable', error: err.message } : result;
         if (sent >= captureChanged) captureMayBeOpen = !!err || state.state === 'opening' || state.state === 'open';
-        if (state.state === 'open') dltRetryNow();
+        if (state.state === 'open' || state.follow === 'open') dltRetryNow();
         cb(state);
     }
     socket.on('connect', function () { socket.write(JSON.stringify({ cmd: command }) + '\n'); });
@@ -1663,6 +1684,12 @@ function dltRetryNow() {
     clearTimeout(dltRetryTimer);
     dltRetryTimer = null;
     followDlt();
+}
+/* dlt-receive's start: the DLT daemon listens only while tracing is ON (its
+ * default, BUFFER, has no listener), so each start first asks the capture
+ * service for its follow (dlt_capture.js), and starts once it answers. */
+function startDlt() {
+    captureCommand('follow', function () { if (!quitting && !dltProc && !dltRetryTimer) followDlt(); });
 }
 
 /* The capture service (dlt_capture.js) runs in this daemon when its unit
@@ -2584,6 +2611,7 @@ function operate(target, label, fn) {
  * against. */
 function logsRings() {
     return { ev: 'logs', now: Date.now(), carplay: carplayLines.slice(), markers: markerLines.slice(), avb: avbLines.slice(),
+             audio: Object.assign({ ring: AUDIO_RING }, audio, { kept: audioLines.slice() }),
              dlt: Object.assign({}, dlt, { window: undefined }), patchd: logLines.slice(),
              capture: captureLines.slice() };
 }
@@ -3000,7 +3028,7 @@ function main() {
         log('patchd listening on ' + SOCK);
         listenLogs();
         followCarplayJournal();
-        followDlt();
+        startDlt();
         wifi = wifiBand.start(log, function () { if (clients.length) status(); }, dir);
         setTimeout(function () { readState(function () { readAaState(function () {}, false, true); }, false, true); }, REPORT_AFTER_MS);
         /* The capture's state each second while a client is connected or a

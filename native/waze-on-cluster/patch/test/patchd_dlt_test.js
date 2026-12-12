@@ -41,13 +41,16 @@ function ok(name, cond, detail) {
 var dir = tmp.dir();
 
 var MODE = path.join(dir, 'mode');
+var AUDIO_FILE = path.join(dir, 'audio-lines');
 function setMode(m) { fs.writeFileSync(MODE, m); }
 
 /* The fake dlt-receive. What a start does comes from the mode file:
  *   refuse  its logger's connect error on stdout, 3 KB of stderr, exit 1
- *   stream  a "~DLT~" client line, then three DLT lines (a carplay marker, an
- *           AVB stream line, an unrelated one); SIGTERMs itself on a mode change
+ *   stream  a "~DLT~" client line, then five DLT lines (a carplay marker, an
+ *           AVB stream line, an unrelated one, Cinemo's glitch minute and an
+ *           ALSA underrun); SIGTERMs itself on a mode change
  *   hold    nothing (connecting, or connected and silent); exit 3 on a change
+ *   audio   the lines of AUDIO_FILE, then as hold
  * Any start exits once the mode is quit or the file is gone. */
 var FAKE = path.join(dir, 'dlt-receive');
 fs.writeFileSync(FAKE, '#!' + process.execPath + '\n' + [
@@ -59,12 +62,15 @@ fs.writeFileSync(FAKE, '#!' + process.execPath + '\n' + [
     "    process.stdout.write('[ 1234.567890]~DLT~  321~ERROR    ~dlt_client_connect: ERROR: failed to connect! Connection refused\\n');",
     "    process.stderr.write(new Array(3001).join('x') + '\\nconnect: Connection refused\\n');",
     "    process.exitCode = 1;",
-    "} else if (m === 'stream' || m === 'hold') {",
+    "} else if (m === 'stream' || m === 'hold' || m === 'audio') {",
+    "    if (m === 'audio') process.stdout.write(fs.readFileSync(" + JSON.stringify(AUDIO_FILE) + ", 'utf8'));",
     "    if (m === 'stream') {",
     "        process.stdout.write('[ 1234.600000]~DLT~  321~INFO     ~dlt_client_connect: connected\\n');",
     "        process.stdout.write('2026/10/25 12:00:00.000000   1 000 ECU1 CPAA CPAA log info V 1 [Adding display: 2]\\n');",
     "        process.stdout.write('2026/10/25 12:00:00.000001   2 000 ECU1 AVBH AVBH log info V 1 [stream 0x301a9ee108e TalkerActive]\\n');",
     "        process.stdout.write('2026/10/25 12:00:00.000002   3 000 ECU1 SYS0 SYS0 log info V 1 [unrelated]\\n');",
+    "        process.stdout.write('2026/10/25 12:00:01.000000   4 000 ECU1 CPAA NME0 log warn V 1 [### 3 glitches in the last minute of 12 minute(s) (8% glitchy)]\\n');",
+    "        process.stdout.write('2026/10/25 12:00:01.000001   5 000 ECU1 AAPD NME0 log warn V 1 [[0x7f00] OnBufferMix() -> underrun]  \\n');",
     "    }",
     "    var until = Date.now() + 30000;",
     "    var t = setInterval(function () {",
@@ -194,10 +200,10 @@ function faultRun(fault) {
 }
 
 /* A fake capture service: answers each command with the state set, and
- * counts the status requests; with delay, the next status is answered that
+ * counts the status and the follow requests; with delay, the next status is answered that
  * many ms late with the state it had when asked. */
 function fakeCapture(sock) {
-    var f = { state: 'closed', statuses: 0, fail: 0, delay: 0 };
+    var f = { state: 'closed', statuses: 0, follows: 0, fail: 0, delay: 0 };
     f.server = net.createServer(function (c) {
         var buf = '';
         c.on('error', function () {});
@@ -206,6 +212,7 @@ function fakeCapture(sock) {
             if (buf.indexOf('\n') < 0) return;
             var cmd = JSON.parse(buf.slice(0, buf.indexOf('\n'))).cmd;
             if (cmd === 'status') f.statuses++;
+            if (cmd === 'follow') f.follows++;
             if (cmd === 'status' && f.fail > 0) { f.fail--; c.destroy(); return; }
             if (cmd === 'start') f.state = 'opening';
             var reply = JSON.stringify({ state: f.state }) + '\n';
@@ -239,7 +246,9 @@ async function capturePolls() {
     var p = startPatchd('e', path.join(dir, 'no-such-dlt-receive'), { WOC_CAPTURE_SOCK: path.join(dir, 'capture.sock') });
     for (var i = 0; i < 200 && !fs.existsSync(p.sock); i++) await sleep(25);
     await sleep(2200);
-    ok('capture: asked once at start, then not while no client is connected and it is closed', fake.statuses === 1, fake.statuses);
+    ok('capture: asked for its follow before each dlt-receive start', fake.follows >= 2, fake.follows);
+    ok('capture: its status asked at most once at start, then not while no client is connected and it is closed',
+        fake.statuses <= 1, fake.statuses);
     var c = await client(p);
     fake.statuses = 0;
     await sleep(2200);
@@ -312,7 +321,7 @@ async function main() {
 
     /* The connection comes up and DLT flows. */
     setMode('stream');
-    r = await waitFor(p, 'three DLT lines', function (r) { return r.dlt.run && r.dlt.run.lines === 3; });
+    r = await waitFor(p, 'five DLT lines', function (r) { return r.dlt.run && r.dlt.run.lines === 5; });
     var run = r.dlt.run;
     ok('receiving: state', r.dlt.state === 'receiving', r.dlt.state);
     ok('receiving: failure streak reset', r.dlt.failed_runs === 0, r.dlt.failed_runs);
@@ -322,6 +331,10 @@ async function main() {
         r.carplay[0].msg.indexOf('Adding display: 2') > 0, JSON.stringify(r.carplay));
     ok('receiving: marker also in the marker ring', r.markers.length === 1 && r.markers[0].msg === r.carplay[0].msg, JSON.stringify(r.markers));
     ok('receiving: AVB stream line routed', r.avb.length === 1 && r.avb[0].msg.indexOf('301a9ee') > 0, JSON.stringify(r.avb));
+    ok('receiving: audio lines kept whole with their times, trailing blanks cut', r.audio.lines === 2 && r.audio.kept.length === 2 &&
+        r.audio.kept[0].msg === '2026/10/25 12:00:01.000000   4 000 ECU1 CPAA NME0 log warn V 1 [### 3 glitches in the last minute of 12 minute(s) (8% glitchy)]' &&
+        /OnBufferMix\(\) -> underrun\]$/.test(r.audio.kept[1].msg) && r.audio.kept[1].t >= run.started && r.audio.ring === 600,
+        JSON.stringify(r.audio));
     ok('receiving: one recovery log line', count(r.patchd, /dlt-receive: receiving DLT after \d+ failed starts/) === 1, r.patchd.join('\n'));
     var runsAtStream = r.dlt.runs;
 
@@ -355,7 +368,7 @@ async function main() {
         return r.dlt.runs > runsAtStream && r.dlt.state === 'starting';
     });
     x = r.dlt.last_exit;
-    ok('ended: last exit is the receiving run', x.signal === 'SIGTERM' && x.code === null && x.lines === 3 && x.first_data !== null, JSON.stringify(x));
+    ok('ended: last exit is the receiving run', x.signal === 'SIGTERM' && x.code === null && x.lines === 5 && x.first_data !== null, JSON.stringify(x));
     ok('ended: the new run starts empty', r.dlt.run.lines === 0 && r.dlt.run.first_data === null && r.dlt.run.last_data === null &&
         r.dlt.run.messages === '', JSON.stringify(r.dlt.run));
     ok('ended: a run with data is not a failure', r.dlt.failed_runs === 0, r.dlt.failed_runs);
@@ -367,6 +380,32 @@ async function main() {
     ok('second streak: logged once more', count(r.patchd, /no DLT data from 3 starts in a row/) === 2, r.patchd.join('\n'));
     ok('second streak: every run since the stream counted, the silent one too',
         r.dlt.failed_runs === r.dlt.runs - runsAtStream - (r.dlt.run ? 1 : 0), JSON.stringify(r.dlt));
+
+    /* Cinemo's CarPlay receiver and ALSA output lines, as their format
+     * strings print, are kept; other lines are not. */
+    var audioIn = ['### 3 glitches in the last minute of 12 minute(s) (8% glitchy)',
+        'No glitches in the last minute of 12 minutes (8% glitchy)',
+        'Glitches:    8%, 3 total, 1 glitchy minute(s)',
+        'Retransmits: 12 sent, 10 received, 1 futile, 1 not found, 3/40/9 ms min/max/avg, 2/20 ms retry min/max',
+        'Packets:     14 lost, 1 unrecovered, 2 late, 3 max burst, 0 big losses, 0% compression',
+        '### Lost packets 100-104 (+5, 14 total)', '### Burst packet loss 200-260 (+61, 75 total)',
+        '### Unrecovered packets: 300-301 (2) 3 total', 'Discarding late packet: seq 5 ts 100-200 (3 ms), 2 total',
+        'Concealed 2 unit gap (100 vs 102), curr seq 7', 'Dropped 3 late units (100 vs 97), 4 total',
+        "'MainAudio' Jitter buffer underrun; reading 352 samples at inSampleTime 1; ReadPtr 2; Write Ptr 3; Buffer size 4",
+        "'MainAudio' Underrun occurred", '### Retransmit seq 77 not found', '### Aborting all retransmits (flush)',
+        '### Audio input buffer full: 10 > 8', 'AirPlay session ended: Dur=600 seconds Reason=0',
+        '[0x7f00] OnBufferMix() -> underrun', 'Write() -> Broken pipe. snd_pcm_recover(-32)', 'SND_PCM_STATE_XRUN',
+        'Audio Max Unacknowledged set to: 4', 'Idle timeout after 30 seconds (audio=1 video=0)'];
+    var audioOut = ['Adding display: 2', 'RTP Buffer:  60 ms, 58.20 ms avg', 'Ducking audio to 0.200000 within 0.500000 seconds',
+        'Connected Participant(s): None'];
+    function dltLine(i, text) { return '2026/10/25 12:00:02.000000 ' + (100 + i) + ' 000 ECU1 CPAA NME0 log warn V 1 [' + text + ']'; }
+    var audioAll = audioIn.concat(audioOut);
+    fs.writeFileSync(AUDIO_FILE, audioAll.map(function (t, i) { return dltLine(i, t) + '\n'; }).join(''));
+    setMode('audio');
+    r = await waitFor(p, 'the audio lines', function (r) { return r.dlt.run && r.dlt.run.lines === audioAll.length; });
+    var kept = r.audio.kept.slice(2).map(function (e) { return e.msg; });
+    ok('audio: every Cinemo and ALSA diagnostic kept, nothing else', r.audio.lines === 2 + audioIn.length &&
+        JSON.stringify(kept) === JSON.stringify(audioIn.map(function (t, i) { return dltLine(i, t); })), JSON.stringify(kept));
 
     setMode('quit');
     await sleep(100);

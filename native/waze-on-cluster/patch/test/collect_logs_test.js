@@ -394,6 +394,9 @@ var lx = require(path.join(CUR, 'logs_extra.js'));
         '2026-11-14T21:00:00.000000Z kernel: connecting with4e:56:8d:d6:ba:f4 ssid "Alex Home WiFi", len (14)\n' +
         '2026-11-14T21:00:01.000000Z carplay.service carplay[812]: device name: Alex\'s iPhone\n');
     put('run/waze-on-cluster-journal/journal.log.1', '2026-11-14T20:00:00.000000Z recmgr.service recmgr[600]: AB12345 restart, gw 203.0.113.77\n');
+    put('run/waze-on-cluster-journal/samples.log', '2026-11-14T21:00:02.000Z dt=1000 took=300 rtp=188416/140/30 max=14234 wait=3 lost=0 bad=0 drop=0 ' +
+        'net=p2p-wfd0-0:215040/12288 cpu=carplay/812:142.0/0.8[815:31.0/0.2] aapd/-\n');
+    put('run/waze-on-cluster-journal/samples.log.1', '2026-11-14T21:00:01.000Z # session carplay: p2p-wfd0-0 (3 sockets)\n');
     /* kept on /var/opt at an earlier boot's shutdown; a write a power cut
      * left as a temporary file, and an older version's rolling file, not
      * taken */
@@ -413,6 +416,7 @@ var lx = require(path.join(CUR, 'logs_extra.js'));
     fs.writeFileSync(server, "var net = require('net'), mode = process.argv[3];\n" +
         "net.createServer(function (c) { c.on('data', function () { if (mode === 'hang') return; c.end(JSON.stringify({ ev: 'logs', now: 1, " +
         "carplay: [{ t: 1, msg: 'DLT CarPlay session with Alex\\'s iPhone (4e:56:8d:d6:ba:f4)', marker: true }], markers: [], avb: [], " +
+        "audio: { lines: 1, kept: [{ t: 2, msg: '2026/11/14 21:00:02.000000 9 000 MGHS CPAA NME0 log warn V 1 [### Lost packets 5-9 (+5, 5 total) from 203.0.113.77]' }] }, " +
         "dlt: { state: 'receiving' }, patchd: ['[t] vin WBA5R1C50KAB12345'] }) + '\\n'); }); }).listen(process.argv[2]);\n");
     function serve(mode) {
         try { fs.unlinkSync(sock); } catch (e) { /* none */ }
@@ -438,6 +442,7 @@ var lx = require(path.join(CUR, 'logs_extra.js'));
     try { r = run(); } finally { srv.kill(); }
     var f = r.files;
     ['cluster-render.log', 'waze-on-cluster.log', 'kept-journal.log', 'kept-journal.log.1', 'kept-journal-20261114T195000Z-shutdown.log',
+        'samples.log', 'samples.log.1',
         'waze-on-cluster.local.conf', 'patchd-logs.json', 'incidents.txt', 'wifi.txt', 'time.txt'].forEach(function (n) {
         assert(f[n] !== undefined, n + ' in the archive: ' + Object.keys(f));
     });
@@ -446,7 +451,10 @@ var lx = require(path.join(CUR, 'logs_extra.js'));
     Object.keys(f).forEach(function (n) {
         IDS.forEach(function (x) { assert(f[n].indexOf(x) < 0, n + ' holds ' + x + ':\n' + f[n]); });
     });
+    assert(/ cpu=carplay\/812:142\.0\/0\.8\[815:31\.0\/0\.2\] aapd\/-\n$/.test(f['samples.log']), f['samples.log']);
+    assert(/# session carplay: p2p-wfd0-0 \(3 sockets\)/.test(f['samples.log.1']), f['samples.log.1']);
     var pl = JSON.parse(f['patchd-logs.json']);
+    assert(/Lost packets 5-9 \(\+5, 5 total\) from <IP-[0-9a-f]{6}>/.test(pl.audio.kept[0].msg), f['patchd-logs.json']);
     assert(pl.ev === 'logs' && pl.dlt.state === 'receiving' && /CarPlay session with <DEVICE> \(<MAC-[0-9a-f]{6}>\)/.test(pl.carplay[0].msg), f['patchd-logs.json']);
     assert(/^2026-11-14 19:40:00\.000 -- boot 5e5e5e5e\n2026-11-14 20:59:00\.500 -- boot 99ffee00\n2026-11-14 21:04:59\.900 waze-on-cluster: W INCIDENT peer <MAC-[0-9a-f]{6}> gone\n2026-11-14 21:05:00\.100 cluster-render: W INCIDENT map lost for <VIN>\n\S+ \S+ -- this export\n$/m
         .test(f['incidents.txt'].split('\n').slice(1).join('\n')), f['incidents.txt']);

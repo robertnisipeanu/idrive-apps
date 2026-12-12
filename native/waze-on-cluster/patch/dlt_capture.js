@@ -282,6 +282,7 @@ async function restore() {
             if (await listening()) throw new Error('DLT listener still open after restore');
             state.state = 'closed';
             state.owned = false;
+            state.follow = false;
             state.error = null;
             writeState(state);
             return state;
@@ -296,8 +297,20 @@ async function restore() {
     return state;
 }
 
-/* The capture service: its control socket (start, stop, status), the
- * capture window of at most DURATION and the restore retried every RETRY.
+/* The capture service: its control socket (start, stop, follow, status),
+ * the capture window of at most DURATION and the restore retried every RETRY.
+ *
+ * follow opens the same lease with no window: tracing ON, the default log
+ * level raised to INFO, held until the service goes down, so a DLT client
+ * (patchd's dlt-receive) can read the daemon all the time. A window started
+ * meanwhile only sets closes_at, and its end or a stop leaves the follow
+ * open; a follow asked for during a window keeps the lease when the window
+ * ends. A follow asked for while its listener is closed (another client
+ * switched tracing off, or the daemon restarted) puts the default log level
+ * back, gives the lease up without a mode request and opens a new one from
+ * the records as they are then. Replies show a follow without a window as
+ * state "closed" with follow "opening", "open" or "refused" (its error), so
+ * the app's capture row shows only windows.
  * fault(err) is called once with what would end the standalone process (a
  * failed start, a restore that throws, a socket error); the service is down
  * then: socket closed, timers cleared. holder (in a daemon that hosts it)
@@ -370,27 +383,57 @@ function serve(fault, holder, up) {
             socket.removeAllListeners('data');
             var command;
             try { command = JSON.parse(buf.slice(0, i)).cmd; } catch (err) { return socket.destroy(); }
-            if (command === 'start' && !busy && !stopping && !state.owned) {
-                busy = true;
-                state = { state: 'opening', owned: false, closes_at: null, error: null };
-                step(function () { return begin().then(function () { busy = false; if (stopping) closeLater(); }); });
+            var following = state.owned && state.follow && state.state === 'open';
+            if (command === 'start' && !busy && !stopping && !state.owned) open(false);
+            else if (command === 'start' && following && state.closes_at === null) {
+                state.closes_at = Date.now() + DURATION;
+                timer = setTimeout(closeLater, DURATION);
+                writeState(state);
+            } else if (command === 'follow' && !busy && !stopping && !down) {
+                if (!state.owned) open(true);
+                else if (following) step(checkFollow);
+                else if (state.state === 'open') { state.follow = true; writeState(state); }
             } else if (command === 'stop') closeLater();
-            socket.end(JSON.stringify(state) + '\n');
+            socket.end(JSON.stringify(view(state)) + '\n');
         });
     }
-    async function begin() {
+    function view(s) {
+        if (!s.follow || s.closes_at || !/^(opening|open|refused)$/.test(s.state)) return s;
+        return Object.assign({}, s, { state: 'closed', follow: s.state });
+    }
+    function open(follow) {
+        busy = true;
+        state = { state: 'opening', owned: false, follow: follow, closes_at: null, error: null };
+        step(function () { return begin(follow).then(function () { busy = false; if (stopping) closeLater(); }); });
+    }
+    /* A follow whose listener is gone: the level back, the lease given up
+     * without a mode request, a new one opened. */
+    async function checkFollow() {
+        if (busy || await listening()) return;
+        busy = true;
+        var why = 'DLT listener closed by another client';
+        if (state.restore_level !== null && state.restore_level !== undefined) {
+            try { await setLevel(state.restore_level); }
+            catch (err) { why += '; putting the default log level back: ' + err.message; }
+        }
+        state = { state: 'closed', owned: false, follow: true, closes_at: null, error: why };
+        writeState(state);
+        busy = false;
+        if (!down && !stopping) open(true);
+    }
+    async function begin(follow) {
         try {
             if (await listening()) throw new Error('Existing DLT listener active; capture refused');
             if (!(await registeredClient())) throw new Error('No registered DLT client; capture refused');
             var mode = baseline();
             var level = await getLevel();
             if (down) throw new Error('Capture service stopping; capture refused');
-            state = { state: 'opening', owned: true, restore_mode: mode,
-                restore_level: level < LEVEL ? level : null, closes_at: Date.now() + DURATION, error: null };
+            state = { state: 'opening', owned: true, follow: follow, restore_mode: mode,
+                restore_level: level < LEVEL ? level : null, closes_at: follow ? null : Date.now() + DURATION, error: null };
             if (holder) state.holder = holder;
             // Record ownership before a change can reach the daemon.
             writeState(state);
-            timer = setTimeout(closeLater, DURATION);
+            if (!follow) timer = setTimeout(closeLater, DURATION);
             if (state.restore_level !== null) await setLevel(LEVEL);
             await setMode(1);
             if (!(await listening())) throw new Error('DLT acknowledged ON but listener did not open');
@@ -412,6 +455,11 @@ function serve(fault, holder, up) {
         clearTimeout(timer);
         timer = null;
         if (busy) { stopping = true; return; }
+        if (state.owned && state.follow && state.state === 'open') {
+            stopping = false;
+            if (state.closes_at !== null) { state.closes_at = null; writeState(state); }
+            return;
+        }
         busy = true;
         state = await restoreOnce();
         busy = false;

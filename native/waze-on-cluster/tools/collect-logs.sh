@@ -10,7 +10,8 @@
 # default) and prints its path: both tools' log files (with their .1), the
 # journal lines the journal service keeps (in RAM: journal.log and its
 # rotations; on /var/opt: the journal-*.log written around failures and at
-# shutdowns), CarPlay's boot recovery state with its log of how each start
+# shutdowns), its samples of each second (samples.log and its rotations,
+# in RAM), CarPlay's boot recovery state with its log of how each start
 # was counted, and the shutdown marks of carplay and aapd,
 # the renderer's and the capture's status files, this boot's journal of the
 # tools and of carplay (what the journal still holds), the list of boots,
@@ -32,8 +33,8 @@
 # it is now: its IPsec associations and counters, the sockets to it,
 # vsomeipd's lines about its services and a ping of it (patchd collects it
 # as root; run by root, it collects it itself),
-# patchd-logs.json: patchd's carplay, marker and AVB lines and its DLT
-# reader's health, and incidents.txt: the tools' INCIDENT lines with the
+# patchd-logs.json: patchd's carplay, marker, AVB and audio lines and its
+# DLT reader's health, and incidents.txt: the tools' INCIDENT lines with the
 # boots and this export, oldest first (logs_extra.js).
 # Everything is gathered in a folder of its own, then scrubbed into the
 # archive's (logs_extra.js scrub: VINs, MAC and IP addresses, network and
@@ -84,6 +85,9 @@ for tool in cluster-render waze-on-cluster; do
 done
 for f in "$ROOT"/run/waze-on-cluster-journal/journal.log* "$ROOT"/var/opt/waze-on-cluster/journal/journal-*.log; do
     copy "$f" "kept-${f##*/}"
+done
+for f in "$ROOT"/run/waze-on-cluster-journal/samples.log*; do
+    copy "$f" "${f##*/}"
 done
 copy "$ROOT/var/opt/waze-on-cluster/boot-recovery.json" boot-recovery.json
 copy "$ROOT/var/opt/waze-on-cluster/shutdown" boot-recovery-shutdown

@@ -33,6 +33,7 @@ bool RtpH264::push(const uint8_t *pkt, size_t len, const Sink &sink)
     const uint16_t seq = (uint16_t)(pkt[2] << 8 | pkt[3]);
     const uint32_t ts = (uint32_t)pkt[4] << 24 | (uint32_t)pkt[5] << 16 | (uint32_t)pkt[6] << 8 | pkt[7];
     stats_.packets++;
+    stats_.bytes += len;
 
     if (have_seq_ && seq == seq_ && ts == ts_) {
         stats_.dropped++;
@@ -118,6 +119,7 @@ void RtpH264::deliver(const uint8_t *nal, size_t len, const Sink &sink)
 {
     sink(nal, len, false);
     stats_.nals++;
+    au_bytes_ += len;
     au_open_ = true;
     const bool vcl = is_vcl(nal[0] & 0x1f);
     au_vcl_ = au_vcl_ || vcl;
@@ -145,6 +147,9 @@ void RtpH264::end_au(const Sink &sink, bool by_marker)
         return;
     au_open_ = false;
     au_vcl_ = false;
+    if (au_bytes_ > stats_.largest_au)
+        stats_.largest_au = au_bytes_;
+    au_bytes_ = 0;
     stats_.aus++;
     stats_.aus_marker += by_marker;
     ended_by_marker_ = by_marker;

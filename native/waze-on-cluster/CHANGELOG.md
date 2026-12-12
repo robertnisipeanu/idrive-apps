@@ -8,6 +8,24 @@ On iDrive 7, Android Auto's connection to the phone lets its receive
 buffer grow with the traffic, so the main and cluster map video and the
 audio keep up while the map pans. It takes effect the next time Android
 Auto starts.
+Save logs shows whether CarPlay's or Android Auto's audio glitches come with
+the cluster map's stream, the car's Wi-Fi or the head unit's CPU:
+
+- `samples.log`: once a second, for the last hour or so, the cluster
+  stream's bytes, packets, frames, largest frame, queue wait and losses,
+  the map's pictures and cluster-render's upload, each P2P interface's and
+  wlan1's traffic and errors, and the CPU time and run-queue wait of
+  carplay's, aapd's, the AVB stream handler's, the ALSA routing adapter's
+  and the tool's own threads, with which interface CarPlay and Android Auto
+  use, the Wi-Fi band, the map's state and every process restart. It is
+  kept in RAM only, never on the eMMC.
+- `patchd-logs.json` (`audio`): CarPlay's and Android Auto's own lines
+  about audio glitches, underruns, lost and late packets and
+  retransmissions, with their times.
+
+The head unit's log daemon (DLT) takes a reader only while its tracing is
+on, so the patch service keeps tracing on, at the INFO level, while it runs
+and puts both back as it stops; it reads the log bus all the time.
 
 ## 0.16.3
 

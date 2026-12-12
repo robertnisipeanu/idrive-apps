@@ -42,6 +42,14 @@
 //! processes by CPU over the interval, by name and pid, and how long the
 //! sample took.
 //!
+//! Every SAMPLE_MS it appends the sampler's lines (sampler.rs: the cluster
+//! stream, the car's Wi-Fi, CarPlay's and Android Auto's connections, the
+//! map, and the threads of the audio and the tools' processes) to
+//! DIR/samples.log, rotated as journal.log is into SAMPLE_FILES files of
+//! SAMPLE_FILE_MAX: 3 MiB of RAM, the last hour or so at 0.5 to 1 KB a
+//! line. They are never written to /var/opt. journal_keep.js keeps no
+//! samples.
+//!
 //!   woc-journal              the service
 //!   woc-journal keep <why>   the files' newest lines to KEPT
 //!
@@ -57,6 +65,7 @@ use regex::{Regex, RegexSet};
 
 use crate::evloop::{ExecOpts, Lp};
 use crate::json::{js_number, Json};
+use crate::sampler::{Roots, Sampler};
 use crate::sys::*;
 
 const FILES: usize = 10;
@@ -75,6 +84,8 @@ const REPEAT_KEEP: usize = 3;
 const KEEP_MAX: usize = 256 * 1024;
 const KEEP_FILES: usize = 16;
 const KEEP_TOTAL: u64 = 2 * 1024 * 1024;
+const SAMPLE_FILES: usize = 6;
+const SAMPLE_FILE_MAX: usize = 512 * 1024;
 
 const UNITS: [&str; 14] = ["waze-on-cluster.service", "waze-on-cluster-patchd.service", "waze-on-cluster-boot.service", "waze-on-cluster-recovery.service",
     "waze-on-cluster-capture.service", "waze-on-cluster-journal.service", "waze-on-cluster-logs.service", "waze-on-cluster-logs-fw.service",
@@ -359,22 +370,29 @@ fn io_err(e: &std::io::Error, call: &str, p: &str, dest: Option<&str>) -> String
     sys_err(e, call, p, dest).message
 }
 
-/// the files: dir/journal.log and its rotations .1 .. .<FILES-1>
+/// the files: dir/journal.log and its rotations .1 .. .<FILES-1>, or
+/// another base name's with its own caps (samples.log)
 struct Ring {
     dir: String,
+    base: &'static str,
+    files: usize,
+    file_max: usize,
     /// None: unknown
     size: Option<usize>,
 }
 
 impl Ring {
     fn new(dir: &str) -> Ring {
-        Ring { dir: dir.to_string(), size: None }
+        Ring::named(dir, "journal.log", FILES, FILE_MAX)
+    }
+    fn named(dir: &str, base: &'static str, files: usize, file_max: usize) -> Ring {
+        Ring { dir: dir.to_string(), base, files, file_max, size: None }
     }
     fn name(&self, i: usize) -> String {
-        join(&self.dir, &if i > 0 { format!("journal.log.{}", i) } else { "journal.log".into() })
+        join(&self.dir, &if i > 0 { format!("{}.{}", self.base, i) } else { self.base.into() })
     }
     fn rotate(&mut self) -> Result<(), String> {
-        for i in (1..FILES).rev() {
+        for i in (1..self.files).rev() {
             if let Err(e) = fs::rename(self.name(i - 1), self.name(i)) {
                 if e.raw_os_error() != Some(libc::ENOENT) {
                     return Err(io_err(&e, "rename", &self.name(i - 1), Some(&self.name(i))));
@@ -387,15 +405,15 @@ impl Ring {
     /// drops rotations past the cap, and rotates a file already past it
     fn trim(&mut self) -> Result<(), String> {
         for n in readdir_sorted(&self.dir).map_err(|e| io_err(&e, "scandir", &self.dir, None))? {
-            if let Some(num) = n.strip_prefix("journal.log.") {
-                if !num.is_empty() && num.bytes().all(|c| c.is_ascii_digit()) && num.parse::<f64>().unwrap_or(0.0) >= FILES as f64 {
+            if let Some(num) = n.strip_prefix(self.base).and_then(|r| r.strip_prefix('.')) {
+                if !num.is_empty() && num.bytes().all(|c| c.is_ascii_digit()) && num.parse::<f64>().unwrap_or(0.0) >= self.files as f64 {
                     let p = join(&self.dir, &n);
                     fs::remove_file(&p).map_err(|e| io_err(&e, "unlink", &p, None))?;
                 }
             }
         }
         self.size = Some(fs::metadata(self.name(0)).map(|m| m.len() as usize).unwrap_or(0));
-        if self.size.unwrap() > FILE_MAX {
+        if self.size.unwrap() > self.file_max {
             self.rotate()?;
         }
         Ok(())
@@ -407,7 +425,7 @@ impl Ring {
         }
         let mut batch: Vec<u8> = Vec::new();
         for b in lines {
-            if self.size.unwrap() + batch.len() + b.len() > FILE_MAX {
+            if self.size.unwrap() + batch.len() + b.len() > self.file_max {
                 self.write(&mut batch)?;
                 self.rotate()?;
             }
@@ -429,7 +447,7 @@ impl Ring {
     /// the newest journal line the files hold, decoded, with its newline;
     /// an error reading one ends the search, as it throws in the JavaScript
     fn newest(&self) -> Result<Option<String>, String> {
-        for i in 0..FILES {
+        for i in 0..self.files {
             let p = self.name(i);
             let f = match fs::File::open(&p) {
                 Ok(f) => f,
@@ -453,7 +471,7 @@ impl Ring {
     fn tail(&self, max: usize) -> Result<Vec<String>, String> {
         let mut parts: Vec<Vec<u8>> = Vec::new();
         let mut bytes = 0;
-        for i in 0..FILES {
+        for i in 0..self.files {
             if bytes >= max {
                 break;
             }
@@ -859,6 +877,7 @@ struct Cfg {
     flush_ms: f64,
     respawn_ms: f64,
     load_ms: f64,
+    sample_ms: f64,
     keep_delay_ms: f64,
     keep_after_ms: f64,
     keep_gap_ms: f64,
@@ -882,6 +901,8 @@ pub struct K {
     keep_why: String,
     last_keep: f64,
     sampler: LoadSampler,
+    samples: Sampler,
+    sample_ring: Ring,
 }
 
 #[derive(Default)]
@@ -1169,6 +1190,16 @@ fn load_tick(k: &mut K, lp: &mut Lp<K>) {
     });
 }
 
+fn sample_tick(k: &mut K, lp: &mut Lp<K>) {
+    let lines = k.samples.tick(mono_ms(), wall_ms());
+    let bytes: Vec<Vec<u8>> = lines.into_iter().map(|l| format!("{}\n", l).into_bytes()).collect();
+    if let Err(e) = k.sample_ring.append(&bytes) {
+        k.warn(&e);
+    }
+    let ms = k.cfg.sample_ms;
+    lp.after(ms, sample_tick);
+}
+
 pub fn main() -> ! {
     let args: Vec<String> = std::env::args().collect();
     let cfg = Cfg {
@@ -1178,6 +1209,7 @@ pub fn main() -> ! {
         flush_ms: env_number("WOC_JOURNAL_FLUSH_MS", 1000.0),
         respawn_ms: env_number("WOC_JOURNAL_RESPAWN_MS", 10000.0),
         load_ms: env_number("WOC_JOURNAL_LOAD_MS", 30000.0),
+        sample_ms: env_number("WOC_JOURNAL_SAMPLE_MS", 1000.0),
         keep_delay_ms: env_number("WOC_JOURNAL_KEEP_DELAY_MS", 5000.0),
         keep_after_ms: env_number("WOC_JOURNAL_KEEP_AFTER_MS", 60000.0),
         keep_gap_ms: env_number("WOC_JOURNAL_KEEP_GAP_MS", 60000.0),
@@ -1201,6 +1233,7 @@ pub fn main() -> ! {
         std::process::exit(2);
     }
     let proc = env("WOC_PROC", "/proc");
+    let cfg_dir = cfg.dir.clone();
     let mut k = K {
         ring: Ring::new(&cfg.dir),
         p,
@@ -1219,12 +1252,15 @@ pub fn main() -> ! {
         keep_why: String::new(),
         last_keep: f64::NEG_INFINITY,
         sampler: LoadSampler { proc, prev: None },
+        samples: Sampler::new(Roots::from_env()),
+        sample_ring: Ring::named(&cfg_dir, "samples.log", SAMPLE_FILES, SAMPLE_FILE_MAX),
     };
     let mut lp: Lp<K> = Lp::new();
     if let Err(e) = k.ring.trim() {
         k.warn(&e);
     }
     load_tick(&mut k, &mut lp);
+    sample_tick(&mut k, &mut lp);
     out(&format!("journal-keep: boot {}, up {} s", boot_id_text().chars().take(8).collect::<String>(), uptime_s().round() as i64));
     k.sampler.line();
     lp.on_stop(quit);
