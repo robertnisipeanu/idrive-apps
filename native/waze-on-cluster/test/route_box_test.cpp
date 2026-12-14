@@ -357,6 +357,27 @@ int main()
         ok("guidanceState not known, the provider none: not guiding", a.guiding() == 0);
         a.set_provider(-1);
         ok("neither known: not known", a.guiding() == -1);
+
+        /* BMW's own route, for the map stepping aside (MapFeeds::set_bmw_route) */
+        GuidedCard r;
+        ok("nothing known: no BMW route", !r.bmw_route());
+        r.set_state(1);
+        ok("BMW's route calculating: not yet", !r.bmw_route());
+        r.set_state(2);
+        ok("guidanceState active, the provider not known: BMW's route", r.bmw_route());
+        r.set_provider(0);
+        ok("guidanceState active, the provider none: BMW's route", r.bmw_route());
+        r.set_provider(1);
+        ok("a phone named as guiding: never BMW's route", !r.bmw_route());
+        r.set_provider(0);
+        r.set_state(0);
+        ok("BMW's route ended: none", !r.bmw_route());
+        GuidedCard p;
+        p.set_state(0);
+        p.set_provider(1);
+        ok("CarPlay guiding, guidanceState inactive: no BMW route", !p.bmw_route());
+        p.set_provider(2);
+        ok("Android Auto guiding: no BMW route", !p.bmw_route());
     }
 
     ok("distance: metres for unit 4, kilometres for 1, none when blank",

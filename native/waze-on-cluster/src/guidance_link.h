@@ -21,7 +21,8 @@
  * whether the navigation guides, its guidanceState (event 0x8002 in
  * eventgroup 0x0002) and guidingProvider (event 0x8015 in eventgroup
  * 0x0015), each a u32, with which the card holds its manoeuvre through the
- * box's empty spells (guided_card.h); and the destination's arrival time
+ * box's empty spells (guided_card.h) and the map steps aside while BMW's
+ * own route guides (GuidedCard::bmw_route, MapFeeds::set_bmw_route); and the destination's arrival time
  * and the time left, its finalDestinationInfo (event 0x8005 in eventgroup
  * 0x0005, arrival.h). They go with the navigation's manoeuvre on the card,
  * dropped when the navigation stops guiding or guidance passes from one
@@ -40,7 +41,7 @@
  * then each change), for main's status.
  *
  * vsomeip is the unit's libvsomeip3.so.3, loaded at start(), which main
- * calls once the turn card is first on: the binary does not link it, so it
+ * calls when it starts: the binary does not link it, so it
  * starts on head-unit software without vsomeip 3 too.
  *
  * vsomeip's thread parses each notification and keeps the box's manoeuvre,
@@ -120,6 +121,9 @@ public:
     /* Whether the navigation guides: 1, 0, -1 not known (guided_card.h).
      * Any thread. */
     int guiding() const { return guiding_.load(); }
+    /* Whether BMW's own route guides (GuidedCard::bmw_route); false while
+     * not known. Any thread. */
+    bool bmw_route() const { return bmw_route_.load(); }
     /* The cluster's navigation view (cluster_nav_view.h), -1 not known.
      * Any thread. */
     int nav_view() const { return nav_view_.load(); }
@@ -170,6 +174,7 @@ private:
     bool first_logged_ = false;
     std::atomic<int> provider_{-1};
     std::atomic<int> guiding_{-1};
+    std::atomic<bool> bmw_route_{false};
     std::atomic<int> nav_view_{-1};
     bool nav_view_logged_ = false;   /* on_nav_view's own */
 

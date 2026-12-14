@@ -76,6 +76,12 @@ public:
             return 1;
         return state_ < 0 && provider_ < 0 ? -1 : 0;
     }
+    /* BMW's own route guides: guidanceState active and no phone named as
+     * guiding. In the navigation (NavController), guidanceState is active
+     * only in its own guiding state, which a BMW route enters; a phone's
+     * guidance is a state of its own that leaves guidanceState as it is,
+     * and names the phone in guidingProvider. */
+    bool bmw_route() const { return state_ == 2 && provider_ <= 0; }
 
     /* The manoeuvre the card shows at now. */
     Maneuver shown(int64_t now) const

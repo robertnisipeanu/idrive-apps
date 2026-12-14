@@ -450,6 +450,31 @@ static void show_off()
     pump(2000, &f3);
     ok("Off then both: both back with the next frame", map_up() && status_of(0x323, kHud) == 1 && shown("map", f3) &&
                                                          feeds.status("decode").hud_state == "showing");
+
+    /* BMW's own route: both off as with Off, the settings kept; after, both back */
+    feeds.set_bmw_route(true);
+    pump(5000, &f1);
+    st = feeds.status("decode");
+    ok("BMW's route: no feed or layer, the slots and the hold released, the stock map and box back, the settings kept",
+       !feeds.cluster() && !feeds.hud_feed() && layers() == 0 && !feeds.wants_frames() && stock_back() && st.state == "off" &&
+           st.hud_state == "off" && st.cluster && st.hud && st.bmw_route);
+    feeds.set_cluster(true);
+    feeds.set_hud(true);
+    pump(2000, &f2);
+    ok("BMW's route: the app's settings sent again keep the map away",
+       !feeds.cluster() && !feeds.hud_feed() && layers() == 0 && stock_back());
+    feeds.set_bmw_route(false);
+    pump(2000, &f3);
+    st = feeds.status("decode");
+    ok("BMW's route ended: both back with the next frame", map_up() && status_of(0x323, kHud) == 1 && shown("map", f3) &&
+                                                             st.hud_state == "showing" && !st.bmw_route);
+    feeds.set_hud(false);
+    feeds.set_bmw_route(true);
+    feeds.set_cluster(false);
+    feeds.set_bmw_route(false);
+    pump(5000, &f1);
+    ok("Off chosen during BMW's route: off after it too, the stock map and box shown",
+       !feeds.cluster() && !feeds.hud_feed() && layers() == 0 && stock_back());
 }
 
 /* Only what the renderer needs goes over its socket. */

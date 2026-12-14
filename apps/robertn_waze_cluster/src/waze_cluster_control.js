@@ -22,6 +22,8 @@
  *                   (idle's reason: why a live stream shows no map; hide_bmw_guidance 0|1,
  *                    absent from a tool before the switch; guide_disabled 1: the cluster
  *                    renderer keeps BMW's turn box shown whatever the switch)
+ *                   (bmw_route 1: only while BMW's own route guides and the map is off
+ *                    on the cluster and the HUD for it)
  *                   (turn_card_blocked "off"|"assisted_driving_view": only while the
  *                    turn card is on, its map shows on the cluster, the navigation guides and the cluster's
  *                    Central display area setting keeps its manoeuvres away)
@@ -650,6 +652,9 @@ class WazeClusterControl extends EventEmitter {
         if (!on) {
             return t('Off');
         }
+        if (this.renderStatus && this.renderStatus.bmw_route) {
+            return t('Hidden while BMW navigation guides');
+        }
         if (this.hudDisabled()) {
             return t('Disabled after errors');
         }
@@ -892,6 +897,9 @@ class WazeClusterControl extends EventEmitter {
             return t('Unavailable');
         }
         const rs = this.renderStatus;
+        if (rs && rs.bmw_route) {
+            return t('Hidden while BMW navigation guides');
+        }
         switch (rs && rs.state) {
         case 'starting':
             return t('Starting…');

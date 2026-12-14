@@ -365,6 +365,7 @@ void GuidanceLink::on_guide_availability(bool up)
             card_.set_provider(-1);
             provider_.store(-1);
             guiding_.store(-1);
+            bmw_route_.store(false);
             arrival_.clear();
         }
     }
@@ -482,6 +483,7 @@ void GuidanceLink::on_guiding(const std::shared_ptr<vsomeip::message> &msg, bool
             card_.set_state(v);
         now = card_.guiding();
         guiding_.store(now);
+        bmw_route_.store(card_.bmw_route());
         arrival_.guiding(was, now);
         if (provider) {
             arrival_.provider(before, v);

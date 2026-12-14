@@ -187,6 +187,36 @@ test('the map follows the stream; the app sends the render nothing for it', asyn
     c.close();
 });
 
+test('BMW\'s own route: both maps hidden while it guides, back after; nothing sent, Show on kept', async (render, patch) => {
+    const c = control();
+    c.open();
+    await until('connected', () => c.connectedRender() && c.connectedPatch());
+    patch.res = SIZE;
+    patch.safe = null;
+    patch.announce('patched', 'high', null);
+    render.stream(true);
+    c.showOn('both');
+    await until('both', () => render.cluster === 1 && render.hud === 1 && c.renderStatus.hud === 1 &&
+        /^Cluster map: Showing/.test(c.mapText()) && c.hudText() === 'HUD map: Showing');
+    render.received.length = 0;
+    render.bmwRoute = true;
+    render.stream(true);
+    await until('hidden', () => c.mapText() === 'Cluster map: Hidden while BMW navigation guides' &&
+        c.hudText() === 'HUD map: Hidden while BMW navigation guides');
+    assert.strictEqual(c.shownOn(), 'both', 'Show on as chosen');
+    render.bmwRoute = false;
+    render.stream(true);
+    await until('back', () => /^Cluster map: Showing/.test(c.mapText()) && c.hudText() === 'HUD map: Showing');
+    c.showOn('cluster');
+    await until('the cluster', () => render.hud === 0 && c.hudText() === 'HUD map: Off');
+    render.bmwRoute = true;
+    render.stream(true);
+    await until('the cluster hidden, the HUD off', () => c.mapText() === 'Cluster map: Hidden while BMW navigation guides' &&
+        c.hudText() === 'HUD map: Off');
+    assert(!render.received.some((m) => m.cmd === 'guide'), 'nothing about the turn box sent');
+    c.close();
+});
+
 test('the turn box switch: hidden by default, toggled through the render, shown as the render says', async (render, patch) => {
     const c = control();
     c.open();

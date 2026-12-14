@@ -276,6 +276,17 @@ unless **Keep HUD map over BMW's pop-ups** is ticked. **Own settings for
 this driver** gives the driver profile in use its own copy of these
 settings.
 
+**BMW's own route.** While BMW's navigation guides a route of its own, the
+map is off on the cluster and the HUD, so they show BMW's map and route,
+and it comes back where **Show on** puts it once the route ends. The tool
+reads that from the navigation's Guidance service (0xFB1A): guidanceState
+active (2) with no phone named in guidingProvider (`src/guided_card.h`,
+`GuidedCard::bmw_route`). A CarPlay or Android Auto route the navigation
+shows never sets guidanceState: the navigation keeps a state of its own
+for a phone's guidance and names the phone in guidingProvider, so a
+phone's route never takes the map away. The app shows **Hidden while BMW
+navigation guides**. With `guidance = 0` the map stays.
+
 **Inside another app's scene.** An app that shows a scene file on a target
 with `layers` 1 can host the map there (cluster-render PROTOCOL.md
 "Hosting another target"), and so can an app that draws a target with
