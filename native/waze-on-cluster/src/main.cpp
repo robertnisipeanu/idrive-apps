@@ -440,8 +440,6 @@ int serve(Config cfg)
             server.set_guided(next);
         const int64_t now = now_ms();
         server.tick(now);
-        /* BMW's own route on: the map steps aside on the cluster and the
-         * HUD until it ends (MapFeeds::set_bmw_route) */
         feed.set_bmw_route(guided && guidance.bmw_route());
         uint64_t id = 0;
         bool same = false;

@@ -22,11 +22,12 @@
  * eventgroup 0x0002) and guidingProvider (event 0x8015 in eventgroup
  * 0x0015), each a u32, with which the card holds its manoeuvre through the
  * box's empty spells (guided_card.h) and the map steps aside while BMW's
- * own route guides (GuidedCard::bmw_route, MapFeeds::set_bmw_route); and the destination's arrival time
- * and the time left, its finalDestinationInfo (event 0x8005 in eventgroup
- * 0x0005, arrival.h). They go with the navigation's manoeuvre on the card,
- * dropped when the navigation stops guiding or guidance passes from one
- * phone to another (ArrivalShown). The arrival time shows only as it checks
+ * own route guides (GuidedCard::bmw_route, MapFeeds::set_bmw_route); and
+ * the destination's arrival time and the time left, its finalDestinationInfo
+ * (event 0x8005 in eventgroup 0x0005, arrival.h). They go with the
+ * navigation's manoeuvre on the card, dropped when the navigation stops
+ * guiding or guidance passes from one phone to another (ArrivalShown). The
+ * arrival time shows only as it checks
  * against the car's clock, KombiIF's statusShowTimeDate (0xB51B major 1,
  * instance 1, event 0x801E in eventgroup 1, which uid 5000's policy allows
  * as well), plus the time left (arrival.h),
