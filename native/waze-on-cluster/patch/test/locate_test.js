@@ -15,7 +15,7 @@
  * alone), in the form with ETA earlier releases wrote, one written, cut
  * short inside either site, each of their checks broken with the other
  * edits patched, a build that adds carplay.conf's options itself left alone;
- * a plan's ShowUI URL the map alone, its default safe area 8x368 at 534,72
+ * a plan's ShowUI URL the map alone, its default safe area 504x368 at 286,72
  * there and 504x368 at 286,72 on a build without the ShowUI URL edit, an
  * explicit --safe either way; carplay 22.28.3's stock bytes of both edits
  * checked against the code they encode; the max FPS site found by
@@ -528,15 +528,15 @@ try {
         planned.split('\n').some(function (l) { return /^edit showui-1 /.test(l) && l.split(' ')[4] === locator.locate(orig).showui.strBytes; }) &&
         fs.readFileSync(tgt).equals(orig), r.out);
     r = run(['overlay', '--target', tgt, '--plan', mapPlan]);
-    ok('plan: its overlay reads the ShowUI URL PATCHED, the map alone, and the default safe area 8x368 at 534,72', /^overlay:\s+ok$/m.test(r.out) &&
+    ok('plan: its overlay reads the ShowUI URL PATCHED, the map alone, and the default safe area 504x368 at 286,72', /^overlay:\s+ok$/m.test(r.out) &&
         /^showui:\s+PATCHED \(ShowUI asks the phone for maps:\/car\/instrumentcluster\/map, the map alone\)$/m.test(r.out) &&
-        /^res:\s+PATCHED \(IC_HIGH advertises 1088x480 at 138x61mm, safe 8x368 at 534,72\)$/m.test(r.out), r.out);
-    /* The default safe area by advertised size and what the phone is asked
-     * for, as patchd compares the status with it. */
+        /^res:\s+PATCHED \(IC_HIGH advertises 1088x480 at 138x61mm, safe 504x368 at 286,72\)$/m.test(r.out), r.out);
+    /* The default is independent of the ShowUI capability. */
     var dsk = require('../safe_area.js').defaultSafeKey;
-    ok('defaultSafeKey: 8x368+534+72 for the map alone, 504x368+286+72 for the full cluster page, scaled for another size, none for no size',
-        dsk('1088x480', true) === '8x368+534+72' && dsk('1088x480', false) === '504x368+286+72' && dsk('800x360', true) === '6x276+393+54' &&
-        dsk('800x360', false) === '371x276+210+54' && dsk('16x16', true) === '2x13+8+2' && dsk(null, true) === null);
+    ok('defaultSafeKey: the visible rectangle scales with the frame',
+        dsk('1088x480') === '504x368+286+72' && dsk('800x360') === '371x276+210+54' &&
+        dsk('16x16') === '8x13+4+2' && dsk(null) === null);
+    ok('a strip is not the default', dsk('1088x480') !== '8x368+534+72');
 
     /* The patch 0.10.2-0.10.3 wrote (the initial URL with ETA, no ShowUI
      * URL edit), and the one 0.9.11-0.10.1 wrote (this initial URL, no

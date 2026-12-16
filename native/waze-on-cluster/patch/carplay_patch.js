@@ -32,12 +32,8 @@
  *            shows, so the patch with `--panel high` rewrites the geometry to the
  *            displayed size (1088x480 px at 138x61 mm, view area the full
  *            frame) and the phone renders its cluster map at that size. The
- *            safe area, where the phone keeps its guidance UI and centres its
- *            car arrow, is a narrow strip down the middle of the map's
- *            visible part (8x368 at 534,72), so every navigation app puts
- *            its arrow in the middle; on a build without the ShowUI URL edit,
- *            where the phone draws its full cluster page, the part of the
- *            map the gauges leave visible (504x368 at 286,72). `--res WxH`
+ *            safe area is the part the gauges leave visible (504x368 at
+ *            286,72), independent of the ShowUI URL. `--res WxH`
  *            picks another pixel size at the same physical size, `--safe`
  *            another safe area; `--res stock`, and `--panel mid`, keep the
  *            build's stock geometry.
@@ -165,10 +161,8 @@ var SHIPPED = {
  * pixel. Every geometry this tool writes has this physical size, which tells
  * it from a build's stock geometry. */
 var RES_DEFAULT = { w: 1088, h: 480, mmw: 138, mmh: 61 };
-/* The default safe areas (safe_area.js): a safe area an earlier release
- * wrote (504x368 at 286,72 on a build with the ShowUI URL edit; 476x306 at
- * 306,72 by 0.10.6) reads as patched, and the patch writes the default in
- * its place. */
+/* Earlier safe areas still read as patched. Only a new plan without
+ * an explicit override uses the current default. */
 var safeArea = require('./safe_area.js');
 var EDITS = ['variant', 'sink', 'selfstart', 'res'];
 var URL_EDITS = ['mapurl', 'showui'];
@@ -496,10 +490,9 @@ function sinkUrlFor(capture, sink) {
 /* The geometry the patch writes, or null for the build's stock IC_HIGH
  * geometry (--res stock and the mid panel; the mid builder is never
  * rewritten). The high panel advertises this tool's display size: --res WxH,
- * or the default, at the map area's physical size, with the default safe
- * area for that size (safe_area.js: mapAlone, the build's ShowUI URL edit
- * written), --safe WxH+X+Y, or --safe full (the whole frame). */
-function resFor(panel, res, safe, mapAlone) {
+ * or the default, at the map area's physical size, with the visible
+ * area (safe_area.js), --safe WxH+X+Y, or --safe full (the whole frame). */
+function resFor(panel, res, safe) {
     if (res !== undefined && panel !== 'high') die('--res rewrites the IC_HIGH geometry; it goes with --panel high');
     if (safe !== undefined && (panel !== 'high' || res === 'stock')) die('--safe sets the safe area of the advertised size; it goes with --panel high, not --res stock');
     if (panel !== 'high' || res === 'stock') return null;
@@ -511,7 +504,7 @@ function resFor(panel, res, safe, mapAlone) {
         if (w < 16 || w > 1920 || h < 16 || h > 1080 || (w % 2) !== 0 || (h % 2) !== 0)
             die('--res ' + res + ' out of range: width 16..1920, height 16..1080, both even (H.264)');
     }
-    var d = safeArea.defaultSafe(w, h, mapAlone);
+    var d = safeArea.defaultSafe(w, h);
     var g = { w: w, h: h, mmw: RES_DEFAULT.mmw, mmh: RES_DEFAULT.mmh, safew: d.safew, safeh: d.safeh, safex: d.safex, safey: d.safey };
     if (safe === 'full') {
         g.safew = w; g.safeh = h; g.safex = 0; g.safey = 0;
@@ -902,8 +895,7 @@ function cmdPlan(target, panel, capture, sink, res, safe, kombiDir, outFile) {
     if (bad.length) die('refusing: ' + bad.join('; '));
     var why = notPristine(c);
     if (why) die('in memory needs the pristine build on disk: ' + why);
-    /* the default safe area for what the plan asks the phone for */
-    var wantRes = resFor(panel, res, safe, c.showui.state !== 'absent');
+    var wantRes = resFor(panel, res, safe);
     var e = edited(buf, c, buf, panel, sinkUrl, wantRes);
     if (e.wrong) die('refusing: the edited image does not verify (' + e.wrong + ')');
     var p = planText(buf, e.out, c);

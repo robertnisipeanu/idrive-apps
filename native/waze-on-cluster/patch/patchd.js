@@ -114,9 +114,8 @@
  *                    res, safe (when the IC_HIGH geometry is patched): the
  *                    advertised size "WxH" and its safe area "WxH+X+Y", else
  *                    null; safe is null too while it is the default this
- *                    version plans for that size on that build (8x368+534+72
- *                    at 1088x480, 504x368+286+72 on a build without the
- *                    ShowUI URL edit; safe_area.js), so an
+ *                    version plans for that size (504x368+286+72 at
+ *                    1088x480, independent of ShowUI; safe_area.js), so an
  *                    app that compares it with another default it knows
  *                    (504x368+286+72, apps up to 0.6.21) does not call this
  *                    version's patch outdated; any other safe area (--safe,
@@ -819,12 +818,12 @@ function editState(text, known) {
     var state, mode = null, reason = null;
     var res = resMatch ? resMatch[1] : null;
     /* The advertised safe area as "WxH+X+Y", and whether it is the default
-     * this version plans for that size on this build (the ShowUI URL edit
-     * found or not). A patched binary with another safe area than the one
+     * this version plans for that size. A patched binary with another
+     * safe area than the one
      * CarPlay's Patch button writes is still patched; the app offers that
      * button. */
     var safe = safeMatch ? safeMatch[1] + '+' + safeMatch[2] + '+' + safeMatch[3] : null;
-    var safeDefault = !!safe && safe === require('./safe_area.js').defaultSafeKey(res, !/^showui:\s+NOT APPLIED/m.test(text));
+    var safeDefault = !!safe && safe === require('./safe_area.js').defaultSafeKey(res);
     var resOk = !variant || variant[1] !== 'HIGH' || !!resMatch;
     if (!known) state = 'unknown';
     else if (variant && selfstart && resOk && (sinkRedirected || sinkOriginal)) {

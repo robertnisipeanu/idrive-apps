@@ -29,7 +29,7 @@
  *   H 0.10.4-0.10.12 G, writing F's URL again, and the ShowUI URL edit;
  *                  0.10.6 writes the safe area 476x306 at 306,72, every
  *                  other release 504x368 at 286,72, and this version's
- *                  plan 8x368 at 534,72
+ *                  plan uses 504x368 at 286,72 again
  *   I 0.11.0-      as this version: the patch planned in memory, carplay
  *                  stock on disk; an earlier patch in the file put back
  * Groups A-D know four edits, E-G five, H, I and this version six. E and F
@@ -133,8 +133,7 @@ function group(v) {
 var SITES_DECIDE = '0.14.3';
 /* The first release that reads a v 2 record (inmem.js readRecord). */
 var READS_V2 = '0.14.19';
-/* The first release whose plan lays the app's patch with this version's
- * safe area and the ShowUI URL asking for the map alone (PLAN_MAP_ALONE). */
+/* The first narrow-area map-only release (PLAN_MAP_ALONE). */
 var PLANS_MAP_ALONE = '0.15.0';
 /* The first release whose plan also gives the cluster display a max FPS of
  * 30 (Edit 7, PLAN_PATCH). */
@@ -356,12 +355,17 @@ var PLAN_PATCH = (function () {
     if (LOC.fps.ok) Buffer.from(LOC.fps.patchedBytes, 'hex').copy(b, LOC.fps.site);
     return b;
 })();
+/* Keep the narrow historical fixtures for released versions. The current
+ * plan keeps ShowUI and FPS but uses the original visible rectangle. */
+var PLAN_VISIBLE = Buffer.from(PLAN_PATCH);
+APP_PATCH[''].copy(PLAN_VISIBLE, LOC.res.safe1, LOC.res.safe1, LOC.res.safe1 + 8);
+APP_PATCH[''].copy(PLAN_VISIBLE, LOC.res.safe2, LOC.res.safe2, LOC.res.safe2 + 8);
 clear(); fs.writeFileSync(TGT, STOCK, { mode: 0o755 });
 (function () {
     var mp = makePlan(), laid = null;
     try { laid = require(path.join(NEW, 'carplay_patch.js')).overlay(STOCK, fs.readFileSync(path.join(SD, 'inmem-carplay.plan'), 'utf8')); } catch (e) { laid = { err: e.message }; }
     ok('this version\'s plan of the app\'s patch laid over stock is that patch with its safe area, the ShowUI URL the map alone and the max FPS 30, carplay untouched',
-        mp === 'OK' && !laid.err && laid.buf.equals(PLAN_PATCH) && holds() === 'stock',
+        mp === 'OK' && !laid.err && laid.buf.equals(PLAN_VISIBLE) && holds() === 'stock',
         mp + ' ' + (laid.err || ''));
     clearInmem();
 })();
@@ -457,7 +461,10 @@ function inMemRelease(v, d) {
     live = plannedBy(d) === 'planned' && live; r = uninstall(d); var unH = r.code ? 'refused-' + holds() : holds(), unKind = inmemKind(d);
     var laid = null;
     try { laid = require(path.join(d, 'carplay_patch.js')).overlay(STOCK, relPlan); } catch (e) { laid = { err: e.message }; }
-    var isApp = !!laid && !laid.err && laid.buf.equals(cmp(v, PLANS_MAX_FPS) >= 0 ? PLAN_PATCH : cmp(v, PLANS_MAP_ALONE) >= 0 ? PLAN_MAP_ALONE : APP_PATCH['']);
+    /* 0.16.8 is the last narrow default in this release series. */
+    var expected = cmp(v, '0.16.8') > 0 ? PLAN_VISIBLE : cmp(v, PLANS_MAX_FPS) >= 0 ? PLAN_PATCH :
+        cmp(v, PLANS_MAP_ALONE) >= 0 ? PLAN_MAP_ALONE : APP_PATCH[''];
+    var isApp = !!laid && !laid.err && laid.buf.equals(expected);
     ok(v + ' (I) after this version\'s deactivate: its activate plans the app\'s patch in memory over stock carplay; its file restore, revert and removal leave carplay stock and the plan in place',
         up === 'planned' && isApp && live && relKind !== 'null' && recH === 'stock' && recKind !== 'null' && /stock$/.test(rmH) && rmKind !== 'null' && /stock$/.test(unH) && unKind !== 'null',
         [up, laid && laid.err || isApp, live, relKind, rec, recH, recKind, rmH, rmKind, unH, unKind].join(' '));

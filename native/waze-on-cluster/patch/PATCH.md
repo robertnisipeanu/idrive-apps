@@ -356,8 +356,8 @@ change:
 |---|---|---|---|
 | mm (→ `+0x10`) | `0x20ca32` | `ea000000 6e000000` (234x110) | `8a000000 3d000000` (138x61) |
 | px (→ `+0x08`, `+0x18`) | `0x20ca54` | `80070000 84030000` (1920x900) | `40040000 e0010000` (1088x480) |
-| view x,y (u16) + safe width | `0x20ca66` | `00000000 64020000` | `00000000 08000000` |
-| safe height + safe x,y (u16) | `0x20ca74` | `0e020000 0202c000` | `70010000 16024800` |
+| view x,y (u16) + safe width | `0x20ca66` | `00000000 64020000` | `00000000 f8010000` |
+| safe height + safe x,y (u16) | `0x20ca74` | `0e020000 0202c000` | `70010000 1e014800` |
 
 The getters at `0x20ce00`–`0x20cf40` read these fields; the config built from
 them (`0x2078f1`) is what `SetVideoParams` and the view-area report carry.
@@ -402,21 +402,16 @@ the banner lands in the top-left corner, under the cluster's gauge mask.
 The phone also places its car arrow by the safe area. Apple Maps, Google
 Maps and Waze centre it there; Yandex Maps puts it (safe width − 452) / 2
 px right of the safe area's left edge, and at that edge in a safe area
-narrower than 452 px. The default safe area is **8x368 at (534, 72)** (x
-534–542, y 72–440): a strip down the middle of the map the cluster shows,
-whose centre is x 538, so every one of them puts the arrow there, within
-5 px of it (iOS 27.0.1: Yandex Maps 3191, Apple Maps, Google Maps 26.46.1,
-Waze 5.27.5). Google Maps, Waze and Yandex Maps draw the same UI at any
-safe area width. Apple Maps' arrival-time pill would be empty in one this
-narrow; the phone is asked for the map alone (Edit 6), and the turn card
-shows the next manoeuvre and the arrival time (README, "Turn card"). y
-starts below the native model badge, which covers the top of the area to
-y ≈ 64. The physical size does not change where the arrow goes.
+narrower than 452 px. The previous map-only default (8x368 at 534,72)
+put all four arrows within 5 px of x 538 in the tests with iOS 27.0.1,
+Yandex Maps 3191, Google Maps 26.46.1, Apple Maps and Waze 5.27.5. But
+that display-wide change left only 4 pt at 2x for other clients.
 
-**On a build without Edit 6** the phone is asked for its full cluster page
-(ShowUI sends `maps:/car/instrumentcluster`), and the default safe area is
-**504x368 at (286, 72)** (x 286–790, y 72–440), the part of the map the
-gauges and native readouts leave visible:
+Both ShowUI modes now default to **504x368 at (286, 72)** (x 286–790,
+y 72–440). The centre remains x 538. Yandex's observed rule predicts
+x 312 instead. For a dedicated setup the old strip can still be selected
+explicitly with `--safe 8x368+534+72`. This affects every app on the
+display. The default describes the opening between native readouts:
 
 - x: BMW's own IC_MID safe area (504x456 at (708, 153) on the panel) lies
   inside the map area at (422, 134); in map-area coordinates it spans
@@ -425,8 +420,7 @@ gauges and native readouts leave visible:
 - y: below the native model badge.
 
 With the full cluster page, a smaller safe area, such as 476x306 at (306,
-72), makes Apple Maps show a black cluster map or its turn card alone. The
-plan chooses the default once it has located Edit 6 in the build.
+72), makes Apple Maps show a black cluster map or its turn card alone.
 
 `--safe WxH+X+Y` writes another (at least 8x16, inside the frame) on any
 build, `--safe full` the whole frame; `--res` scales the default, at least
@@ -525,8 +519,7 @@ sites is on that build's `stock` list.
 When CarPlay starts the cluster stream, `requestStream` (Edit 3) sends the
 phone `ShowUI(url, uuid)` with the cluster display's URL,
 `maps:/car/instrumentcluster`, the phone's full cluster page: with it Apple
-Maps draws its own manoeuvre card on the cluster map, which the narrow safe
-area (Edit 4) would crush, and an arrival-time pill. Edit 6 sends
+Maps draws its own manoeuvre card and arrival-time pill. Edit 6 sends
 `maps:/car/instrumentcluster/map`, the map alone (the URL Edit 5 gives the
 display), so the phone draws no card of its own; the turn card shows the
 next manoeuvre and the arrival time over the map (README, "Turn card").
@@ -2001,7 +1994,7 @@ and a failing patch is not tried again:
   URL; earlier releases wrote `mapurl: true` for Edit 5's URL, the URL
   with ETA as a string, and no `showui`), and in `res` the geometry Edit 4
   advertised (pixel size, size in mm and safe area, as
-  `1088x480/138x61/8x368+534+72`; `false` for the stock one; releases
+  `1088x480/138x61/504x368+286+72`; `false` for the stock one; releases
   before 0.10.6 wrote none).
 - `/var/opt/waze-on-cluster/boot-recovery.json`, written whole: a
   temporary file, fsync'd, renamed over it, the folder fsync'd. A write
