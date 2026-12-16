@@ -791,6 +791,14 @@ var ALT_URL = 'maps:/car/instrumentcluster';
 var SHOWUI_URL = MAP_URL;
 var SHOWUI_ETA_URL = ALT_URL + '?showETA=yes';
 var SHOWUI_TEXT = 'mCinemoCarPlay->ShowUI(';
+/* Only Edit 6 can request a layout. Keep the start URL and all options. */
+var SHOWUI_TOP_URL = SHOWUI_URL + (SHOWUI_URL.indexOf('?') < 0 ? '?' : '&') + 'maneuverLayout=topAligned';
+var SHOWUI_TOP_FORM = Buffer.from(SHOWUI_TEXT + '\0' + SHOWUI_TOP_URL + '\0', 'latin1');
+/* The entire edit, including the prefix and both NULs, has to fit in
+ * the stock string and in one preload plan line. */
+function topFits(buf, start) {
+    return SHOWUI_TOP_FORM.length <= 128 && buf.indexOf(0, start) >= start + SHOWUI_TOP_FORM.length - 1;
+}
 var SHOWUI_ETA_FORM = Buffer.from(SHOWUI_TEXT + '\0' + SHOWUI_ETA_URL + '\0', 'latin1');
 var SHOWUI_LEN = SHOWUI_ETA_FORM.length, SHOWUI_AT = SHOWUI_TEXT.length + 1, SHOWUI_CALL = 11;
 var SHOWUI_FORM = Buffer.alloc(SHOWUI_LEN);
@@ -899,7 +907,8 @@ function branchIntoWhyNot(im, rs, a, b) {
  * URL with carplay.conf's SHOW_UI_OPTIONS itself.
  *   The log text: the one string starting `mCinemoCarPlay->ShowUI(`,
  * reading as the check of `ShowUI( …alternateDisplayUrl().c_str(), …`
- * (stock), as SHOWUI_FORM (patched) or as SHOWUI_ETA_FORM ('eta'); without
+ * (stock), as SHOWUI_FORM or SHOWUI_TOP_FORM (patched), or as
+ * SHOWUI_ETA_FORM ('eta'); without
  * either, a NUL where both forms have one, after `ShowUI(` or at the end
  * (the stock text has none in its first SHOWUI_LEN bytes), is a write of
  * ours cut short ('mixed'). It is loaded by one lea, in
@@ -921,7 +930,9 @@ function locateShowUi(im, str, refs, inits, rela) {
     if (!im.starts.length) return { ok: false, reason: 'ShowUI URL: no function table' };
     if (str.showUi.err) return { ok: false, reason: 'ShowUI URL: ' + str.showUi.err.replace(/^self-start: ShowUI string/, 'ShowUI log text') };
     var buf = im.buf, s = str.showUi.off;
-    var strIs = buf.slice(s, s + SHOWUI_LEN).equals(SHOWUI_FORM) ? 'patched'
+    var topAligned = buf.slice(s, s + SHOWUI_TOP_FORM.length).equals(SHOWUI_TOP_FORM);
+    var form = topAligned ? SHOWUI_TOP_FORM : SHOWUI_FORM;
+    var strIs = buf.slice(s, s + form.length).equals(form) ? 'patched'
         : buf.slice(s, s + SHOWUI_LEN).equals(SHOWUI_ETA_FORM) ? 'eta'
         : buf[s + SHOWUI_AT - 1] === 0 || buf[s + SHOWUI_LEN - 1] === 0 ? 'mixed'
         : SHOWUI_EXPR.test(stringAt(buf, s)) ? 'stock' : null;
@@ -961,16 +972,16 @@ function locateShowUi(im, str, refs, inits, rela) {
     if (why) return { ok: false, reason: 'ShowUI URL: ' + why };
     why = branchIntoWhyNot(im, rs, at, at + SHOWUI_CALL);
     if (why) return { ok: false, reason: 'ShowUI URL: ' + why };
-    for (var i = 1; i < SHOWUI_LEN; i++) {
+    for (var i = 1; i < form.length; i++) {
         var want = i === SHOWUI_AT && win.is !== 'stock' ? [at + 3] : [];
         if (JSON.stringify(refs[s + i] || []) !== JSON.stringify(want) && !(i === SHOWUI_AT && JSON.stringify(refs[s + i] || []) === '[]'))
             return { ok: false, reason: 'ShowUI URL: another string inside the log text' };
     }
     var sVa = im.va(s);
-    if (rela.some(function (a) { return a >= sVa && a < sVa + SHOWUI_LEN; })) return { ok: false, reason: 'ShowUI URL: a data pointer into the log text' };
+    if (rela.some(function (a) { return a >= sVa && a < sVa + form.length; })) return { ok: false, reason: 'ShowUI URL: a data pointer into the log text' };
     return {
-        ok: true, str: s, len: SHOWUI_LEN, call: at, callLen: SHOWUI_CALL, url: url, getter: getter.off, requestStream: rs.off,
-        strIs: strIs, callIs: win.is, strBytes: SHOWUI_FORM.toString('hex'), strEtaBytes: SHOWUI_ETA_FORM.toString('hex'),
+        ok: true, str: s, len: form.length, topAligned: topAligned, call: at, callLen: SHOWUI_CALL, url: url, getter: getter.off, requestStream: rs.off,
+        strIs: strIs, callIs: win.is, strBytes: form.toString('hex'), strEtaBytes: SHOWUI_ETA_FORM.toString('hex'),
         callBytes: win.patched.toString('hex'), callStock: win.stock.toString('hex'),
     };
 }
@@ -1283,7 +1294,7 @@ function locate(buf) {
     });
     if (sink.ok) for (var i = 0; i < sink.len; i++) offs.push(sink.offset + i);
     if (!spare.err) for (i = 0; i < SPARE_LEN; i++) offs.push(spare.off + i);
-    if (!str.showUi.err) for (i = 1; i < SHOWUI_LEN; i++) offs.push(str.showUi.off + i);
+    if (!str.showUi.err) for (i = 1; i < SHOWUI_TOP_FORM.length; i++) offs.push(str.showUi.off + i);
     str.alt = namedString(buf, ALT_URL, /^maps:\/car\/instrumentcluster$/, 'ShowUI URL: alternate display URL');
     if (!str.alt.err) offs.push(str.alt.off);
     var refs = leaRefs(im, offs);
@@ -1381,6 +1392,7 @@ function sha256(b) { return require('crypto').createHash('sha256').update(b).dig
 
 module.exports = {
     locate: locate, buildId: elfBuildId, SINK_STOCK: SINK_STOCK, MAP_URL: MAP_URL, MAP_URL_FORMS: FORMS, SHOWUI_URL: SHOWUI_URL, ALT_URL: ALT_URL,
+    topFits: topFits, SHOWUI_TOP_URL: SHOWUI_TOP_URL, SHOWUI_TOP_FORM: SHOWUI_TOP_FORM,
     SHOWUI_ETA_URL: SHOWUI_ETA_URL, CLUSTER_FPS: CLUSTER_FPS,
     stockOriginal: stockOriginal, partsDiffering: partsDiffering,
     /* both patchers' words for a file another build than its backup by its

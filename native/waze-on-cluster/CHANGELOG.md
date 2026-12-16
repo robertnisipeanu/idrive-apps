@@ -2,16 +2,21 @@
 
 ## Unreleased
 
+- On stock CarPlay 22.28.3 with the default IC_HIGH geometry, request a
+  top-aligned layout to avoid reserving space for a hidden side card.
+  The phone's ETA setting stays unchanged.
+
+- CarPlay now advertises the same 504×368 cluster safe area with or without
+  the map-only ShowUI edit. This restores usable layout space for other
+  clients. Yandex Maps may place the car left of centre. Explicit safe-area
+  settings still apply to the entire display.
+
 ## 0.16.9
 
 Save logs' wifi-power.txt also holds connman's errors when the car's P2P
 (wireless CarPlay and Android Auto) fails to start, and the Wi-Fi chip's
 failures: a hung or crashed chip, firmware that did not load, commands that
 timed out.
-- CarPlay now advertises the same 504×368 cluster safe area with or without
-  the map-only ShowUI edit. This restores usable layout space for other
-  clients. Yandex Maps may place the car left of centre. Explicit safe-area
-  settings still apply to the entire display.
 
 ## 0.16.8
 

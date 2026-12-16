@@ -137,6 +137,7 @@ var SHOWUI_ETA_URL = locator.SHOWUI_ETA_URL;
 var SHIPPED = {
     /* carplay 22.28.3+gitr624+993efc1-r0.14 */
     '5de62156575d737391ea42254e778a97dbbb51f8': {
+        topLayout: true,   /* room and references checked for the longer ShowUI string */
         sha256: 'ddb33e33161387c6479c391684b3d019b0de54ecfcee8d6877eca94aa62f3e50',
         stock: [[0x2ba4f0, 'ecf2f7ff'], [0x2a20b0, latin1(locator.SINK_STOCK)], [0x18176c, 'e8effdffff'],
                 [0x20ca32, 'ea0000006e000000'], [0x20ca54, '8007000084030000'], [0x20ca66, '0000000064020000'], [0x20ca74, '0e0200000202c000'],
@@ -251,7 +252,7 @@ function showUiState(m) {
     if (!m.ok) return { state: 'absent', reason: m.reason, na: !!m.na };
     var sites = [[m.str, m.strBytes], [m.call, m.callBytes]];
     if ((m.strIs === 'eta' ? 'patched' : m.strIs) !== m.callIs || m.strIs === 'mixed') return { state: 'unknown', reason: 'ShowUI URL: partly patched', sites: sites };
-    return { state: m.strIs === 'stock' ? 'original' : m.strIs, sites: sites };
+    return { state: m.strIs === 'stock' ? 'original' : m.strIs, topAligned: m.topAligned, sites: sites };
 }
 function showUiOurs(s) { return s.state === 'patched' || s.state === 'eta'; }
 
@@ -385,7 +386,7 @@ function describe(name, s) {
     if (name === 'showui') return s.state === 'absent' ? 'NOT APPLIED (' + s.reason + ')'
         : s.state === 'original' ? 'ORIGINAL (ShowUI asks the phone for ' + locator.ALT_URL + ')'
         : s.state === 'eta' ? 'PATCHED WITH ETA (ShowUI asks the phone for ' + SHOWUI_ETA_URL + '; the patch writes ' + SHOWUI_URL + ')'
-        : 'PATCHED (ShowUI asks the phone for ' + SHOWUI_URL + ', the map alone)';
+        : 'PATCHED (ShowUI asks the phone for ' + (s.topAligned ? locator.SHOWUI_TOP_URL : SHOWUI_URL) + ', the map alone)';
     if (name === 'fps') return s.state === 'absent' ? 'NOT APPLIED (' + s.reason + ')'
         : s.state === 'original' ? 'ORIGINAL (the phone may send the cluster map ' + s.stockFps + ' frames a second)'
         : 'PATCHED (the phone may send the cluster map ' + locator.CLUSTER_FPS + ' frames a second)';
@@ -661,7 +662,7 @@ function edited(buf, c, orig, panel, sinkUrl, wantRes) {
     /* The URL and max FPS edits, in every mode, where the build has them. */
     var writes = { mapurl: c.mapurl.state !== 'absent', showui: c.showui.state !== 'absent', fps: c.fps.state !== 'absent', res: wantRes };
     if (writes.mapurl) c.mapurl.sites.forEach(function (s) { put('map URL -> ' + MAP_URL, s[0], Buffer.from(s[1], 'hex')); });
-    if (writes.showui) c.showui.sites.forEach(function (s) { put('ShowUI URL -> ' + SHOWUI_URL, s[0], Buffer.from(s[1], 'hex')); });
+    if (writes.showui) c.showui.sites.forEach(function (s) { put('ShowUI URL -> ' + (c.showui.topAligned ? locator.SHOWUI_TOP_URL : SHOWUI_URL), s[0], Buffer.from(s[1], 'hex')); });
     if (writes.fps) c.fps.sites.forEach(function (s) { put('max FPS -> ' + locator.CLUSTER_FPS, s[0], Buffer.from(s[1], 'hex')); });
 
 
@@ -674,6 +675,7 @@ function edited(buf, c, orig, panel, sinkUrl, wantRes) {
         : cc.res.state !== (wantRes ? 'patched' : 'original') ? 'resolution'
         : cc.mapurl.state !== (writes.mapurl ? 'patched' : 'absent') ? 'map URL'
         : cc.showui.state !== (writes.showui ? 'patched' : 'absent') ? 'ShowUI URL'
+        : !!cc.showui.topAligned !== !!c.showui.topAligned ? 'ShowUI layout'
         : cc.fps.state !== (writes.fps ? 'patched' : 'absent') ? 'max FPS'
         : !onlyRegionsDiffer(buf, out, regions(c)) ? 'bytes outside the edit regions' : null;
     return { out: out, changed: changed, writes: writes, wrong: wrong };
@@ -896,6 +898,14 @@ function cmdPlan(target, panel, capture, sink, res, safe, kombiDir, outFile) {
     var why = notPristine(c);
     if (why) die('in memory needs the pristine build on disk: ' + why);
     var wantRes = resFor(panel, res, safe);
+    /* Only extend a verified stock log. The second classification checks
+     * references and relocations across the longer edit before use. */
+    var ship = SHIPPED[c.loc.buildId];
+    if (panel === 'high' && res === undefined && safe === undefined && c.showui.state === 'original' &&
+        ship && ship.topLayout && sha256(buf) === ship.sha256 && locator.topFits(buf, c.loc.showui.str)) {
+        c.showui.topAligned = true;
+        c.showui.sites[0][1] = locator.SHOWUI_TOP_FORM.toString('hex');
+    }
     var e = edited(buf, c, buf, panel, sinkUrl, wantRes);
     if (e.wrong) die('refusing: the edited image does not verify (' + e.wrong + ')');
     var p = planText(buf, e.out, c);

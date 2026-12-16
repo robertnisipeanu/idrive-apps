@@ -380,6 +380,8 @@ async function main() {
     rc = inmemRecord();
     ok('no main PID: Remove patch turns the patch off, nothing to restart or wait for', r.state === 'original' && !r.pending && !r.carplay && !armed() &&
         !!rc && rc.enabled === false && rc.by === 'user', JSON.stringify([r, rc]));
+    ok('Remove patch: the full stock ShowUI string remains on disk',
+        onDisk().slice(0x2908a0, 0x2908a0 + 165).equals(SRCBUF.slice(0x2908a0, 0x2908a0 + 165)));
     ok('no main PID: Remove patch neither starts nor kills', restartCalls(newCalls()).length === 0);
 
     /* The start fails: an error, never a restart. */

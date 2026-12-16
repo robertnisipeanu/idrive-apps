@@ -356,8 +356,9 @@ var PLAN_PATCH = (function () {
     return b;
 })();
 /* Keep the narrow historical fixtures for released versions. The current
- * plan keeps ShowUI and FPS but uses the original visible rectangle. */
+ * plan uses the visible rectangle and requests top layout on 22.28.3. */
 var PLAN_VISIBLE = Buffer.from(PLAN_PATCH);
+if (BIN) PLAN_VISIBLE.write('maps:/car/instrumentcluster/map?maneuverLayout=topAligned\0', SHOW.url, 'latin1');
 APP_PATCH[''].copy(PLAN_VISIBLE, LOC.res.safe1, LOC.res.safe1, LOC.res.safe1 + 8);
 APP_PATCH[''].copy(PLAN_VISIBLE, LOC.res.safe2, LOC.res.safe2, LOC.res.safe2 + 8);
 clear(); fs.writeFileSync(TGT, STOCK, { mode: 0o755 });

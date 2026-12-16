@@ -232,7 +232,7 @@ function earlierPatch() { patcher(['apply', '--target', TGT, '--panel', 'high', 
  * (PATCH.md, Edits 4, 6 and 7). */
 function asThisVersion(b) {
     Buffer.from('00000000f8010000', 'hex').copy(b, 0x20ca66); Buffer.from('700100001e014800', 'hex').copy(b, 0x20ca74);
-    Buffer.alloc(64).copy(b, 0x2908a0); b.write('mCinemoCarPlay->ShowUI(\0maps:/car/instrumentcluster/map', 0x2908a0, 'latin1');
+    b.write('mCinemoCarPlay->ShowUI(\0maps:/car/instrumentcluster/map?maneuverLayout=topAligned\0', 0x2908a0, 'latin1');
     Buffer.from('b81e0000006690', 'hex').copy(b, 0x207a24);
     return b;
 }

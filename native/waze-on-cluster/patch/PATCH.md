@@ -528,6 +528,23 @@ Newer BMW CarPlay builds build the URL themselves: carplay 23.12.3's
 `SHOW_UI_OPTIONS` (`showCompass=user&showETA=yes&showSpeedLimit=no`) to the
 URL ShowUI sends.
 
+On pristine 22.28.3 with the default IC_HIGH geometry, Edit 6 requests
+`maps:/car/instrumentcluster/map?maneuverLayout=topAligned`. Automatic
+layout can reserve space for a hidden side card. The longer form uses 82
+bytes of the same 165-byte string (the table below shows the short form),
+within the plan's 128-byte limit. Edit 5, the call, the frame, the safe
+area and the phone's ETA preference stay as before. Other builds and
+geometry overrides keep their previous behaviour.
+
+**Car check.** Compare 39d8950 with this plan on fresh connections using
+the same phone. In Yandex Maps, Yandex Navigator, Apple Maps, Google Maps
+and Waze check before guidance, at the first manoeuvre, on rerouting and
+after cancellation. With the turn card at the top, below the arrow and
+off, compare the arrow with the safe area's centre (x=538), both edges,
+the phone's ETA and the tool's arrival time, and the HUD. Remove patch
+returns to stock at the next CarPlay start. To compare the old layout
+with the same geometry, use the previous build.
+
 The URL is a global `std::string` (`0x556ce0`) that a static initializer
 builds from `maps:/car/instrumentcluster` (`0x2a2be4`), read through its
 getter `CarPlayConstantsRepository::alternateDisplayUrl()` (`0x1fe5e0`).

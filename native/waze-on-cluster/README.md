@@ -154,8 +154,10 @@ the map slot only (not while hosted, not on the HUD). The app's **Turn
 card** sets where, kept in `turn_card_state_file`. Where the carplay
 build allows it, CarPlay's patch asks the phone for the map alone, so the phone draws no turn card or arrival
 time of its own there. Both modes advertise the visible cluster rectangle
-(PATCH.md, Edits 4 and 6). Yandex Maps may place its position arrow left
-of centre. The arrows follow BMW's own: a
+(PATCH.md, Edits 4 and 6). On stock CarPlay 22.28.3 with the default IC_HIGH geometry,
+the tool requests a top-aligned layout to keep a hidden turn card from
+taking space beside the map. Yandex Maps centring still needs an in-car
+check (PATCH.md, Edit 6). The arrows follow BMW's own: a
 heavy white way to go, the roads not taken (a fork's other branch, the
 motorway left, a roundabout's ring) grey. The text is antialiased Roboto drawn ahead of time
 (`src/card_font.h`, `tools/card_font.py`; Apache License 2.0,

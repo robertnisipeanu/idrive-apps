@@ -192,8 +192,12 @@ try {
     /* An earlier release's patch of the file. */
     r = run(['apply', '--target', tgt, '--panel', 'high', '--yes']);
     ok('an earlier release\'s app patch: the patch 0.10.4-0.10.5 wrote', r.code === 0 && sha256(tgt) === 'a241b0e9af9ac1eada5c5ebcf9fab06669a155376b0a5c70cd85f3c1459a88b5', sha256(tgt));
+    var expectedMap = withRanges(FPS, withShowUi(withRes(fs.readFileSync(tgt), RES_DEFAULT), 3), 2);
+    var topUrl = 'maps:/car/instrumentcluster/map?maneuverLayout=topAligned';
+    Buffer.from(topUrl + '\0', 'latin1').copy(expectedMap, 0x2908b8);
+    ok('overlay reports the explicit layout', ov.out.indexOf(topUrl) >= 0, ov.out);
     ok('the app\'s plan laid over stock: that patch with this version\'s safe area and the ShowUI URL the map alone', !appPatch.err &&
-        appPatch.buf.equals(withRanges(FPS, withShowUi(withRes(fs.readFileSync(tgt), RES_DEFAULT), 3), 2)) && showUiIs(appPatch.buf, 3) && rangesAre(FPS, appPatch.buf, 2) &&
+        appPatch.buf.equals(expectedMap) && rangesAre(FPS, appPatch.buf, 2) &&
         JSON.stringify(resImmediates(appPatch.buf)) === JSON.stringify(RES_DEFAULT), JSON.stringify(resImmediates(appPatch.buf || SRCBUF)));
     ok('the app\'s patch without the ShowUI URL edit: the patch 0.9.11-0.10.1 wrote', shaOf(asRelease(fs.readFileSync(tgt), 'map')) ===
         '035c35a40fae0af00ef4bd5ff69d3ce7ff00202d6ad99d770d8b6f1fdc8bed05');
@@ -674,6 +678,8 @@ try {
     ok('another build: pristine by its stock sites, its version, the URL edits found', /known:\s+yes, pristine build a2e62156/.test(r.out) &&
         !/proven:/.test(r.out) && /version:\s+22\.28\.3/.test(r.out) && /^mapurl:\s+ORIGINAL/m.test(r.out) && /^showui:\s+ORIGINAL/m.test(r.out), r.out);
     r = plan(ot, ['--panel', 'high']);
+    var unknown = r.plan && require('../carplay_patch.js').overlay(other, fs.readFileSync(r.plan, 'utf8'));
+    ok('another build keeps the ordinary map URL', unknown && !unknown.err && showUiIs(unknown.buf, 3), r.out);
     var summary = null; try { summary = JSON.parse(r.out.trim().split('\n').pop()); } catch (e) {}
     ok('another build: planned without --unproven, its build and version in the summary, no list named', r.code === 0 && !!r.plan && !!summary &&
         summary.build === 'a2e62156575d737391ea42254e778a97dbbb51f8' && summary.version === 'carplay 22.28.3' && !('provenBuild' in summary) && summary.coding === 'ok', r.out);

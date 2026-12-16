@@ -265,6 +265,16 @@ ok('the shifted build moves every site', ['slot', 'sink', 'call', 'mm'].every(fu
         b.toString('latin1', s.at.showStr, s.at.showStr + 64) === 'mCinemoCarPlay->ShowUI(\0' + locator.SHOWUI_URL + '\0\0\0\0\0\0\0\0\0' &&
         b.toString('hex', s.at.showCall, s.at.showCall + 6) === '4c89e7488d35' && b[s.at.showCall + 10] === 0x90 &&
         b.readInt32LE(s.at.showCall + 6) === toUrl, json(loc.showui));
+    var top = Buffer.from(b), url = 'maps:/car/instrumentcluster/map?maneuverLayout=topAligned';
+    Buffer.from(url + '\0').copy(top, s.at.showStr + 24);
+    var tl = locator.locate(top);
+    ok('top layout: same call, longer string, initial map URL unchanged', tl.ok &&
+        showIs(tl.showui) === 'patched/patched' && tl.showui.topAligned && tl.showui.len === 82 &&
+        tl.showui.call === loc.showui.call && mapIs(tl.mapurl) === 'current/current', json(tl.showui));
+    var room = Buffer.alloc(84, 1);
+    room[83] = 0;
+    ok('top layout: count the prefix and terminator, never use the following byte',
+        locator.topFits(room, 2) && !locator.topFits(room, 3) && !locator.topFits(room.slice(0, 83), 2));
     /* The form with ETA earlier releases wrote: the URL with `?showETA=yes`
      * where the map URL is, the same call site. */
     var eb = Buffer.from(b);
