@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 mlurker@gmail.com
 /* The part of a decoded picture that becomes the map: `src_crop` in the
- * conf, "SWxSH:X,Y,W,H". It applies only to a picture of exactly SW x SH, so
- * one setting can serve a phone that draws its UI in part of its picture
- * (Android Auto's cluster view: a 1280x720 picture with the map in its top
- * 1280x564) without touching a stream of another size (CarPlay's, already
- * the map's own size). Empty: the whole picture. Every number is even
- * (4:2:0), the rect lies inside the picture and is at least 16x16. */
+ * conf, "SWxSH:X,Y,W,H", or the map size file's Android Auto crop, taken
+ * at each sequence's SPS (map_size_file.h). It applies only to a picture
+ * of exactly SW x SH, so one setting can serve a phone that draws its UI
+ * in part of its picture (Android Auto's cluster view: a 1280x720 picture
+ * with the map in its top 1280x564) without touching a stream of another
+ * size (CarPlay's, already the map's own size). Empty: the whole picture.
+ * Every number is even (4:2:0), the rect lies inside the picture and is at
+ * least 16x16. */
 #ifndef WOC_SOURCE_CROP_H
 #define WOC_SOURCE_CROP_H
 
@@ -22,6 +24,11 @@ struct SourceCrop {
 
     bool enabled() const { return seq_w != 0; }
     bool applies(uint32_t sw, uint32_t sh) const { return enabled() && sw == seq_w && sh == seq_h; }
+    bool operator==(const SourceCrop &o) const
+    {
+        return seq_w == o.seq_w && seq_h == o.seq_h && x == o.x && y == o.y && w == o.w && h == o.h;
+    }
+    bool operator!=(const SourceCrop &o) const { return !(*this == o); }
 };
 
 /* Parses `text` into *out. Returns null, or why it cannot be used. */
@@ -49,6 +56,16 @@ inline const char *parse_source_crop(const std::string &text, SourceCrop *out)
     out->w = w;
     out->h = h;
     return nullptr;
+}
+
+/* c as src_crop takes it, "" for none. */
+inline std::string crop_text(const SourceCrop &c)
+{
+    if (!c.enabled())
+        return "";
+    char b[64];
+    snprintf(b, sizeof b, "%ux%u:%u,%u,%u,%u", c.seq_w, c.seq_h, c.x, c.y, c.w, c.h);
+    return b;
 }
 
 /* One decoded picture's visible rect, *x,*y,*w,*h as the decoder set it:

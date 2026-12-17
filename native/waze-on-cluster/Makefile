@@ -3,14 +3,17 @@
 # waze-on-cluster. See README.md.
 #
 #   make test                 host build + NAL, RTP, the SPS fields, the decoder
-#                             against a fake MSDK, receive queue and catch-up, stream health,
+#                             against a fake MSDK, the map size file and the crop each sequence
+#                             takes from it, receive queue and catch-up, stream health,
 #                             keyframe wait, the turn-box setting, the turn card and the
 #                             navigation's route box and arrival time it shows, the cluster's navigation
 #                             view that keeps the box empty, the map's saved settings,
 #                             the opt-in settings, aapd's input relay payloads, the map feed
 #                             against the shared renderer, the kit's tests, patcher,
 #                             the aapd locator on every build in AAPD_BIN and
-#                             AAPD_BINS, patchd patch/install activation/DLT/restart/driver profiles, the CarPlay
+#                             AAPD_BINS, the Android Auto library's in CINEMO_AA_LIB, the
+#                             CarPlay library's in CINEMO_CP_LIB with carplay's,
+#                             patchd patch/install activation/DLT/restart/driver profiles, the CarPlay
 #                             Wi-Fi band, capture, boot-recovery, journal keeper, logs
 #                             page, the logs archive and its firewall rule, unit tests,
 #                             every release's patcher and boot recovery against this one's patch,
@@ -62,7 +65,7 @@ WOC_SRC = src/main.cpp src/refused.cpp src/video_producer.cpp src/freeze_watch.c
           src/guide_setting.cpp src/turn_card.cpp src/card_font.cpp src/card_font_data.cpp src/card_pack.cpp src/turn_card_setting.cpp \
           src/route_box.cpp src/guidance_hook.cpp src/guidance_link.cpp \
           src/keys.cpp src/map_state.cpp src/opt_in.cpp \
-          src/udp_source.cpp src/avb_source.cpp src/framing_probe.cpp src/rtp_h264.cpp src/sps_info.cpp \
+          src/udp_source.cpp src/avb_source.cpp src/framing_probe.cpp src/rtp_h264.cpp src/sps_info.cpp src/map_size_file.cpp \
           src/decoder_msdk.cpp src/nal_reader.cpp src/stream_health.cpp $(KIT)/map_geometry.cpp $(KIT)/yuv_atlas.cpp \
           $(KIT)/block_pack.cpp
 CR_SRC  = $(CR)/client/client.cpp $(CR)/client/protocol.cpp
@@ -73,7 +76,7 @@ SRC     = $(WOC_SRC) $(CR_SRC) $(CR)/src/config.cpp $(CR)/src/log.cpp $(CR)/src/
 CPP_TESTS = $(BUILD)/host/nal_reader_test $(BUILD)/host/rtp_h264_test $(BUILD)/host/udp_probe_test \
 		$(BUILD)/host/map_feed_test $(BUILD)/host/keyframe_wait_test $(BUILD)/host/freeze_watch_test \
 		$(BUILD)/host/alt_screen_test $(BUILD)/host/packet_queue_test \
-		$(BUILD)/host/stream_health_test $(BUILD)/host/source_crop_test \
+		$(BUILD)/host/stream_health_test $(BUILD)/host/source_crop_test $(BUILD)/host/map_size_file_test \
 		$(BUILD)/host/map_rect_test $(BUILD)/host/guide_setting_test $(BUILD)/host/turn_card_test $(BUILD)/host/route_box_test $(BUILD)/host/guidance_hook_test \
 		$(BUILD)/host/cluster_nav_view_test \
 		$(BUILD)/host/arrival_test \
@@ -105,7 +108,8 @@ test-bin: $(CPP_TESTS)
 # set (077): every file they replace keeps the mode its service needs.
 NODE_TESTS = locate permissions file_mode mutation undo rollback_conf patch patchd_patch patchd_activate \
 	patchd_hud patchd_profile patchd_profile_write patchd_dlt patchd_reboot patchd_wifi wifi_band projection dlt_capture capture_host recovery recovery_watcher recovery_boot \
-	recovery_lock recmgr_list inmem journal_keep journal_keep_native logs collect_logs logs_fw units x86_flow aapd_locate aapd head_unit coding patch_report
+	recovery_lock recmgr_list inmem journal_keep journal_keep_native logs collect_logs logs_fw units x86_flow aapd_locate aapd head_unit coding patch_report \
+	map_size patchd_map_size cinemo_aa_locate cinemo_cp_locate
 NODE_RUNS = $(addprefix node-,$(NODE_TESTS)) $(addprefix node-rollback.,$(ROLLBACK_PART_IDS))
 
 test-node: $(DAEMONS_HOST)
@@ -174,6 +178,11 @@ $(BUILD)/host/source_crop_test: test/source_crop_test.cpp src/source_crop.h
 	mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) -Isrc -o $@ test/source_crop_test.cpp
 
+# the files patchd writes (test/data/map-size-*.txt); run from this directory
+$(BUILD)/host/map_size_file_test: test/map_size_file_test.cpp src/map_size_file.cpp src/map_size_file.h src/source_crop.h
+	mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) -Isrc -o $@ test/map_size_file_test.cpp src/map_size_file.cpp
+
 # The decoder against a fake MSDK and libva.
 DEC_SRC = test/decoder_test.cpp test/fake_msdk.cpp src/decoder_msdk.cpp src/nal_reader.cpp $(KIT)/yuv_atlas.cpp $(CR)/src/log.cpp
 $(BUILD)/host/decoder_test: $(DEC_SRC) test/fake_msdk.h src/decoder_msdk.h src/source_crop.h src/map_rect.h src/nal_reader.h src/bit_reader.h \
@@ -184,7 +193,7 @@ $(BUILD)/host/decoder_test: $(DEC_SRC) test/fake_msdk.h src/decoder_msdk.h src/s
 # The producer's picture pace against the fake MSDK, over its UDP source and FIFO.
 VP_SRC = test/video_producer_test.cpp test/fake_msdk.cpp src/video_producer.cpp src/decoder_msdk.cpp src/nal_reader.cpp \
          src/rtp_h264.cpp src/framing_probe.cpp src/sps_info.cpp src/stream_health.cpp src/freeze_watch.cpp \
-         src/h264_source.cpp src/udp_source.cpp src/avb_source.cpp $(KIT)/yuv_atlas.cpp $(CR)/src/log.cpp
+         src/h264_source.cpp src/udp_source.cpp src/avb_source.cpp src/map_size_file.cpp $(KIT)/yuv_atlas.cpp $(CR)/src/log.cpp
 $(BUILD)/host/video_producer_test: $(VP_SRC) $(wildcard src/*.h) test/fake_msdk.h $(KIT)/yuv_atlas.h $(KIT)/frame_clock.h
 	mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) -Isrc -I$(KIT) -I$(CR)/src -Iabi/include -o $@ $(VP_SRC) -lpthread
@@ -339,12 +348,14 @@ daemons-target:
 			mkdir -p /w/$(T); cp $$f /w/$(T)/$$b; echo "$(T)/$$b: static"; done'
 
 # The in-memory carplay/aapd patch (preload/wocpatch.c, PATCH.md "In memory"):
-# C, no C++ runtime, libc and libdl only; exports only the open functions its
-# redirects take, setsockopt, and the two its guidance hooks take.
+# C, no C++ runtime, libc, libdl and libpthread only; exports only the open
+# functions its redirects take, setsockopt, the two its guidance hooks take
+# and the map size hooks' CinemoCreateAndroidAuto and CinemoCreateCarPlay.
 PRELOAD_FLAGS = -std=gnu99 -Os -msse4.2 -mpopcnt -mtune=intel -Wall -Wextra -Werror -fPIC -fvisibility=hidden -D_FORTIFY_SOURCE=2 -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables
 PRELOAD_LINK = -shared -Wl,-z,now -Wl,-z,relro -Wl,--no-undefined -Wl,--gc-sections
-# dlsym (the redirects' next open functions) is in libdl on glibc 2.27
-PRELOAD_LIBS = -ldl
+# dlsym (the redirects' next open functions) is in libdl on glibc 2.27,
+# pthread_create (the watch of Android Auto's map-size file) in libpthread
+PRELOAD_LIBS = -ldl -lpthread
 
 $(T)/libwocpatch.so: preload/wocpatch.c
 	@mkdir -p $(@D)
@@ -368,6 +379,13 @@ test-preload-in-docker: $(BUILD)/preload/libwocpatch.so $(BUILD)/preload/libwocp
 	g++ -std=c++14 -O2 -fPIC -shared -isystem $(CR)/dcsm/third_party/vsomeip/interface -o $(BUILD)/preload/libvsomeip-standin.so preload/test/vsomeip.cpp
 	g++ -std=c++14 -O2 -Wall -Werror -fPIE -pie -Wl,--build-id -isystem $(CR)/dcsm/third_party/vsomeip/interface -o $(BUILD)/preload/someip \
 		preload/test/someip.cpp -L$(BUILD)/preload -lvsomeip-standin -Wl,-rpath,'$$ORIGIN'
+	gcc -std=gnu99 -O2 -Wall -Werror -fPIC -shared -Wl,--build-id -o $(BUILD)/preload/libcinemo-aa.so preload/test/cinemo_aa.c -lstdc++
+	gcc -std=gnu99 -O2 -Wall -Werror -fPIE -pie -Wl,--build-id -o $(BUILD)/preload/aasize preload/test/aasize.c -ldl \
+		-L$(BUILD)/preload -lcinemo-aa -lstdc++ -Wl,-rpath,'$$ORIGIN'
+	gcc -std=gnu99 -O2 -Wall -Werror -fPIC -shared -Wl,--build-id -o $(BUILD)/preload/libcinemo-cp.so preload/test/cinemo_cp.c -lstdc++
+	gcc -std=gnu99 -O2 -Wall -Werror -fPIC -shared -o $(BUILD)/preload/libmainloop.so preload/test/mainloop.c -lpthread
+	gcc -std=gnu99 -O2 -Wall -Werror -fPIE -pie -Wl,--build-id -o $(BUILD)/preload/cpsize preload/test/cpsize.c -ldl -lpthread \
+		-L$(BUILD)/preload -lcinemo-cp -lmainloop -lstdc++ -Wl,-rpath,'$$ORIGIN'
 	sh preload/test/preload_test.sh $(abspath $(BUILD)/preload/libwocpatch.so) $(abspath $(BUILD)/preload/target) $(abspath $(BUILD)/preload/work)
 
 # A test build that aborts once it has applied: an armed start that crashes.

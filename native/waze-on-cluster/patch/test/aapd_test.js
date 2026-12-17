@@ -30,8 +30,10 @@ var cp = require('child_process');
 var crypto = require('crypto');
 
 /* The records the watcher tests below read (inmem.js) live in a folder of
- * this test. */
+ * this test. Cinemo's Android Auto library is where the tests say
+ * (CINEMO_AA_LIB, below), nowhere else: the plans are as without it. */
 process.env.WOC_STATE_DIR = tmp.dir();
+process.env.WOC_CINEMO_AA = path.join(process.env.WOC_STATE_DIR, 'no-libNmeAndroidAuto.so');
 
 var PATCH = path.join(__dirname, '..');
 var BIN = process.env.AAPD_BIN || '', CONF = process.env.AAPD_CONF || '', CARPLAY = process.env.CARPLAY_BIN || '';
@@ -352,6 +354,55 @@ function density(text) { return JSON.parse(text).SCREENS.KOMBI_DISPLAY.CODEC_DEF
         if (x.code || sha(x.plan) !== planSha || density(fs.readFileSync(x.copy, 'utf8')) !== d) every = false;
     });
     ok('density: every step from 150 to 400 plans the same edits with its own copy', every);
+
+    /* The map size at each connection (PATCH.md "Map size at runtime"):
+     * with Cinemo's Android Auto library (CINEMO_AA_LIB, the unit's
+     * /usr/lib/cinemo/libNmeAndroidAuto.so of P18_23w44) located, the plan
+     * also holds the aa-size line, record 4; without it, or where it is not
+     * located, the plan is the one above, record 3. Whatever size the
+     * map-size file holds, the plan is the same. */
+    var base = plan(t), bo = patcher(t, ['overlay', '--plan', base.plan, '--conf-copy', base.copy]).out;
+    ok('aa-size: without the library, the plan as above, record 3, and why', base.code === 0 && fs.readFileSync(base.plan, 'utf8') === lines && base.sum.record === 3 &&
+        base.sum.aaSize === null && /cannot read /.test(base.sum.aaSizeWhy) && /^aa-size:\s+NONE$/m.test(bo) && /^overlay:\s+ok$/m.test(bo), base.out + bo);
+    var AALIB = process.env.CINEMO_AA_LIB || '';
+    if (!fs.existsSync(AALIB)) process.stdout.write('skip aa-size with the library: set CINEMO_AA_LIB to a copy of the unit\'s /usr/lib/cinemo/libNmeAndroidAuto.so\n');
+    else (function () {
+        var AA_LINE = 'aa-size /run/woc-preload/map-size 523deb44ffc333af0ee3cdd15f741548cc3bd0eb 5 15 88 310 3d0 1 4 1';
+        var a = plan(t, ['--cinemo-aa', AALIB]), text = fs.readFileSync(a.plan, 'utf8');
+        ok('aa-size: with the library, the plan above with the line before its end, record 4', a.code === 0 && text === lines.replace('\nend 5\n', '\n' + AA_LINE + '\nend 5\n') &&
+            a.sum.record === ap.RECORD_AA_SIZE && a.sum.aaSize.build === '523deb44ffc333af0ee3cdd15f741548cc3bd0eb' && a.sum.aaSize.lib === AALIB && a.sum.aaSizeWhy === null &&
+            a.sum.planSha256 === sha(a.plan) && a.sum.copies.conf === p.sum.copies.conf, text + a.out);
+        var pp = require('../inmem.js').parsePlan(text);
+        ok('aa-size: the plan reads back with its line', !pp.err && JSON.stringify(pp.aaSize) === JSON.stringify({ file: '/run/woc-preload/map-size',
+            build: '523deb44ffc333af0ee3cdd15f741548cc3bd0eb', setup: 5, bye: 15, impl: 0x88, pool: 0x310, state: 0x3d0, idle: 1, active: 4, reason: 1 }), JSON.stringify(pp));
+        var ao = patcher(t, ['overlay', '--plan', a.plan, '--conf-copy', a.copy]).out;
+        ok('aa-size: the overlay names it and reads the patch as before', /^aa-size:\s+AT EACH CONNECTION \(\/run\/woc-preload\/map-size, libNmeAndroidAuto 523deb44ffc333af0ee3cdd15f741548cc3bd0eb\)$/m.test(ao) &&
+            /^overlay:\s+ok$/m.test(ao) && ao.replace(/^aa-size:.*\n/m, '') === bo.replace(/^aa-size:.*\n/m, ''), ao);
+        var pr = patcher(t, ['probe', '--cinemo-aa', AALIB]).out;
+        ok('aa-size: probe names what the library has', new RegExp('^cinemo-aa:\\s+' + AALIB.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&') + ' build-id 523deb44ffc333af0ee3cdd15f741548cc3bd0eb: 5 15 88 310 3d0 1 4 1$', 'm').test(pr), pr);
+        /* the same plan whatever the map-size file holds, or without one */
+        var ms = path.join(t.d, 'map-size'), shas = [];
+        process.env.WOC_MAP_SIZE_FILE = ms;
+        [null, require('../map_size.js').fileText(null, 1, { dpi: 180, card: 'shown', mapAlone: true }),
+         require('../map_size.js').fileText({ w: 1600, h: 600, safe: null, owner: 'test' }, 2, { dpi: 180, card: 'shown', mapAlone: true })].forEach(function (x) {
+            if (x === null) { try { fs.unlinkSync(ms); } catch (e) {} } else fs.writeFileSync(ms, x);
+            var y = plan(t, ['--cinemo-aa', AALIB]);
+            shas.push(y.code === 0 ? sha(y.plan) : 'failed ' + y.out);
+        });
+        delete process.env.WOC_MAP_SIZE_FILE;
+        ok('aa-size: the plan is the same whatever size the map-size file holds', shas[0] === shas[1] && shas[1] === shas[2] && /^[0-9a-f]{64}$/.test(shas[0]), shas.join(' '));
+        var r3 = plan(t, ['--cinemo-aa', AALIB, '--bye-reason', '3']);
+        ok('aa-size: --bye-reason gives DisconnectSession another reason', r3.code === 0 && fs.readFileSync(r3.plan, 'utf8').indexOf(AA_LINE.replace(/ 1$/, ' 3') + '\n') > 0, r3.out);
+        ok('aa-size: a reason other than 1-5 is refused', ['0', '6', 'x'].every(function (v) { return plan(t, ['--cinemo-aa', AALIB, '--bye-reason', v]).code === 1; }));
+        /* a library the locator does not read (its class name another):
+         * planned without the line, with why */
+        var other = Buffer.from(fs.readFileSync(AALIB)), key = Buffer.from('17CinemoAndroidAuto\0', 'latin1'), olib = path.join(t.d, 'libNmeAndroidAuto.so');
+        for (var i = other.indexOf(key); i >= 0; i = other.indexOf(key, i + 1)) other[i + 2] = 0x42;
+        fs.writeFileSync(olib, other);
+        var on = plan(t, ['--cinemo-aa', olib]);
+        ok('aa-size: a library not located: the plan as without it, record 3, the locator\'s words', on.code === 0 && sha(on.plan) === planSha && on.sum.record === 3 &&
+            on.sum.aaSize === null && /CinemoAndroidAuto's typeinfo not found/.test(on.sum.aaSizeWhy), on.out);
+    })();
 
     /* The turn card: hidden is the whole picture as UI with the safe area
      * from the top, and the crop under the card's rows, which grow with the
@@ -741,6 +792,25 @@ function nextStart(t, pid) {
     ok('deactivate: the record, plan and copy gone, the next start stock; the files as they ship; the running patch pending removal', r.code === 0 &&
         noAaInmem(t) && untouched(t) && marker(t, 'aa-pending').action === 'revert' && ro(t), r.out);
     if (HAVE_CP) ok('deactivate: carplay as it ships, its plan gone', sha(t.carplay) === sha(CARPLAY) && !fs.existsSync(path.join(t.d, 'var', 'inmem-carplay.json')));
+
+    /* With Cinemo's Android Auto library located: the plan patchd makes
+     * holds the aa-size line, its record v 4, armed by the boot step and
+     * run by aapd as any other; patchd's own map-size file named. */
+    if (fs.existsSync(process.env.CINEMO_AA_LIB || '')) {
+        var z = patchdUnit({ recmgr: ['carplay', 'aapd'] });
+        z.env.WOC_CINEMO_AA = process.env.CINEMO_AA_LIB;
+        z.env.WOC_MAP_SIZE_FILE = path.join(z.run, 'map-size');
+        r = hook(z, 'activate');
+        var zr = aaRecord(z), zp = fs.readFileSync(path.join(z.d, 'var', 'inmem-aapd.plan'), 'utf8');
+        var zs = path.join(z.run, 'aapd.session');
+        ok('aa-size: activate plans the line with patchd\'s map-size file, record v 4, armed with an empty session file the env names', r.code === 0 && !!zr && zr.v === 4 &&
+            armedAa(z) && zp.indexOf('\naa-size ' + z.env.WOC_MAP_SIZE_FILE + ' 523deb44ffc333af0ee3cdd15f741548cc3bd0eb 5 15 88 310 3d0 1 4 1\nend 5\n') > 0 &&
+            fs.readFileSync(path.join(z.run, 'aapd.plan'), 'utf8') === zp && fs.existsSync(zs) && fs.statSync(zs).size === 0 && (fs.statSync(zs).mode & 0o777) === 0o644 &&
+            /\nWOC_AA_SESSION=.*aapd\.session\n/.test(fs.readFileSync(path.join(z.run, 'aapd.env'), 'utf8')), JSON.stringify(zr) + zp + r.out);
+        nextStart(z, 4343);
+        r = hook(z, 'activate');
+        ok('aa-size: the next head-unit start arms it and aapd runs it', r.code === 0 && /aapd runs it already/.test(r.result.aa.status), JSON.stringify(r.result));
+    }
 
     /* An earlier release's patch on disk (an update from 0.12.1 or before):
      * put back as it ships, backups dropped, then planned in memory; the

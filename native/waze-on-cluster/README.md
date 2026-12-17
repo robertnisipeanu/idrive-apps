@@ -259,9 +259,10 @@ of that setting, and the status line does not name it.
 Without a saved choice the card is at the top over CarPlay's map and off
 over Android Auto's, which draws a turn card of its own: the map is the
 phone's whose guidance the navigation shows (guidingProvider), or while
-none does, Android Auto's while its stream is 1280x720 and CarPlay's
-alternate screen is not connected. While the app sends a
-manoeuvre (its **Show an example**), the card shows the app's until the
+none does, Android Auto's while its stream is the one Android Auto is
+asked for (1280x720 by default; the map size file's `aa_stream`, "Map size
+and upload") and CarPlay's alternate screen is not connected. While the
+app sends a manoeuvre (its **Show an example**), the card shows the app's until the
 app sends `none`, or for 12 s at most (`src/card_choice.h`): the app's own
 end does not come while its page is in the background.
 
@@ -311,8 +312,9 @@ own slot.
 Settings are in `waze-on-cluster.conf` (documented inline), which each
 install writes anew. Besides it and the command line (the Android Auto
 crop, PATCH.md), the service reads only the app's saved choices
-(`/var/opt/waze-on-cluster/map.state.conf` and the turn-box setting) and
-the opt-in settings in `/var/opt/waze-on-cluster/features.conf`. On the
+(`/var/opt/waze-on-cluster/map.state.conf` and the turn-box setting),
+the opt-in settings in `/var/opt/waze-on-cluster/features.conf` and
+patchd's map size file ("Map size and upload"). On the
 cluster the map goes on its map slot, or into a hosting app's scene or theme.
 
 `/var/opt/waze-on-cluster/waze-on-cluster.local.conf`, which versions up to
@@ -344,6 +346,37 @@ content or exits, both go back to these settings. Nothing is written to
 disk for it.
 `always_packed = 1` sends fewer bytes for the same map ("Experimental:
 hosted_vpp_scale and always_packed" below).
+
+An app can ask patchd for another map size at runtime (PATCH.md "Map size
+at runtime"); patchd writes the size in effect to its map size file.
+carplay's preload gives the phone's next CarPlay session that size (it
+ends a session running for it), whose stream is then that size, used
+whole. At each phone connection aapd's preload writes the one the session took
+to `map_size_file` (`/run/woc-preload/aapd.session`, PATCH.md "The
+session file"). The decoder reads that file again at each
+SPS, where the phone's stream starts, and crops a picture of Android
+Auto's stream size there (the file's `aa_stream`) by the file's crop, in
+place of `src_crop`; a picture of any other size (CarPlay's, the size
+asked for) is used whole. A file written during a stream is taken at the
+next SPS, never between two pictures of one stream. Neither the render nor
+the stream restarts for it: where the crop gives the stream another rect,
+the decoder starts again at that SPS, as for a stream of another size.
+Without a whole file (none yet, one cut short or that does not read) each
+stream takes `src_crop` as the render read it at its start, the conf's or
+the card-hidden crop patchd passes. The picture is still scaled to
+`tex_size`.
+
+The status line (`status.json`, and the app's control socket) says what
+the stream is: `"stream_size"` (its last SPS's), `"src_crop"` (the crop
+its pictures take, `""` while they are used whole) and, while it took its
+crop from the file, `"map_size_seq"`, `"map_size_owner"` (`null` for the
+default) and `"map_size"`, as the file had them at that SPS. An app sees
+the picture of the size it asked for once `map_size_owner` and `map_size`
+are its own and `stream_size` is the stream the phone was asked for:
+CarPlay's is that size, Android Auto's the file's `aa_stream`, cropped by
+`src_crop`. Android Auto's geometry is aapd's, given to the phone when its
+session began, which the render cannot see: at the same stream size, a
+session that began before the request still draws the geometry before it.
 
 ### Experimental: hosted_vpp_scale and always_packed
 

@@ -74,6 +74,11 @@
       "mode": "0644"
     },
     {
+      "path": "map_size.js",
+      "from": "patch/map_size.js",
+      "mode": "0644"
+    },
+    {
       "path": "aapd_patch.js",
       "from": "patch/aapd_patch.js",
       "mode": "0644"
@@ -86,6 +91,16 @@
     {
       "path": "x86_flow.js",
       "from": "patch/x86_flow.js",
+      "mode": "0644"
+    },
+    {
+      "path": "cinemo_aa_locate.js",
+      "from": "patch/cinemo_aa_locate.js",
+      "mode": "0644"
+    },
+    {
+      "path": "cinemo_cp_locate.js",
+      "from": "patch/cinemo_cp_locate.js",
       "mode": "0644"
     },
     {

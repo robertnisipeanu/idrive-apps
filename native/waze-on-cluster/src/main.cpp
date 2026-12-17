@@ -72,9 +72,30 @@ namespace {
  * This version does not read it. */
 const char kUnreadLocalConf[] = "/var/opt/waze-on-cluster/waze-on-cluster.local.conf";
 
+/* The stream's part of the status line: the size of its last SPS
+ * ("stream_size", "" before the first), the crop its pictures take
+ * ("src_crop", source_crop.h; "" while they are used whole) and, while
+ * that sequence took its crop from the map size file (map_size_file.h),
+ * the file's seq, owner (null: no app asked) and size, read at that SPS. */
+std::string stream_fields(const VideoProducer &p)
+{
+    uint32_t w = 0, h = 0;
+    const bool known = p.sequence(&w, &h);
+    const CropChoice c = p.crop_choice();
+    std::string s = ",\"stream_size\":" + json_escape(known ? std::to_string(w) + "x" + std::to_string(h) : "") +
+                    ",\"src_crop\":" + json_escape(!known || c.crop.applies(w, h) ? crop_text(c.crop) : "");
+    if (c.from_file)
+        s += ",\"map_size_seq\":" + std::to_string(c.file.seq) +
+             ",\"map_size_owner\":" + (c.file.owner == "-" ? std::string("null") : json_escape(c.file.owner)) +
+             ",\"map_size\":" + json_escape(std::to_string(c.file.w) + "x" + std::to_string(c.file.h));
+    return s;
+}
+
 /* turn_card_blocked: why the turn card gets no manoeuvres
- * (cluster_nav_view.h), "" when nothing keeps them away. */
-std::string status_line(const FeedStatus &s, const char *turn_card, const char *turn_card_blocked)
+ * (cluster_nav_view.h), "" when nothing keeps them away. stream: the
+ * stream's fields (stream_fields). */
+std::string status_line(const FeedStatus &s, const char *turn_card, const char *turn_card_blocked,
+                        const std::string &stream)
 {
     return "{\"ev\":\"status\",\"state\":" + json_escape(s.state) + ",\"target\":" + json_escape(s.target) +
            ",\"page\":" + json_escape(s.page) + ",\"reason\":" + json_escape(s.reason) +
@@ -89,7 +110,7 @@ std::string status_line(const FeedStatus &s, const char *turn_card, const char *
            ",\"hud_keep_shown\":" + (s.hud_keep_shown ? "1" : "0") +
            ",\"turn_card\":" + json_escape(turn_card) +
            /* only while a cluster setting keeps the card's manoeuvres away */
-           (*turn_card_blocked ? ",\"turn_card_blocked\":" + json_escape(turn_card_blocked) : std::string()) +
+           (*turn_card_blocked ? ",\"turn_card_blocked\":" + json_escape(turn_card_blocked) : std::string()) + stream +
            /* only while BMW's own route keeps the map away */
            (s.bmw_route ? ",\"bmw_route\":1" : "") +
            /* only while hosted: otherwise the line is as it always was */
@@ -262,6 +283,7 @@ int serve(Config cfg)
     }
     if (const char *why = parse_source_crop(cfg.str("src_crop"), &vc.src_crop))
         log_warn("src_crop = %s is ignored: %s; the whole picture is the map", cfg.str("src_crop").c_str(), why);
+    vc.map_size_file = cfg.str("map_size_file");
     struct Range { const char *key; long lo, hi; } ranges[] = {
         {"dirty_threshold", 0, 64}, {"dirty_settle_ms", 0, 3600000}, {"tex_level_bits", 0, 3},
         {"target_fps", 0, 60},      {"picture_fps", 0, 60},          {"pan_blocks", 0, 1},
@@ -463,16 +485,18 @@ int serve(Config cfg)
         const bool live = liveness.live(alt_state, producer.last_frame_ms(), now);
         /* Whose map it is: the phone whose guidance the navigation shows
          * (guidingProvider: 1 CarPlay, 2 Android Auto); while none or not
-         * known, Android Auto's while its stream is the 1280x720 that
-         * aapd_conf.js plans and CarPlay's alternate screen is not
-         * connected, CarPlay's otherwise. Without a saved choice the card
-         * follows it (turn_card_setting.h). */
+         * known, Android Auto's while its stream is the one Android Auto is
+         * asked for (the map size file's aa_stream at the sequence's SPS,
+         * else the 1280x720 that aapd_conf.js plans) and CarPlay's
+         * alternate screen is not connected, CarPlay's otherwise. Without a
+         * saved choice the card follows it (turn_card_setting.h). */
         const int provider = guided ? guidance.provider() : -1;
-        uint32_t seq_w = 0, seq_h = 0;
+        uint32_t seq_w = 0, seq_h = 0, aa_w = 0, aa_h = 0;
+        producer.aa_stream(&aa_w, &aa_h);
         if (provider > 0)
             map_aa = provider == 2;
         else if (producer.sequence(&seq_w, &seq_h))
-            map_aa = alt_state != AltScreen::Connected && seq_w == 1280 && seq_h == 720;
+            map_aa = alt_state != AltScreen::Connected && seq_w == aa_w && seq_h == aa_h;
         if (card.set_android_auto(map_aa)) {
             log_info("turn card: %s, the map %s's and no choice saved", card.name(), map_aa ? "Android Auto" : "CarPlay");
             feed.set_turn_card(card.mode() != TurnCardSetting::Off, card.mode() == TurnCardSetting::Top);
@@ -516,7 +540,8 @@ int serve(Config cfg)
             status = status_line(fs, card.name(),
                                  turn_card_blocked(guided && !guidance.on_hook() && card.mode() != TurnCardSetting::Off &&
                                                        feed.card_has_map(),
-                                                   guidance.guiding(), guidance.nav_view()));
+                                                   guidance.guiding(), guidance.nav_view()),
+                                 stream_fields(producer));
             /* The frame rate changes the status every second; the log keeps
              * to its state, reason and target, so the app's last lines are not
              * all status. */

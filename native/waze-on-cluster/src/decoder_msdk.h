@@ -82,7 +82,8 @@
  * neither library, nor is src_crop: VPP taking each picture's replaced
  * crop, the restart when a picture's rect after the crop differs from the
  * one VPP was set up for, and DecodeHeader reading a later SPS while the
- * decoder runs (Intel's reference allows it at any time). Nor is GPU copy:
+ * decoder runs (Intel's reference allows it at any time), nor a crop taken
+ * at a later SPS (on_sequence) and the restart it makes. Nor is GPU copy:
  * the CM runtime starting on the unit, its copy's result and cost.
  *
  * A part (set_part, hosted_vpp_scale; nothing of it runs without): VPP makes
@@ -161,7 +162,8 @@ public:
      * (source_crop.h), decided per picture, after waiting for its decode,
      * while its sequence (the size each SPS gives) is of the crop's size or
      * needs another VPP input rect; the pictures of any other sequence go to
-     * VPP whole, without the wait. */
+     * VPP whole, without the wait. With on_sequence, until the first SPS
+     * asks for its own. */
     bool init(const char *dev, uint32_t out_w, uint32_t out_h, unsigned level_bits, bool gpu_copy, std::string *err,
               const SourceCrop &crop = SourceCrop());
 
@@ -221,10 +223,23 @@ public:
      * feed() and flush(). */
     void on_sps(SpsSink sink) { sps_sink_ = std::move(sink); }
 
+    /* The crop of the sequence an access unit with an SPS starts
+     * (map_size_file.h): asked for at each such access unit, from feed()
+     * and flush(), after its SPS went to the SPS sink and before it
+     * decodes, and taken in place of the one before (init()'s at first).
+     * A crop thus changes at an SPS only, never between two pictures of a
+     * sequence. A new crop that gives a running sequence another VPP input
+     * rect (size or place) than VPP is set up for restarts the decoder at
+     * that access unit, set up for it, as an incompatible sequence does;
+     * one that changes nothing for it (another stream size's) goes on. */
+    using CropAsk = std::function<SourceCrop()>;
+    void on_sequence(CropAsk ask) { crop_ask_ = std::move(ask); }
+
 private:
     struct State;
     std::unique_ptr<State> s_;
     SpsSink sps_sink_;
+    CropAsk crop_ask_;
     OutputPart part_;
 };
 

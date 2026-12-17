@@ -3,10 +3,14 @@
 /* The decoder against the fake MSDK (fake_msdk.h). Its src_crop path: a
  * CarPlay sequence goes from decode to VPP without waiting for the decode
  * task, an Android Auto one is waited for and cropped, and a session that
- * goes from one to the other and back sets VPP up for each. Its pictures: a
- * picture equal to the one before comes out as the same, unpacked, and the
- * others packed with their levels rounded; after forget_last, the same
- * picture once more packed. GPU copy: asked for with
+ * goes from one to the other and back sets VPP up for each. The crop asked
+ * for at each SPS (on_sequence, the map size file's): taken in place of
+ * init()'s for a sequence of its stream's size, another stream whole; one
+ * asked for mid-sequence waits for the next SPS, where another rect or
+ * place restarts the decoder and another stream's crop does not. Its
+ * pictures: a picture equal to the one before comes out as the same,
+ * unpacked, and the others packed with their levels rounded; after
+ * forget_last, the same picture once more packed. GPU copy: asked for with
  * MFXInitEx on page-aligned surfaces. A session that cannot be made or set
  * up with it is made again without, the sequence starting over as it began
  * (a rect restart's exemption kept), and no session in the process asks
@@ -151,6 +155,18 @@ struct Run {
         for (int i = 1; i < n; i++)
             feed(nullptr, false, (uint8_t)(first + i));
     }
+    /* From now on each SPS asks for crop (on_sequence), as the map size
+     * file gives it. */
+    SourceCrop asked;
+    int asks = 0;
+    void ask(const char *crop)
+    {
+        parse_source_crop(crop, &asked);
+        dec.on_sequence([this] {
+            asks++;
+            return asked;
+        });
+    }
 };
 
 const char *const kAndroidAutoCrop = "1280x720:0,0,1280,564";
@@ -249,6 +265,62 @@ int main()
         expect(r.pictures == std::vector<uint8_t>({70, 71, 80, 81}), "1920x1080 then android auto: every picture");
         expect(count("vpp 0,0,1920,1080") == 2 && count("vpp 0,0,1280,564") == 2, "the larger whole, android auto cropped");
         expect(count("init 1280x720") == 1 && count("vpp-init 0,0,1280,564") == 1, "android auto set up for its rect");
+    }
+    {
+        /* The map size file's crop (on_sequence) in place of init()'s:
+         * asked for at each SPS only, for a sequence of its stream's size. */
+        Run r(kAndroidAutoCrop);
+        r.ask("1920x1080:0,0,1920,846");
+        r.sequence("1920x1080", 3, 10);
+        expect(r.asks == 1, "file crop: asked for at the SPS only");
+        expect(count("vpp-init 0,0,1920,846") == 1 && count("vpp 0,0,1920,846") == 3 && count_prefix("vpp-init 0,0,1280") == 0,
+               "file crop: Android Auto's 1920x1080 cropped by it, not by init()'s");
+        expect(r.pictures == std::vector<uint8_t>({10, 11, 12}), "file crop: every picture");
+        Run c(kAndroidAutoCrop);
+        c.ask("1920x1080:0,0,1920,846");
+        c.sequence("1632x720", 2, 20);
+        expect(count("vpp-init 0,0,1632,720") == 1 && count("vpp 0,0,1632,720") == 2 && count("decode-sync") == 0,
+               "file crop: CarPlay's 1632x720 whole, straight to VPP");
+    }
+    {
+        /* Asked for mid-sequence, a crop waits for the next SPS: the
+         * sequence's pictures keep theirs. At that SPS (the stream's
+         * restart), another rect restarts the decoder there, set up for
+         * it; another place of the same size too. */
+        Run r("");
+        r.ask("1280x720:0,0,1280,564");
+        r.sequence(kAndroidAuto, 2, 30);
+        r.ask("1280x720:0,0,1280,614");
+        r.feed(nullptr, false, 32);
+        r.feed(nullptr, false, 33);
+        expect(count("vpp 0,0,1280,564") == 4 && count("vpp 0,0,1280,614") == 0 && r.asks == 1,
+               "mid-sequence: the sequence's own crop kept, nothing asked");
+        r.sequence(kAndroidAuto, 2, 40);
+        expect(count("init 1280x720") == 2 && count("vpp-init 0,0,1280,614") == 1 && count("vpp 0,0,1280,614") == 2,
+               "the next SPS: restarted there for the new crop");
+        r.ask("1280x720:0,50,1280,614");
+        r.sequence(kAndroidAuto, 2, 50);
+        expect(count("init 1280x720") == 3 && count("vpp-init 0,50,1280,614") == 1 && count("vpp 0,50,1280,614") == 2,
+               "a new place, the same size: restarted too");
+        r.ask("");
+        r.sequence(kAndroidAuto, 2, 60);
+        expect(count("init 1280x720") == 4 && count("vpp-init 0,0,1280,720") == 1 && count("vpp 0,0,1280,720") == 2,
+               "no crop after one: restarted for the whole picture");
+        r.sequence(kAndroidAuto, 1, 70);
+        expect(count("init 1280x720") == 4, "the same crop again: no restart");
+        expect(r.pictures == std::vector<uint8_t>({30, 31, 32, 33, 40, 41, 50, 51, 60, 61, 70}), "every picture");
+    }
+    {
+        /* A new crop for another stream's size leaves CarPlay's sequence
+         * going. */
+        Run r("");
+        r.ask(kAndroidAutoCrop);
+        r.sequence(kCarPlay, 2, 80);
+        r.ask("1280x720:0,0,1280,614");
+        r.sequence(kCarPlay, 2, 82);
+        expect(count("init 1088x480") == 1 && count("vpp 0,0,1088,480") == 4 && count("decode-sync") == 0,
+               "carplay: no restart for Android Auto's new crop");
+        expect(r.pictures == std::vector<uint8_t>({80, 81, 82, 83}), "carplay: every picture");
     }
     {
         /* Pictures equal to the one before: VPP's last output is what they

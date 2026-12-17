@@ -101,6 +101,25 @@
  *                                   is to be moved to them) and own_settings, or
  *                                   reason. own_settings (also in each status):
  *                                   whether any driver has own map settings.
+ *                  {"cmd":"map-size","w":16..1920,"h":16..1080 (both even),
+ *                   "safe":"WxH+X+Y"|"full" (optional),"owner":"<app>"}
+ *                  {"cmd":"map-size","w":null}
+ *                                   the cluster map size this connection
+ *                                   needs, for as long as it is open, or
+ *                                   given back (map_size.js): the newest
+ *                                   request of a connection still open is in
+ *                                   effect, the one under it comes back when
+ *                                   it goes, and with none the map is the
+ *                                   default 1088x480. Nothing is kept across
+ *                                   restarts: an app asks again when it
+ *                                   connects. patchd writes the size in
+ *                                   effect to MAP_SIZE_FILE, which carplay's
+ *                                   and aapd's preload library and the render
+ *                                   follow at the phone's next session; it
+ *                                   never patches, plans or restarts carplay
+ *                                   or aapd for it. The reply, map-size-reply,
+ *                                   follows the write: ok, map_size (as in
+ *                                   the status), in_effect, or reason.
  *                  {"cmd":"capture-start"|"capture-stop"|"capture-status"}
  *                                   (capture-reply to the asker; every client gets
  *                                   ev capture, also once a second)
@@ -134,6 +153,10 @@
  *                    (chosen), densities [min, max, step], changeAt (while a
  *                    density or card change is refused: when one is taken
  *                    again), error (why the last Android Auto change failed)}
+ *                    map_size: {size "WxH", owner (null for the default),
+ *                    safe ("WxH+X+Y" as asked for, else null: the default
+ *                    for that size), waiting (the owners of the requests
+ *                    under it, oldest first)}
  *                    busy: carplay | aa | restart while an operation runs, else null
  *                    restart: {state: idle | restarting | failed, code (when
  *                    failed: refused, stayed or error), reason, possibleAt
@@ -259,6 +282,20 @@ function roTmo(ms) { return hookDeadline ? Math.max(1000, Math.min(ms, hookDeadl
 /* A user's change waits this long for the shared remount lock, then gives
  * up: nothing writes / without it. */
 var OP_LOCK_WAIT_MS = parseInt(process.env.WOC_OP_LOCK_WAIT_MS, 10) || 15000;
+/* The cluster map size apps ask for (map_size.js, "map-size" above): the
+ * requests of the connections that hold one, and the file the preload
+ * library in carplay and aapd and the render read the size in effect from
+ * (0644, in /run: nothing outlives the head unit's run). A change is
+ * written MAP_SIZE_SETTLE_MS after the last one, so an app that hands the
+ * size to another one moves the phone once. Until MAP_SIZE_GRACE_MS after
+ * patchd starts, a file left by the patchd before it stays, while its apps
+ * connect again and ask again, so a restart of patchd alone does not move
+ * the phone to the default and back. */
+var mapSize = require('./map_size.js');
+var MAP_SIZE_FILE = process.env.WOC_MAP_SIZE_FILE || '/run/woc-preload/map-size';
+var MAP_SIZE_SETTLE_MS = parseInt(process.env.WOC_MAP_SIZE_SETTLE_MS, 10) || 500;
+var MAP_SIZE_GRACE_MS = parseInt(process.env.WOC_MAP_SIZE_GRACE_MS, 10) || 15000;
+var mapRequests = new mapSize.Requests();
 
 var clients = [];
 var logLines = [];
@@ -1264,6 +1301,7 @@ function status(extra, aaExtra, opts) {
         if (aaExtra) Object.keys(aaExtra).forEach(function (k) { msg.aa[k] = aaExtra[k]; });
         msg.wifi = wifi ? wifi.current() : null;
         msg.own_settings = ownSettings();
+        msg.map_size = mapSizeStatus();
         if (sock) reply(sock, msg); else send(msg);
     }
     readState(function (s) { st = s; done(); }, fresh);
@@ -2725,6 +2763,101 @@ function acceptLogs(sock) {
     sock.on('error', function () {});
 }
 
+/* The cluster map size (MAP_SIZE_FILE). mapSizeText: the file's text as
+ * last written but for its seq (fileText at seq 0), null before the first
+ * write; mapSizeSeq: the last seq written, carried on from a file a patchd
+ * before this one left. mapSizeWait: the replies waiting for the next
+ * write; mapSizeTimer: that write's timer. */
+var mapSizeText = null, mapSizeSeq = 0, mapSizeWait = [], mapSizeTimer = null, mapSizeStartedAt = monoMs();
+
+function mapSizeStatus() { return mapSize.statusOf(mapRequests.current(), mapRequests.owners()); }
+
+/* At the start: the seq and text of a file a patchd before this one wrote
+ * (this head-unit run), so the next write goes on from its seq and the same
+ * size is not written again; then the grace (scheduleMapSize). */
+function initMapSize() {
+    var text = readText(MAP_SIZE_FILE), m = /^seq (\d+)$/m.exec(text || '');
+    if (m && /^end \d+$/m.test(text)) {
+        mapSizeSeq = parseInt(m[1], 10);
+        mapSizeText = text.replace(/^seq \d+$/m, 'seq 0').replace(/^end \d+$/m, 'end 0');
+    }
+    scheduleMapSize('patchd started');
+}
+
+/* The file's text for the size in effect, at seq: with the density and
+ * turn card aapd runs (those it started with while a change of them waits
+ * for the next head-unit start, else those chosen) and CarPlay's default
+ * safe area for the patch its plan holds (the ShowUI URL edit or not). */
+function mapSizeFile(seq) {
+    var p = readPending(AA), run = p && p.action === 'apply' && p.run ? p.run : null;
+    var dpi = run && aapdConf.DENSITIES.indexOf(run.dpi) >= 0 ? run.dpi : aaDensity();
+    var card = run && aapdConf.CARDS.indexOf(run.card) >= 0 ? run.card : aaCard();
+    var rec = inmem.readRecord('carplay');
+    var mapAlone = !rec || !Array.isArray(rec.edits) || rec.edits.some(function (e) { return /^showui/.test(e); });
+    return mapSize.fileText(mapRequests.current(), seq, { mapAlone: mapAlone, dpi: dpi, card: card });
+}
+
+/* Write the size in effect when it differs from the file's, then answer
+ * every reply waiting: cb(err, changed). */
+function writeMapSize(why) {
+    mapSizeTimer = null;
+    var waiting = mapSizeWait.splice(0), err = null, changed = false;
+    if (mapSizeFile(0) !== mapSizeText) {
+        try {
+            var text = mapSizeFile(mapSizeSeq + 1), dir = path.dirname(MAP_SIZE_FILE);
+            try { fs.mkdirSync(dir, 0o755); } catch (e) { if (e.code !== 'EEXIST') throw e; }
+            var fd = fs.openSync(MAP_SIZE_FILE + '.tmp', 'w', 0o644);
+            try { fs.fchmodSync(fd, 0o644); fs.writeSync(fd, text); } finally { fs.closeSync(fd); }
+            fs.renameSync(MAP_SIZE_FILE + '.tmp', MAP_SIZE_FILE);
+            mapSizeSeq++;
+            mapSizeText = mapSizeFile(0);
+            changed = true;
+            var st = mapSizeStatus();
+            log('map size ' + st.size + (st.owner ? ' for ' + st.owner : ' (the default)') + (why ? ': ' + why : ''));
+        } catch (e) {
+            err = e;
+            log('writing the map size to ' + MAP_SIZE_FILE + ' failed: ' + e.message);
+        }
+    }
+    waiting.forEach(function (cb) { cb(err, changed); });
+    if (changed || err) status();
+}
+
+/* A write MAP_SIZE_SETTLE_MS from now, or at the end of the grace after
+ * patchd's start (none at all before then while no app has asked), with
+ * cb answered after it. */
+function scheduleMapSize(why, cb) {
+    if (cb) mapSizeWait.push(cb);
+    var graceLeft = MAP_SIZE_GRACE_MS - (monoMs() - mapSizeStartedAt);
+    var wait = Math.max(MAP_SIZE_SETTLE_MS, mapRequests.current() ? 0 : graceLeft);
+    if (mapSizeTimer) clearTimeout(mapSizeTimer);
+    mapSizeTimer = setTimeout(function () { writeMapSize(why); }, wait);
+}
+
+/* {"cmd":"map-size","w","h","safe","owner"} asks for a size for as long as
+ * the asker's connection is open, {"cmd":"map-size","w":null} gives it
+ * back. The reply, map-size-reply, follows the write: ok, map_size (the
+ * status's), in_effect (this connection's request is the one in effect)
+ * or reason. */
+function mapSizeCmd(msg, sock) {
+    var r = mapSize.parseRequest(msg);
+    if (r.err) { reply(sock, { ev: 'map-size-reply', ok: false, reason: r.err }); return; }
+    var why;
+    if (r.release) {
+        var gone = mapRequests.release(sock);
+        why = gone ? gone.owner + ' gave it back' : null;
+    } else {
+        mapRequests.ask(sock, r);
+        why = 'asked by ' + r.owner;
+    }
+    scheduleMapSize(why, function (err) {
+        var m = { ev: 'map-size-reply', ok: !err, map_size: mapSizeStatus() };
+        if (err) m.reason = 'writing the map size failed: ' + err.message;
+        else m.in_effect = !r.release && mapRequests.current() === r;
+        reply(sock, m);
+    });
+}
+
 function handle(line, sock) {
     var msg;
     try { msg = JSON.parse(line); } catch (e) { return; }
@@ -2789,6 +2922,9 @@ function handle(line, sock) {
     /* The driver profile and its own settings: not operations on carplay either. */
     if (msg.cmd === 'profile' || msg.cmd === 'profile-own') { profileCmd(msg, sock); return; }
     if (msg.cmd === 'reboot') { rebootCmd(sock); return; }
+    /* The map size: patchd's file alone, never carplay or aapd, so not held
+     * back by an operation either. */
+    if (msg.cmd === 'map-size') { mapSizeCmd(msg, sock); return; }
 
     /* A command not taken changes no state: only the asker hears why. */
     function refuse(why) { reply(sock, { ev: 'refused', cmd: msg.cmd, reason: why }); }
@@ -2889,6 +3025,9 @@ function accept(sock) {
     sock.on('close', function () {
         if (sock._initTimer) { clearTimeout(sock._initTimer); sock._initTimer = null; }
         clients = clients.filter(function (c) { return c !== sock; });
+        /* An app gone gives its map size back. */
+        var gone = mapRequests.release(sock);
+        if (gone) scheduleMapSize(gone.owner + '\'s connection closed');
     });
     /* The backlog, then the current state after a brief delay so short-lived
      * one-shot clients (e.g. profile updates) do not trigger a status poll. */
@@ -3083,6 +3222,7 @@ function main() {
         }
         try { fs.chmodSync(SOCK, 0o660); } catch (e) {}
         log('patchd listening on ' + SOCK);
+        initMapSize();
         listenLogs();
         followCarplayJournal();
         projection = new (require('./projection.js').Watch)({ proc: process.env.WOC_PROJECTION_PROC || '/proc',

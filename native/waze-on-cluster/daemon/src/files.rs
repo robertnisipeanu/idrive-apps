@@ -290,6 +290,9 @@ pub struct InmemTarget {
     pub env: String,
     pub run_plan: String,
     pub result: String,
+    /// aapd's: the map-size file its Android Auto session took (inmem.js
+    /// paths: session)
+    pub session: Option<String>,
 }
 
 pub fn inmem_target(name: &str) -> InmemTarget {
@@ -305,13 +308,14 @@ pub fn inmem_target(name: &str) -> InmemTarget {
         env: join(&run, &format!("{}.env", name)),
         run_plan: join(&run, &format!("{}.plan", name)),
         result: join(&run, &format!("{}.result", name)),
+        session: if aapd { Some(join(&run, "aapd.session")) } else { None },
     }
 }
 
-/// readRecord: v 1, 2 or 3
+/// readRecord: v 1, 2, 3 or 4
 pub fn inmem_read_record(name: &str) -> Option<Json> {
     let r = Json::parse(&utf8(&read_file(&inmem_target(name).record).ok()?))?;
-    if !r.object_like() || !(r.get("v").num_is(1.0) || r.get("v").num_is(2.0) || r.get("v").num_is(3.0)) {
+    if !r.object_like() || !(r.get("v").num_is(1.0) || r.get("v").num_is(2.0) || r.get("v").num_is(3.0) || r.get("v").num_is(4.0)) {
         return None;
     }
     Some(r)
@@ -521,23 +525,27 @@ pub fn inmem_arm(name: &str, lib: &str, systemctl: &str, passwd: &str) -> Arm {
         if !keep_result {
             let plan = read_file(&t.plan).map_err(|e| sys_err(&e, "open", &t.plan, None).message)?;
             write_whole(&t.run_plan, &plan, 0o644, false).map_err(|e| e.message)?;
-            let _ = fs::remove_file(&t.result);
-            fs::OpenOptions::new().write(true).create_new(true).mode(0o644).open(&t.result).map_err(|e| sys_err(&e, "open", &t.result, None).message)?;
-            chmod(&t.result, 0o644).map_err(|e| sys_err(&e, "chmod", &t.result, None).message)?;
-            if unsafe { libc::getuid() } == 0 {
-                let (uid, gid) = (chown_id(uid, "uid")?, chown_id(gid, "gid")?);
-                std::os::unix::fs::chown(&t.result, Some(uid), Some(gid)).map_err(|e| sys_err(&e, "chown", &t.result, None).message)?;
+            // the result and aapd's session file: empty, the service's user's
+            for f in std::iter::once(&t.result).chain(t.session.iter()) {
+                let _ = fs::remove_file(f);
+                fs::OpenOptions::new().write(true).create_new(true).mode(0o644).open(f).map_err(|e| sys_err(&e, "open", f, None).message)?;
+                chmod(f, 0o644).map_err(|e| sys_err(&e, "chmod", f, None).message)?;
+                if unsafe { libc::getuid() } == 0 {
+                    let (uid, gid) = (chown_id(uid, "uid")?, chown_id(gid, "gid")?);
+                    std::os::unix::fs::chown(f, Some(uid), Some(gid)).map_err(|e| sys_err(&e, "chown", f, None).message)?;
+                }
             }
         }
         let text = format!(
-            "LD_PRELOAD={}{}\nWOC_PATCH_PLAN={}\nWOC_PATCH_RESULT={}\nWOC_PATCH_ID={}\nWOC_GUIDANCE_SOCKET={}\nWOC_GUIDANCE_HOOK={}\n",
+            "LD_PRELOAD={}{}\nWOC_PATCH_PLAN={}\nWOC_PATCH_RESULT={}\nWOC_PATCH_ID={}\nWOC_GUIDANCE_SOCKET={}\nWOC_GUIDANCE_HOOK={}\n{}",
             if pre.is_empty() { String::new() } else { pre + " " },
             lib,
             t.run_plan,
             t.result,
             inmem_patch_id(&rec),
             env("WOC_GUIDANCE_SOCKET", "/run/waze-on-cluster/guidance.sock"),
-            guidance_hook(name)
+            guidance_hook(name),
+            t.session.as_ref().map(|s| format!("WOC_AA_SESSION={}\n", s)).unwrap_or_default()
         );
         write_whole(&t.env, text.as_bytes(), 0o644, false).map_err(|e| e.message)?;
         let _ = fs::remove_file(join(&env("WOC_STATE_DIR", "/var/opt/waze-on-cluster"), &format!("inmem-{}.armerror", name)));
@@ -634,7 +642,8 @@ fn plan_edits(text: &str) -> Option<Vec<Edit>> {
     if lines.pop() != Some("") || lines.first() != Some(&"wocplan 1") {
         return None;
     }
-    let (mut ended, mut id, mut edits) = (false, false, Vec::new());
+    let (mut ended, mut id, mut edits, mut aa, mut cp) = (false, false, Vec::new(), false, false);
+    let hex = |s: &str| !s.is_empty() && s.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'));
     for l in &lines[1..] {
         let f: Vec<&str> = l.split(' ').collect();
         if ended {
@@ -644,6 +653,8 @@ fn plan_edits(text: &str) -> Option<Vec<Edit>> {
             ("build-id", 2) => id = !f[1].is_empty(),
             ("edit", 5) => edits.push(Edit { va: parse_hex(f[2]), stock: from_hex(f[3]), patched: from_hex(f[4]) }),
             ("redirect", 3) if f[1].starts_with('/') && f[2].starts_with('/') => {}
+            ("aa-size", 11) if !aa && f[1].starts_with('/') && hex(f[2]) => aa = true,
+            ("cp-size", 19) if !cp && f[1].starts_with('/') && hex(f[2]) => cp = true,
             ("end", 2) => {
                 if js_number_of(f[1]) != edits.len() as f64 {
                     return None;
@@ -727,6 +738,38 @@ mod tests {
         assert!(process_exists(std::process::id() as i64));
         for pid in [0, -1, -(1 << 40), i32::MAX as i64 + 1, 1 << 32, (1 << 32) + std::process::id() as i64, 1 << 40, i64::MAX, i64::MIN] {
             assert!(!process_exists(pid), "{}", pid);
+        }
+    }
+
+    #[test]
+    fn a_plan_takes_one_aa_size_line_as_inmem_js_does() {
+        let head = "wocplan 1\nbuild-id 2dfb98\nedit gate 998bd 01 02\nredirect /etc/aapd.conf /run/aapd.conf\n";
+        let aa = "aa-size /run/woc-preload/map-size 523deb44 5 15 88 310 3d0 1 4 1\n";
+        assert_eq!(plan_edits(&format!("{}{}end 1\n", head, aa)).map(|e| e.len()), Some(1));
+        assert_eq!(plan_edits(&format!("{}end 1\n", head)).map(|e| e.len()), Some(1));
+        for bad in [
+            format!("{}{}{}end 1\n", head, aa, aa),
+            format!("{}aa-size map-size 523deb44 5 15 88 310 3d0 1 4 1\nend 1\n", head),
+            format!("{}aa-size /run/woc-preload/map-size 52xx 5 15 88 310 3d0 1 4 1\nend 1\n", head),
+            format!("{}aa-size /run/woc-preload/map-size 523deb44 5 15 88 310 3d0 1 4\nend 1\n", head),
+        ] {
+            assert!(plan_edits(&bad).is_none(), "{}", bad);
+        }
+    }
+
+    #[test]
+    fn a_plan_takes_one_cp_size_line_as_inmem_js_does() {
+        let head = "wocplan 1\nbuild-id 5de621\nedit res-mm 20ca32 ea0000006e000000 8a0000003d000000\n";
+        let fns = "85f30 5553 205190 4883 2051d0 4883";
+        let cp = format!("cp-size /run/woc-preload/map-size 7eaabb0f 22 26 27 d 20ca80 488b442408644833042528000000 {} 20 20 108 190\n", fns);
+        assert_eq!(plan_edits(&format!("{}{}end 1\n", head, cp)).map(|e| e.len()), Some(1));
+        for bad in [
+            format!("{}{}{}end 1\n", head, cp, cp),
+            format!("{}{}end 1\n", head, cp.replace("/run/woc-preload/map-size", "map-size")),
+            format!("{}{}end 1\n", head, cp.replace("7eaabb0f", "7eXX")),
+            format!("{}{}end 1\n", head, cp.replace(" 190\n", "\n")),
+        ] {
+            assert!(plan_edits(&bad).is_none(), "{}", bad);
         }
     }
 }

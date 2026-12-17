@@ -15,7 +15,12 @@
  *   tool -> owner  {"ev":"status",...,"hide_bmw_guidance":0|1,"guide_disabled":0|1,
  *                   "cluster":0|1,"hud":0|1,"hud_state":"off"|"disabled"|"idle"|"starting"|"showing"|...,
  *                   "hud_width_pct":...,"hud_x":...,"hud_y":...,"hud_keep_shown":0|1,
- *                   "turn_card":"off"|"bottom"|"top"}
+ *                   "turn_card":"off"|"bottom"|"top",
+ *                   "stream_size":"WxH"|"","src_crop":"SWxSH:X,Y,W,H"|"",
+ *                   "map_size_seq":N,"map_size_owner":...|null,"map_size":"WxH"}
+ *                  (the stream's last SPS, the crop its pictures take, "" while
+ *                  whole, and the map size file the sequence took its crop
+ *                  from, map_size_file.h: the last three only while it did)
  *                  {"ev":"log","line":...}
  *
  * One connection is the owner; a second one is told "busy" and closed. */

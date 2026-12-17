@@ -31,10 +31,12 @@ const char *source_name(int s) { return s == kAvb ? "avb" : "udp"; }
 
 VideoProducer::VideoProducer(const VideoConfig &cfg)
     : cfg_(cfg), atlas_bytes_((size_t)cfg.tex_width * atlas_height(cfg.tex_height)),
-      change_(cfg.tex_width, cfg.tex_height), freeze_(cfg.freeze), pace_(cfg.picture_fps), picture_fps_(cfg.picture_fps)
+      map_size_(cfg.map_size_file, cfg.src_crop), change_(cfg.tex_width, cfg.tex_height), freeze_(cfg.freeze),
+      pace_(cfg.picture_fps), picture_fps_(cfg.picture_fps)
 {
     rtp_sink_ = [this](const uint8_t *d, size_t n, bool end_of_au) { on_nal(d, n, end_of_au); };
     rtp_.on_gap = [this](const RtpH264::Gap &g) { gaps_.gap(g, packet_->source, packet_->dropped); };
+    decoder_.on_sequence([this] { return sequence_crop(); });
     decoder_.on_sps([this](const uint8_t *nal, size_t len) {
         SpsInfo info;
         if (parse_sps(nal, len, &info) && info.width && info.height)
@@ -590,6 +592,17 @@ void VideoProducer::pass_part()
         p = part_wanted_;
     }
     decoder_.set_part(p);
+}
+
+SourceCrop VideoProducer::sequence_crop()
+{
+    std::string line;
+    const CropChoice c = map_size_.at_sequence(&line);
+    queue_log(false, std::move(line));
+    aa_stream_ = c.from_file ? (uint64_t)c.file.aa_w << 32 | c.file.aa_h : (uint64_t)kAaWidth << 32 | kAaHeight;
+    std::lock_guard<std::mutex> lock(frame_mutex_);
+    choice_ = c;
+    return c.crop;
 }
 
 void VideoProducer::set_part(const OutputPart &p)

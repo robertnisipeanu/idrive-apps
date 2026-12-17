@@ -1,0 +1,14 @@
+wocsize 1
+seq 7
+owner -
+size 1088 480
+cp_mm 138 61
+cp_safe 8 368 534 72
+aa_res 2
+aa_stream 1280 720
+aa_dpi 180 180
+aa_margins 0 0 0 156
+aa_wmhm 0 156
+aa_insets 336 84 352 48
+aa_crop 1280 720 0 0 1280 564
+end 7

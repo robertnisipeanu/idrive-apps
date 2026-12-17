@@ -531,6 +531,12 @@ try {
     ok('plan: its overlay reads the ShowUI URL PATCHED, the map alone, and the default safe area 8x368 at 534,72', /^overlay:\s+ok$/m.test(r.out) &&
         /^showui:\s+PATCHED \(ShowUI asks the phone for maps:\/car\/instrumentcluster\/map, the map alone\)$/m.test(r.out) &&
         /^res:\s+PATCHED \(IC_HIGH advertises 1088x480 at 138x61mm, safe 8x368 at 534,72\)$/m.test(r.out), r.out);
+    /* A build without what the map size hook relies on (the synthetic one
+     * has no stack check, reconfigureIfPossible or Application) is planned
+     * as before: no cp-size line, whatever library it is given. */
+    var cpl = require('../cinemo_cp_locate.js').carplay(orig, locator.locate(orig).res);
+    ok('the map size hook: nothing it relies on in the synthetic build, refused with why', !cpl.ok && /stack check|reconfigureIfPossible/.test(cpl.reason), JSON.stringify(cpl));
+    ok('plan: no cp-size line, the overlay says none', !/^cp-size /m.test(planned) && /^cp-size:\s+NONE$/m.test(r.out), planned);
     /* The default safe area by advertised size and what the phone is asked
      * for, as patchd compares the status with it. */
     var dsk = require('../safe_area.js').defaultSafeKey;
