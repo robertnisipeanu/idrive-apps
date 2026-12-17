@@ -37,6 +37,12 @@ function json(x) { return JSON.stringify(x); }
 
 var M = mutations(REF), CASES = M.CASES, EXPECT = M.EXPECT, sites = M.sites, MAP = M.LOC.mapurl, SHOW = M.LOC.showui, FPS = M.LOC.fps;
 ok('reference build located, mutation anchors found', M.LOC.ok);
+/* What the map size hook relies on (cinemo_cp_locate.js): in each mutation
+ * refused, or the reference's code and fields wherever they now are. */
+var sizeLocator = require('../cinemo_cp_locate.js');
+function sizeOf(s) { return s.ok ? json([s.tailBytes, s.reconfBytes, s.getBytes, s.setBytes, s.d, s.carplay, s.collector, s.possible, s.infoSlot, s.size]) : null; }
+var SIZE = sizeOf(sizeLocator.carplay(REF, M.LOC.res));
+ok('reference build: what the map size hook relies on located', SIZE !== null);
 
 var tally = { correct: 0, refused: 0, WRONG: 0 };
 CASES.forEach(function (t) {
@@ -56,6 +62,8 @@ CASES.forEach(function (t) {
         json([u.str, u.call]));
     var f = loc.fps;
     ok(t[0] + ': the max FPS edit ' + (f.ok ? 'found where it is' : 'not found (' + f.reason + ')'), !f.ok || f.site === FPS.site + d, json(f.site));
+    var s = sizeLocator.carplay(out, loc.res);
+    ok(t[0] + ': the map size hook\'s needs ' + (s.ok ? 'found as the reference has them' : 'not found (' + s.reason + ')'), !s.ok || sizeOf(s) === SIZE, sizeOf(s));
 });
 
 var mapTally = { correct: 0, refused: 0, WRONG: 0 };

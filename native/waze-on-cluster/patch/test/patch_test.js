@@ -190,6 +190,34 @@ try {
     ok('the app\'s plan laid over stock reads the max FPS patched', /^fps:\s+PATCHED \(the phone may send the cluster map 30 frames a second\)$/m.test(ov.out) &&
         /^overlay:\s+ok$/m.test(ov.out), ov.out);
 
+    /* The map size at runtime: without Cinemo's CarPlay library (none in
+     * /usr/lib/cinemo here) the plan has no cp-size line and its summary
+     * says why; with it (CINEMO_CP_LIB), the line names the map-size file
+     * and what cinemo_cp_locate.js found, never a size, its record is v 4,
+     * and the plan lays over stock as the one without. */
+    function planSum(out) { var m = /^\{.*\}$/m.exec(out); return m ? JSON.parse(m[0]) : {}; }
+    var cpSum = planSum(r.out);
+    ok('the app\'s plan without Cinemo\'s CarPlay library: no cp-size line, why in its summary', !!r.plan && !/^cp-size /m.test(fs.readFileSync(r.plan, 'utf8')) &&
+        /^cannot read /.test(cpSum.cpSizeWhy) && cpSum.cpSize === null && cpSum.record === undefined, r.out);
+    var CP_LIB = process.env.CINEMO_CP_LIB || '';
+    if (fs.existsSync(CP_LIB)) {
+        r = plan(tgt, ['--panel', 'high', '--cinemo-cp', CP_LIB]);
+        cpSum = planSum(r.out);
+        var cpText = r.plan ? fs.readFileSync(r.plan, 'utf8') : '';
+        ok('the app\'s plan with Cinemo\'s CarPlay library: its cp-size line, record 4', /^cp-size \/run\/woc-preload\/map-size 7eaabb0fd9fdb8450394dea0a9367f46a2de9c59 22 26 27 d 20ca80 488b442408644833042528000000 85f30 [0-9a-f]{64} 205190 [0-9a-f]{64} 2051d0 [0-9a-f]{64} 20 20 108 190$/m.test(cpText) &&
+            cpSum.record === 4 && cpSum.cpSize && cpSum.cpSize.build === '7eaabb0fd9fdb8450394dea0a9367f46a2de9c59' && cpSum.cpSizeWhy === null, r.out + cpText);
+        var cpLaid = require('../carplay_patch.js').overlay(SRCBUF, cpText);
+        ok('the plan with the cp-size line lays over stock as the one without', !cpLaid.err && !appPatch.err && cpLaid.buf.equals(appPatch.buf) && !!cpLaid.cpSize, cpLaid.err);
+        var o = run(['overlay', '--target', tgt, '--plan', r.plan]);
+        ok('overlay: the cluster display from the file', /^cp-size:\s+FROM THE FILE \(\/run\/woc-preload\/map-size, libNmeCarPlay 7eaabb0f/m.test(o.out) && /^overlay:\s+ok$/m.test(o.out), o.out);
+        r = plan(tgt, ['--panel', 'high', '--res', '800x360', '--cinemo-cp', CP_LIB]);
+        ok('a plan of another size: no cp-size line', r.code === 0 && !/^cp-size /m.test(fs.readFileSync(r.plan, 'utf8')) && /not the default/.test(planSum(r.out).cpSizeWhy), r.out);
+        r = plan(tgt, ['--panel', 'mid', '--cinemo-cp', CP_LIB]);
+        ok('a plan of the mid panel: no cp-size line', r.code === 0 && !/^cp-size /m.test(fs.readFileSync(r.plan, 'utf8')) && /stock geometry/.test(planSum(r.out).cpSizeWhy), r.out);
+        r = run(['probe', SRC, '--cinemo-cp', CP_LIB]);
+        ok('probe names the cp-size line', /^cp-size:\s+\S+ build-id 7eaabb0fd9fdb8450394dea0a9367f46a2de9c59: 22 26 27 d 20ca80 /m.test(r.out), r.out);
+    } else process.stdout.write('skip the cp-size line: set CINEMO_CP_LIB to a copy of the unit\'s /usr/lib/cinemo/libNmeCarPlay.so\n');
+
     /* An earlier release's patch of the file. */
     r = run(['apply', '--target', tgt, '--panel', 'high', '--yes']);
     ok('an earlier release\'s app patch: the patch 0.10.4-0.10.5 wrote', r.code === 0 && sha256(tgt) === 'a241b0e9af9ac1eada5c5ebcf9fab06669a155376b0a5c70cd85f3c1459a88b5', sha256(tgt));

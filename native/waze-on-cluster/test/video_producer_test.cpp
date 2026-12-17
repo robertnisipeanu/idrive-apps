@@ -13,9 +13,11 @@
  * before the decode thread's 500 ms wait for a packet. picture_fps 0: every
  * frame gets a picture. Unseen (kUnseenFps): a frame decoded within the
  * second after a picture has none, and gets it at once when the rate goes
- * back to every frame.
+ * back to every frame. The map size file (map_size_file.h): the crop each
+ * sequence takes, read again at its SPS, never during it.
  *
- * Linux only: the producer's pipes are pipe2's. */
+ * Linux only: the producer's pipes are pipe2's. Run from the tool's
+ * directory: it reads test/data. */
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <netinet/in.h>
@@ -28,6 +30,8 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -366,6 +370,74 @@ static void unsized()
        poll(&pfd, 1, 50) == 0 && !p.take(&frame, &id, &same));
 }
 
+static std::string read_file(const char *path)
+{
+    std::ifstream f(path);
+    std::stringstream s;
+    s << f.rdbuf();
+    return s.str();
+}
+
+/* As patchd writes it: whole, by rename. */
+static void put_file(const std::string &path, const std::string &text)
+{
+    std::ofstream(path + ".tmp") << text;
+    rename((path + ".tmp").c_str(), path.c_str());
+}
+
+/* The map size file over UDP (map_size_file.h): without it, src_crop;
+ * written during a sequence, taken at the next SPS only, with its seq and
+ * owner and Android Auto's stream; cut short, src_crop again. */
+static void map_size()
+{
+    char dir[] = "/tmp/woc-map-size-XXXXXX";
+    if (!mkdtemp(dir)) {
+        ok("map size: a temporary directory", false);
+        return;
+    }
+    VideoConfig c = config(0);
+    c.udp_port = free_udp_port();
+    c.map_size_file = std::string(dir) + "/map-size";
+    woc::parse_source_crop("1280x720:0,0,1280,564", &c.src_crop);
+    const std::string wide = read_file("test/data/map-size-1632x720.txt");
+    {
+        VideoProducer p(c);
+        Rtp rtp(c.udp_port);
+        rtp.send("1280x720", true, 70);
+        ok("map size: the first picture", next_picture(p, 2000).content == 70);
+        woc::CropChoice ch = p.crop_choice();
+        ok("map size: no file, src_crop", !ch.from_file && woc::crop_text(ch.crop) == "1280x720:0,0,1280,564");
+        put_file(c.map_size_file, read_file("test/data/map-size-1000x480-hidden.txt"));
+        rtp.send(nullptr, false, 71);
+        ok("map size: written mid-sequence, its pictures", next_picture(p, 2000).content == 71);
+        ok("map size: not taken mid-sequence", !p.crop_choice().from_file);
+        rtp.send("1280x720", true, 72);
+        ok("map size: the next sequence's picture", next_picture(p, 2000).content == 72);
+        ch = p.crop_choice();
+        uint32_t w = 0, h = 0;
+        p.aa_stream(&w, &h);
+        ok("map size: taken at the next SPS, with its seq and owner",
+           ch.from_file && ch.file.seq == 8 && ch.file.owner == "nav.app" && ch.file.w == 1000 &&
+               woc::crop_text(ch.crop) == "1280x720:94,196,1092,524" && w == 1280 && h == 720);
+        put_file(c.map_size_file, wide);
+        rtp.send("1920x1080", true, 73);
+        ok("map size: Android Auto's 1920x1080 picture", next_picture(p, 2000).content == 73);
+        ch = p.crop_choice();
+        p.aa_stream(&w, &h);
+        ok("map size: 1632x720's", ch.from_file && ch.file.seq == 12 && woc::crop_text(ch.crop) == "1920x1080:0,0,1920,846" &&
+                                       w == 1920 && h == 1080);
+        put_file(c.map_size_file, wide.substr(0, wide.size() / 2));
+        rtp.send("1920x1080", true, 74);
+        ok("map size: a picture", next_picture(p, 2000).content == 74);
+        ch = p.crop_choice();
+        p.aa_stream(&w, &h);
+        ok("map size: cut short, src_crop again", !ch.from_file && woc::crop_text(ch.crop) == "1280x720:0,0,1280,564" &&
+                                                     w == 1280 && h == 720);
+    }
+    unlink(c.map_size_file.c_str());
+    rmdir(dir);
+}
+
 int main()
 {
     off();
@@ -375,5 +447,6 @@ int main()
     unseen();
     rtp_idle_flush();
     unsized();
+    map_size();
     return failures ? 1 : 0;
 }

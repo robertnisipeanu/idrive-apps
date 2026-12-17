@@ -35,7 +35,9 @@
  * patchd refuses CarPlay's Patch button and the removal turns the patch
  * off; MID and HIGH F plan as HIGH. The first install on HIGH F applies the
  * patch again to an original 0.8.2's boot recovery restored. The cluster
- * coding: an install plans on 7 or an unreadable coding only. The
+ * coding: an install plans on 7 or an unreadable coding only. With
+ * Cinemo's CarPlay library (CINEMO_CP_LIB) the plan holds the cp-size line,
+ * its record v 4, armed and run as any other. The
  * pending marker is the world-readable JSON patchd and the app read. Runs
  * the real patchd.js and carplay_patch.js on a temporary copy, with a fake
  * /proc (carplay's process: its exe, maps and mem, carplay_proc.js), a fake
@@ -357,6 +359,22 @@ async function main() {
     r = hook('deactivate');
     ok('undo: deactivate disarms, nothing pending', r.code === 0 && disk() === sha(SRCBUF) && !armed() && rec() === null &&
         marker() === null && !r.result.reboot && !r.result.removeWhenUnused, JSON.stringify([r.result, marker()]));
+
+    /* With Cinemo's CarPlay library located (CINEMO_CP_LIB): the plan patchd
+     * makes holds the cp-size line naming patchd's map-size file, its record
+     * v 4, armed by the boot step and run by carplay as any other. */
+    if (fs.existsSync(process.env.CINEMO_CP_LIB || '')) {
+        ENV.WOC_CINEMO_CP = process.env.CINEMO_CP_LIB;
+        fresh(SRCBUF);
+        r = hook('activate');
+        ok('cp-size: activate plans the line with patchd\'s map-size file, record v 4, armed', r.code === 0 && !!rec() && rec().v === 4 && armed() &&
+            /\ncp-size \/\S+ 7eaabb0fd9fdb8450394dea0a9367f46a2de9c59 22 26 27 d 20ca80 [0-9a-f ]+ 20 20 108 190\nend \d+\n$/.test(planText() || ''),
+            JSON.stringify(rec()) + (planText() || '') + r.out);
+        ok('cp-size: the next head-unit start runs it', headUnitStart() === 'patched' && mem() === 'patched');
+        r = hook('deactivate');
+        delete ENV.WOC_CINEMO_CP;
+        ok('cp-size: deactivate disarms it, the plan and its record gone', r.code === 0 && !armed() && rec() === null, JSON.stringify(r.result));
+    } else process.stdout.write('skip the cp-size line: set CINEMO_CP_LIB to a copy of the unit\'s /usr/lib/cinemo/libNmeCarPlay.so\n');
 
     /* Removal with carplay not running: nothing to wait for. */
     fresh(SRCBUF);

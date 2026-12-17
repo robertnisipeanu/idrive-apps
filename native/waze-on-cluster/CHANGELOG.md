@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+Apps can now set the size of the CarPlay and Android Auto map on the
+cluster while the car runs. The newest request wins, and the previous one
+comes back when that app gives its size back or closes. With no request,
+the map keeps BMW's 1088x480 slot. CarPlay takes a new size at the phone's
+next session, Android Auto at the next phone connection, and neither has
+to restart. A session already running when the size changes ends, and the
+phone connects again. The patch is the same at every size.
+
 ## 0.16.8
 
 Save logs adds wifi-power.txt: connman's lines about powering the car's

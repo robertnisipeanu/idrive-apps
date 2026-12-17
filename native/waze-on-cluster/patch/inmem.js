@@ -33,15 +33,22 @@
  *   /run/woc-preload/<name>.plan    the plan, readable by the service's user
  *   /run/woc-preload/<name>.result  empty, owned by the service's user: the
  *                                   library writes its result there
+ *   /run/woc-preload/aapd.session   aapd's only: empty, owned by the
+ *                                   service's user, readable by all: the
+ *                                   library writes there the map-size file
+ *                                   each Android Auto session took
+ *                                   (WOC_AA_SESSION; PATCH.md "Map size at
+ *                                   runtime"), for the render
  *   each copy at its place (aapd: /run/aapd.conf), readable by all
  *   /run/woc-preload/<name>.env     LD_PRELOAD (the unit's own preloads,
  *                                   then this version's library),
  *                                   WOC_PATCH_PLAN, WOC_PATCH_RESULT,
  *                                   WOC_PATCH_ID (the plan and copies it
- *                                   was armed with), and the socket and
+ *                                   was armed with), the socket and
  *                                   hook of the phone's guidance
  *                                   (WOC_GUIDANCE_SOCKET, WOC_GUIDANCE_HOOK:
- *                                   preload/wocpatch.c); written last. The
+ *                                   preload/wocpatch.c) and aapd's session
+ *                                   file (WOC_AA_SESSION); written last. The
  *                                   tool's drop-in for the service reads
  *                                   it with EnvironmentFile=-, so without
  *                                   it the service starts stock.
@@ -85,6 +92,9 @@ function paths(name) {
         env: path.join(RUN_DIR, name + '.env'),
         runPlan: path.join(RUN_DIR, name + '.plan'),
         result: path.join(RUN_DIR, name + '.result'),
+        /* aapd's: the map-size file its Android Auto session took (PATCH.md
+         * "Map size at runtime"), null for carplay */
+        session: name === 'aapd' ? path.join(RUN_DIR, name + '.session') : null,
     };
 }
 
@@ -132,12 +142,14 @@ function writeWhole(file, data, mode, sync) {
 }
 
 /* The record as written (v 1; v 2 for a plan releases before 0.14.19 must
- * not arm; v 3 for one releases before this one must not arm: an aapd plan
- * with a redirect), or null. */
+ * not arm; v 3 for one releases before 0.14.20 must not arm: an aapd plan
+ * with a redirect; v 4 for one releases before this one must not arm: an
+ * aapd plan with an aa-size line, a carplay plan with a cp-size line), or
+ * null. */
 function readRecord(name) {
     var r = null;
     try { r = JSON.parse(fs.readFileSync(paths(name).record, 'utf8')); } catch (e) { return null; }
-    return r && typeof r === 'object' && (r.v === 1 || r.v === 2 || r.v === 3) ? r : null;
+    return r && typeof r === 'object' && (r.v === 1 || r.v === 2 || r.v === 3 || r.v === 4) ? r : null;
 }
 
 /* Whether the record describes the target and its inputs as they are now,
@@ -244,11 +256,14 @@ function makePlan(name, args, timeoutMs, cb) {
         var proven = sum.coding === 'ok' && same && prior.proven === true && prior.trial !== true &&
             (prior.enabled === true || prior.by === 'user');
         var onTrial = !proven;
-        /* v 3 (sum.record 3, every aapd plan): a plan only this release's
-         * library applies whole, which no earlier release reads. v 2: a
-         * plan made while the coding could not be read, which releases
-         * before 0.14.19 must not arm: their readRecord reads v 1 only. */
-        var rec = { v: sum.record === 3 ? 3 : sum.coding === 'unreadable' ? 2 : 1, enabled: true, target: t.target, ino: st1.ino, size: st1.size, mtime: st1.mtime.getTime(), sha256: sum.sha256,
+        /* v 4 (sum.record 4, an aapd plan with an aa-size line or a carplay
+         * plan with a cp-size line) and v 3 (sum.record 3, every other aapd
+         * plan): a plan only this release's
+         * library (v 3: the releases' since 0.14.20) applies whole, which no
+         * earlier release reads. v 2: a plan made while the coding could
+         * not be read, which releases before 0.14.19 must not arm: their
+         * readRecord reads v 1 only. */
+        var rec = { v: sum.record === 4 || sum.record === 3 ? sum.record : sum.coding === 'unreadable' ? 2 : 1, enabled: true, target: t.target, ino: st1.ino, size: st1.size, mtime: st1.mtime.getTime(), sha256: sum.sha256,
             build: sum.build, version: sum.version, planSha256: sum.planSha256, edits: sum.edits, writes: sum.writes, args: args,
             inputs: inputs, copies: copies, proven: proven, trial: onTrial, at: new Date().toISOString() };
         if (sum.rev) rec.rev = sum.rev;
@@ -325,7 +340,7 @@ function remove(name) {
     var p = paths(name);
     /* A copy in /run stays: the running program may read it again until it
      * ends, and /run is empty at the next head-unit start. */
-    [p.record, p.plan, p.record + '.tmp', p.armError, p.env, p.runPlan, p.result].concat(p.copies.map(function (c) { return c.state; })).forEach(function (f) {
+    [p.record, p.plan, p.record + '.tmp', p.armError, p.env, p.runPlan, p.result].concat(p.session ? [p.session] : [], p.copies.map(function (c) { return c.state; })).forEach(function (f) {
         try { fs.unlinkSync(f); } catch (e) { if (e.code !== 'ENOENT') throw e; }
     });
     try { fs.rmdirSync(RUN_DIR); } catch (e) {}
@@ -400,14 +415,19 @@ function arm(name, opts) {
         });
         if (!keepResult) {
             writeWhole(p.runPlan, fs.readFileSync(p.plan), 0o644, false);
-            try { fs.unlinkSync(p.result); } catch (e) {}
-            var fd = fs.openSync(p.result, 'wx', 0o644);
-            fs.closeSync(fd);
-            fs.chmodSync(p.result, 0o644);
-            if (process.getuid && process.getuid() === 0) fs.chownSync(p.result, ids.uid, ids.gid);
+            /* the result and aapd's session file: empty, the service's user's */
+            [p.result, p.session].forEach(function (f) {
+                if (!f) return;
+                try { fs.unlinkSync(f); } catch (e) {}
+                var fd = fs.openSync(f, 'wx', 0o644);
+                fs.closeSync(fd);
+                fs.chmodSync(f, 0o644);
+                if (process.getuid && process.getuid() === 0) fs.chownSync(f, ids.uid, ids.gid);
+            });
         }
         writeWhole(p.env, 'LD_PRELOAD=' + (pre ? pre + ' ' : '') + LIB + '\nWOC_PATCH_PLAN=' + p.runPlan + '\nWOC_PATCH_RESULT=' + p.result +
-            '\nWOC_PATCH_ID=' + patchId(rec) + '\nWOC_GUIDANCE_SOCKET=' + GUIDANCE_SOCKET + '\nWOC_GUIDANCE_HOOK=' + t.hook + '\n', 0o644, false);
+            '\nWOC_PATCH_ID=' + patchId(rec) + '\nWOC_GUIDANCE_SOCKET=' + GUIDANCE_SOCKET + '\nWOC_GUIDANCE_HOOK=' + t.hook + '\n' +
+            (p.session ? 'WOC_AA_SESSION=' + p.session + '\n' : ''), 0o644, false);
         try { fs.unlinkSync(p.armError); } catch (e) {}
         return { armed: true };
     } catch (e) {
@@ -453,10 +473,13 @@ function result(name) {
     return r && r.v === 1 ? r : null;
 }
 
-/* A plan's edits ([{name, va, stock, patched}]), redirects ([[from, to]])
- * and build-id, or { err }. */
+/* A plan's edits ([{name, va, stock, patched}]), redirects ([[from, to]]),
+ * aa-size line ({file, build, setup, bye, impl, pool, state, idle, active,
+ * reason}, null without one), cp-size line ({file, build, info, connect,
+ * bye, busy, tail, reconf, get, set (each { va, bytes }), d, carplay,
+ * collector, possible}, null without one) and build-id, or { err }. */
 function parsePlan(text) {
-    var lines = text.split('\n'), edits = [], redirects = [], id = null, ended = false;
+    var lines = text.split('\n'), edits = [], redirects = [], aaSize = null, cpSize = null, id = null, ended = false;
     if (lines.pop() !== '' || lines[0] !== 'wocplan 1') return { err: 'not a version 1 plan' };
     for (var i = 1; i < lines.length; i++) {
         var f = lines[i].split(' ');
@@ -464,10 +487,18 @@ function parsePlan(text) {
         if (f[0] === 'build-id' && f.length === 2) id = f[1];
         else if (f[0] === 'edit' && f.length === 5) edits.push({ name: f[1], va: parseInt(f[2], 16), stock: Buffer.from(f[3], 'hex'), patched: Buffer.from(f[4], 'hex') });
         else if (f[0] === 'redirect' && f.length === 3 && f[1][0] === '/' && f[2][0] === '/') redirects.push([f[1], f[2]]);
-        else if (f[0] === 'end' && f.length === 2 && Number(f[1]) === edits.length) ended = true;
+        else if (f[0] === 'aa-size' && f.length === 11 && !aaSize && f[1][0] === '/' && /^[0-9a-f]+$/.test(f[2]))
+            aaSize = { file: f[1], build: f[2], setup: Number(f[3]), bye: Number(f[4]), impl: parseInt(f[5], 16), pool: parseInt(f[6], 16),
+                       state: parseInt(f[7], 16), idle: Number(f[8]), active: Number(f[9]), reason: Number(f[10]) };
+        else if (f[0] === 'cp-size' && f.length === 19 && !cpSize && f[1][0] === '/' && /^[0-9a-f]+$/.test(f[2])) {
+            var code = function (k) { return { va: parseInt(f[k], 16), bytes: f[k + 1] }; };
+            cpSize = { file: f[1], build: f[2], info: Number(f[3]), connect: Number(f[4]), bye: Number(f[5]), busy: parseInt(f[6], 16), tail: code(7),
+                       reconf: code(9), get: code(11), set: code(13), d: parseInt(f[15], 16), carplay: parseInt(f[16], 16), collector: parseInt(f[17], 16),
+                       possible: parseInt(f[18], 16) };
+        } else if (f[0] === 'end' && f.length === 2 && Number(f[1]) === edits.length) ended = true;
         else return { err: 'bad line ' + (i + 1) };
     }
-    return ended && id && edits.length ? { id: id, edits: edits, redirects: redirects } : { err: 'cut short' };
+    return ended && id && edits.length ? { id: id, edits: edits, redirects: redirects, aaSize: aaSize, cpSize: cpSize } : { err: 'cut short' };
 }
 
 /* Parses `systemctl show` properties for one unit into run identity and state. */

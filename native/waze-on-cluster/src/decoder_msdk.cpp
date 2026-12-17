@@ -249,6 +249,7 @@ struct Decoder::State {
 
     NalReader nal;
     const SpsSink *sps_sink = nullptr;
+    const CropAsk *crop_ask = nullptr;
     std::string error;               /* first hard error of the current call */
     bool reorder = false;            /* the stream has B slices: output in display order */
     bool display_order = false;      /* the order the last sequence started in */
@@ -450,6 +451,13 @@ void Decoder::State::access_unit(const AccessUnit &au, const FrameSink &cb)
 {
     if (au.sps && sps_sink && *sps_sink)
         each_sps(au, *sps_sink);
+    /* The sequence's crop, at its SPS only (Decoder::on_sequence). */
+    bool new_crop = false;
+    if (au.sps && crop_ask && *crop_ask) {
+        const SourceCrop c = (*crop_ask)();
+        new_crop = c != crop;
+        crop = c;
+    }
     /* Once a B slice shows that pictures are reordered, the decoder restarts
      * in display order at the next SPS. Until then B frames come out in
      * decoding order. */
@@ -461,11 +469,26 @@ void Decoder::State::access_unit(const AccessUnit &au, const FrameSink &cb)
         stop(true);
     }
     /* A compatible SPS keeps the sequence going at its own size. */
-    if (running && au.sps && crop.enabled()) {
+    if (running && au.sps && (crop.enabled() || new_crop)) {
         mfxVideoParam par;
         const bool read = read_header(au, &par) >= MFX_ERR_NONE;
         seq_w = read ? par.mfx.FrameInfo.CropW : 0;
         seq_h = read ? par.mfx.FrameInfo.CropH : 0;
+        /* A new crop that moves or resizes the sequence's VPP input rect:
+         * the decoder restarts at this access unit, set up for it, as for a
+         * sequence of another rect (below); its size unknown, too. */
+        if (new_crop) {
+            mfxFrameInfo &r = par.mfx.FrameInfo;
+            const mfxFrameInfo &set = vpp.vpp.In;
+            if (read)
+                crop_picture(crop, &r.CropX, &r.CropY, &r.CropW, &r.CropH);
+            if (!read || r.CropX != set.CropX || r.CropY != set.CropY || r.CropW != set.CropW || r.CropH != set.CropH) {
+                log_info("decoder: sequence %ux%u takes the crop %s: restarting at its SPS", seq_w, seq_h,
+                         crop.enabled() ? crop_text(crop).c_str() : "none");
+                decode(nullptr, cb);
+                stop(true);
+            }
+        }
     }
 
     for (int attempt = 0; attempt < 2; attempt++) {
@@ -986,6 +1009,7 @@ bool Decoder::init(const char *dev, uint32_t out_w, uint32_t out_h, unsigned lev
     s->crop = crop;
     s->part_wanted = part_;
     s->sps_sink = &sps_sink_;
+    s->crop_ask = &crop_ask_;
 
     s->fd = open(dev, O_RDWR | O_CLOEXEC);
     if (s->fd < 0) {

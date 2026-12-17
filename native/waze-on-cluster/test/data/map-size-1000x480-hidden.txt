@@ -1,0 +1,14 @@
+wocsize 1
+seq 8
+owner nav.app
+size 1000 480
+cp_mm 127 61
+cp_safe 7 368 491 72
+aa_res 2
+aa_stream 1280 720
+aa_dpi 300 300
+aa_margins 0 0 0 0
+aa_wmhm 0 0
+aa_insets 336 0 352 51
+aa_crop 1280 720 94 196 1092 524
+end 8

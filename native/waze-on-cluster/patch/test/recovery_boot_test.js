@@ -88,10 +88,11 @@ function world(impl) {
     w.state = (name, fields) => fs.writeFileSync(stateOf(name), JSON.stringify(Object.assign({ fails: 0, unknown: 0, arm: null, prev: null, starts: null, ended: null, log: [] }, fields)) + '\n');
     /* an armed boot's record: the previous boot's unless boot is given */
     w.arm = (fields) => Object.assign({ boot: PREV, at: Date.now() - 600e3, patch: 'proven', crashes: 0, ran: false, confirmed: false, clean: false, crashKey: null, own: false, inmem: true }, fields);
-    /* the patch in memory as patchd leaves it (fields over a proven one) */
-    w.inmem = (name, fields) => {
-        const target = name === 'aapd' ? w.aapd : w.carplay, st = fs.statSync(target), planSha = sha(Buffer.from(PLAN));
-        fs.writeFileSync(p('var', 'inmem-' + name + '.plan'), PLAN);
+    /* the patch in memory as patchd leaves it (fields over a proven one; its
+     * plan PLAN unless another is given) */
+    w.inmem = (name, fields, plan) => {
+        const text = plan || PLAN, target = name === 'aapd' ? w.aapd : w.carplay, st = fs.statSync(target), planSha = sha(Buffer.from(text));
+        fs.writeFileSync(p('var', 'inmem-' + name + '.plan'), text);
         const rec = { v: name === 'aapd' ? 3 : 1, enabled: true, target, ino: st.ino, size: st.size, mtime: st.mtime.getTime(), sha256: sha(fs.readFileSync(target)), build: '00112233',
             planSha256: planSha, edits: ['variant'], args: ['--panel', 'high'], inputs: [], copies: {}, proven: true, coding: 7, future: { kept: [1, 'two'] }, at: '2026-01-01T00:00:00.000Z' };
         if (name === 'aapd') {
@@ -177,6 +178,22 @@ test('a proven patch in memory: this boot recorded and its start armed', 'native
 test('aapd\'s patch in memory: armed with its copy of aapd.conf', 'native', (w) => {
     w.inmem('aapd', { proven: false, trial: true });
     w.run('aapd');
+});
+
+test('aapd\'s plan with an aa-size line (record v 4): armed as any other, with its session file', 'native', (w) => {
+    const plan = PLAN.replace('end 1\n', 'aa-size /run/woc-preload/map-size 523deb44 5 15 88 310 3d0 1 4 1\nend 1\n');
+    w.inmem('aapd', { v: 4, proven: false, trial: true }, plan);
+    w.run('aapd');
+    const ses = w.p('run', 'woc-preload', 'aapd.session'), st = fs.statSync(ses);
+    assert(fs.readFileSync(w.p('run', 'woc-preload', 'aapd.plan'), 'utf8') === plan, w.out);
+    assert(st.size === 0 && (st.mode & 0o7777) === 0o644, 'the session file empty, 0644');
+    assert(fs.readFileSync(w.p('run', 'woc-preload', 'aapd.env'), 'utf8').split('\n').indexOf('WOC_AA_SESSION=' + ses) > 0, 'the env names it');
+});
+
+test('carplay: no session file', 'native', (w) => {
+    w.inmem('carplay');
+    w.run('carplay');
+    assert(!fs.existsSync(w.p('run', 'woc-preload', 'carplay.session')) && !/WOC_AA_SESSION/.test(fs.readFileSync(w.p('run', 'woc-preload', 'carplay.env'), 'utf8')));
 });
 
 test('armed already this boot: nothing counted, nothing written again', 'native', (w) => {

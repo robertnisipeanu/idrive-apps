@@ -1,0 +1,14 @@
+wocsize 1
+seq 12
+owner robertn_fullview
+size 1632 720
+cp_mm 207 92
+cp_safe 12 552 801 108
+aa_res 3
+aa_stream 1920 1080
+aa_dpi 180 180
+aa_margins 0 0 0 234
+aa_wmhm 0 234
+aa_insets 504 127 527 70
+aa_crop 1920 1080 0 0 1920 846
+end 12

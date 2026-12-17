@@ -40,7 +40,8 @@ RuntimeDirectoryMode=0755
 ExecStartPre=-+/bin/sh -c 'mkdir -p /var/opt/waze-on-cluster/log /var/opt/waze-on-cluster/state && chown hmi_5000:hmi_5000 /var/opt/waze-on-cluster/log /var/opt/waze-on-cluster/state'
 # With Android Auto's turn card hidden, patchd writes the crop that goes
 # with its geometry here, a line WOC_SRC_CROP=-s src_crop=<crop>, which
-# overrides the conf's. Read at each start.
+# overrides the conf's. Read at each start; while patchd's map size file
+# is there (map_size_file), each stream takes its crop from that instead.
 EnvironmentFile=-/var/opt/waze-on-cluster/aa-crop.env
 ExecStart=/var/opt/waze-on-cluster/current/waze-on-cluster -c /var/opt/waze-on-cluster/current/waze-on-cluster.conf $WOC_SRC_CROP
 # The head unit's slice for its standard services, where carplay and the
