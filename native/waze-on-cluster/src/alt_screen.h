@@ -54,6 +54,36 @@ private:
     int64_t ended_ms_ = -1;   /* when the last connection ended */
 };
 
+/* A native alternate display can stay connected while BMW has stopped
+ * the map. A connection alone must never bring back an old HUD picture.
+ * CLOCK_BOOTTIME includes suspension, CLOCK_MONOTONIC does not. */
+class NativeSession {
+public:
+    bool resumed(int64_t before, int64_t boot, int64_t after)
+    {
+        /* A delayed sample can look like time spent suspended. */
+        if (after - before > 100) return false;
+        const int64_t offset = boot - after;
+        const bool slept = offset_ >= 0 && offset > offset_ + 500;
+        offset_ = offset;
+        if (slept) ended_ = after;
+        return slept;
+    }
+
+    bool live(AltScreen::State alt, int64_t frame, int64_t now, int stall)
+    {
+        if (connected_ && alt == AltScreen::Absent) ended_ = now;
+        connected_ = alt == AltScreen::Connected;
+        /* A stationary map may send just one frame every ten seconds. */
+        const int timeout = connected_ && stall < 15000 ? 15000 : stall;
+        return frame > ended_ && now - frame <= timeout;
+    }
+
+private:
+    int64_t offset_ = -1, ended_ = -1;
+    bool connected_ = false;
+};
+
 }  // namespace woc
 
 #endif

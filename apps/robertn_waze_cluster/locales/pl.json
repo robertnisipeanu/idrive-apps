@@ -160,6 +160,7 @@
     "Check the CarPlay status above. These map settings need a supported patch.": "Te ustawienia wymagają zgodnej poprawki CarPlay. Sprawdź stan CarPlay powyżej.",
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "Zaktualizuj Renderer zestawu wskaźników w aplikacji Store. Mapa na zegarach jest nadal dostępna.",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "W sekcji Android Auto wybierz Zastosuj poprawkę, aby ustawić powiększenie i kartę manewru.",
-    "These settings need a compatible Android Auto patch. Check the status above.": "Te ustawienia wymagają zgodnej poprawki Android Auto. Sprawdź stan powyżej."
+    "These settings need a compatible Android Auto patch. Check the status above.": "Te ustawienia wymagają zgodnej poprawki Android Auto. Sprawdź stan powyżej.",
+    "Shown by the cluster": "Wyświetla zestaw wskaźników"
   }
 }

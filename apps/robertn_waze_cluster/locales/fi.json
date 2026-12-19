@@ -160,6 +160,7 @@
     "Check the CarPlay status above. These map settings need a supported patch.": "Nämä asetukset vaativat yhteensopivan CarPlay-korjauksen. Tarkista CarPlayn tila yllä.",
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "Päivitä Mittariston piirtäjä Store-sovelluksessa. Voit yhä käyttää mittariston karttaa.",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "Valitse ensin Android Auto -kohdasta Asenna korjaus. Säädä sitten zoomausta ja käännöskorttia.",
-    "These settings need a compatible Android Auto patch. Check the status above.": "Asetukset vaativat yhteensopivan Android Auto -korjauksen. Tarkista tila yllä."
+    "These settings need a compatible Android Auto patch. Check the status above.": "Asetukset vaativat yhteensopivan Android Auto -korjauksen. Tarkista tila yllä.",
+    "Shown by the cluster": "Mittaristo näyttää"
   }
 }

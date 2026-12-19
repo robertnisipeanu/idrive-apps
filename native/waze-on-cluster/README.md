@@ -2,7 +2,7 @@
 
 The part of [Maps on cluster](../../apps/robertn_waze_cluster) that runs in
 the background: it puts the CarPlay or Android Auto map on the instrument
-cluster of a BMW with iDrive 7.
+cluster of a BMW with iDrive 7 or iDrive 8.
 
 You don't install or use it on its own. The Store installs it with the
 **Maps on cluster** app, and you control it from that app. Settings, what to
@@ -16,6 +16,17 @@ or Android Auto's (Google Maps), on the instrument cluster of a BMW with an
 iDrive 7 head unit (MGU). It runs as root tools on the head unit and is
 driven from the HMI by the companion app
 [robertn_waze_cluster](../../apps/robertn_waze_cluster).
+
+On iDrive 8 (MGU21) **BMW controls the cluster**. With the verified
+CarPlay 23.12.3 build, coding 9 (IC high) and 10 (IC mid) already offer a
+cluster display. On coding 7, that build classifies the display as OTHER.
+The experimental in-memory change lets CarPlay offer the high display.
+It cannot provide a missing decoder, map slot or request from the
+cluster. No enabling change is available for other builds, unreadable
+coding or other variants. See [the firmware evidence](patch/PATCH.md#carplayconf-carplay-23123).
+Android Auto stays stock on iDrive 8.
+
+The display patches, layout selection and turn cards below apply to iDrive 7.
 
 Both send the cluster map only as H.264 video, with no map data, so this is
 a video pipeline:
@@ -288,6 +299,26 @@ HUD map steps aside while BMW's HUD lists and pop-ups show (never for route guid
 unless **Keep HUD map over BMW's pop-ups** is ticked. **Own settings for
 this driver** gives the driver profile in use its own copy of these
 settings.
+
+**The HUD on iDrive 8.** The service joins AVB stream 15 automatically
+and retries if the bus is unavailable. It rejoins after suspend. Joining
+mid-stream can leave the HUD waiting for a keyframe until the next
+stream start. Without a detectable alternate-screen connection the
+six-second fallback can also time out between sparse map updates. BMW
+starts, resizes and stops the stream. The receiver neither claims the
+cluster layer nor forces a phone app or a route. A fresh decoded frame
+is required even with a connected alternate screen. The app shows
+**Waiting for the phone** without a stream. **Shown by the cluster**
+means BMW is responsible for a live stream, without confirming visible pixels.
+
+**Cluster and HUD** mirrors the stream on the HUD at 612×352. The high
+display crop covers the standard, M road and sport safe areas (1376×790
+at 48,58 in 1920×900). It stays fixed through Check Control layout
+changes, so the map may be off centre. The mid display uses 800×460 at
+560,150 in 1920×720. Other sizes and Android Auto guidance are excluded.
+**Size** defaults to 85% of the HUD width. **Position** moves the map.
+BMW retains control of the turn box and pop-ups. Check their visibility
+and the actual HUD framing in the car before relying on this feature.
 
 **BMW's own route.** While BMW's navigation guides a route of its own, the
 map is off on the cluster and the HUD, so they show BMW's map and route,

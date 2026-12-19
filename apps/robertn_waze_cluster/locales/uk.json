@@ -160,6 +160,7 @@
     "Check the CarPlay status above. These map settings need a supported patch.": "Для цих налаштувань потрібен сумісний патч CarPlay. Перевірте стан CarPlay вище.",
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "Оновіть «Рендерер панелі приладів» у Store. Карта на панелі й далі доступна.",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "Виберіть «Застосувати патч» у розділі Android Auto, щоб налаштувати масштаб і картку маневру.",
-    "These settings need a compatible Android Auto patch. Check the status above.": "Для цих налаштувань потрібен сумісний патч Android Auto. Перевірте стан вище."
+    "These settings need a compatible Android Auto patch. Check the status above.": "Для цих налаштувань потрібен сумісний патч Android Auto. Перевірте стан вище.",
+    "Shown by the cluster": "Показує панель приладів"
   }
 }

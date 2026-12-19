@@ -228,6 +228,7 @@ public:
      * once a second: at boot the AVB bridge can come up after this service,
      * and the stream's keyframes are only at its start. Main thread. */
     void retry_sources(int64_t now_ms);
+    void rejoin_avb();
 
     /* The sources' states, the depacketiser and decoder, and what the 2nd
      * stream looks like on the wire, for the diagnostics. */

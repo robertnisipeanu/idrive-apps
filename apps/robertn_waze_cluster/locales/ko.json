@@ -160,6 +160,7 @@
     "Check the CarPlay status above. These map settings need a supported patch.": "호환되는 CarPlay 패치가 필요합니다. 위에서 CarPlay 상태를 확인하세요.",
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "Store에서 계기판 렌더러를 업데이트하세요. 계기판 지도는 계속 사용할 수 있습니다.",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "Android Auto에서 ‘패치 적용’을 선택하면 줌과 회전 카드를 설정할 수 있습니다.",
-    "These settings need a compatible Android Auto patch. Check the status above.": "호환되는 Android Auto 패치가 필요합니다. 위에서 상태를 확인하세요."
+    "These settings need a compatible Android Auto patch. Check the status above.": "호환되는 Android Auto 패치가 필요합니다. 위에서 상태를 확인하세요.",
+    "Shown by the cluster": "계기판에서 표시"
   }
 }

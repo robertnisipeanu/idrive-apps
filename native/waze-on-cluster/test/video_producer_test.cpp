@@ -38,12 +38,12 @@
 #include "fake_msdk.h"
 #include "video_producer.h"
 
-/* The IAS AVB bridge, which the unit's library provides: never joined here
- * (avb_stream empty). */
+static int joins, leaves;
+static bool bus_up;
 extern "C" {
-void *ias_avbbridge_create_receiver(const char *, const char *) { return nullptr; }
-int ias_avbbridge_register_H264_cb(void *, void (*)(void *, const void *, void *), void *) { return -1; }
-void ias_avbbridge_destroy_receiver(void *) {}
+void *ias_avbbridge_create_receiver(const char *, const char *) { ++joins; return bus_up ? &joins : nullptr; }
+int ias_avbbridge_register_H264_cb(void *, void (*)(void *, const void *, void *), void *) { return 0; }
+void ias_avbbridge_destroy_receiver(void *) { ++leaves; }
 }
 
 using fake_msdk::access_unit;
@@ -456,6 +456,20 @@ static void two_projections()
 
 int main()
 {
+    {
+        VideoConfig c = config(0);
+        c.avb_stream = "media_transport.avb_streaming.15";
+        bus_up = true;
+        VideoProducer p(c);
+        bus_up = false;
+        p.rejoin_avb();
+        ok("wake drops the old receiver even when the bus is down", joins == 2 && leaves == 1);
+        bus_up = true;
+        p.retry_sources(now_ms());
+        p.retry_sources(now_ms() + 2000);
+        ok("the receiver rejoins once the bus returns", joins == 3 && leaves == 1);
+    }
+    ok("only the two successful joins need cleanup", leaves == 2);
     off();
     parts();
     over_udp();

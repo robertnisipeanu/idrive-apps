@@ -4523,8 +4523,10 @@ __attribute__((constructor)) static void wocpatch_init(void) {
                 if (strcmp(s->plan.redirects[i].from, "/etc/aapd.conf") == 0) __atomic_store_n(&rcvbuf_armed, 1, __ATOMIC_RELEASE);
             report(s, 1);
             applied = 1;
-            guidance_init();
-            if (dlsym(RTLD_NEXT, "CinemoCreateCarPlay")) {
+            /* The variant-only plan leaves BMW in charge of the entire session. */
+            const int native_cluster = s->plan.n == 1 && !strcmp(s->plan.edits[0].name, "variant");
+            if (!native_cluster) guidance_init();
+            if (!native_cluster && dlsym(RTLD_NEXT, "CinemoCreateCarPlay")) {
                 cp_resolve();
                 kf_init();
                 if (s->plan.has_layouts) lay_init(&s->plan.layouts);

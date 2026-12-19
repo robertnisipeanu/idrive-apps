@@ -124,6 +124,15 @@ void VideoProducer::open_fifo()
     fifo_status_ = line;
 }
 
+/* The media bus may have been recreated while the head unit slept. */
+void VideoProducer::rejoin_avb()
+{
+    if (!avb_up_) return;
+    avb_source_.stop();
+    avb_up_ = false;
+    join_avb();
+}
+
 void VideoProducer::retry_sources(int64_t now_ms)
 {
     if (now_ms < source_retry_ms_)

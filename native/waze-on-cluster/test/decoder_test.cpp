@@ -115,13 +115,14 @@ struct Run {
     uint32_t ow = 1088, oh = 480;    /* the size every frame comes at */
     OutputPart part;                 /* and the part it is (set_part) */
 
-    explicit Run(const char *crop, unsigned level_bits = 0, bool gpu_copy = false)
+    explicit Run(const char *crop, unsigned level_bits = 0, bool gpu_copy = false, uint32_t w = 1088, uint32_t h = 480)
+        : ow(w), oh(h)
     {
         calls.clear();
         SourceCrop c;
         parse_source_crop(crop, &c);
         std::string err;
-        if (!dec.init("/dev/null", 1088, 480, level_bits, gpu_copy, &err, c))
+        if (!dec.init("/dev/null", w, h, level_bits, gpu_copy, &err, c))
             fprintf(stderr, "init: %s\n", err.c_str());
     }
     Decoder::FrameSink sink()
@@ -163,6 +164,8 @@ struct Run {
 };
 
 const char *const kAndroidAutoCrop = "1280x720:0,0,1280,564";
+/* iDrive 8: the HUD's part of the cluster display (id8_hud.h) */
+const char *const kId8Crop = "1920x900:48,58,1376,790";
 
 }  // namespace
 
@@ -248,6 +251,19 @@ int main()
         /* The compatible SPS's picture is waited for once, to find it needs
          * another rect; Android Auto's six are waited for. */
         expect(count("decode-sync") == 7, "the waits: android auto's pictures and the change");
+    }
+    {
+        /* iDrive 8: the cluster display's 1920x900 stream cropped to the
+         * HUD's part, then the mid display's layout, then high again. */
+        Run r(kId8Crop, 0, false, 612, 352);
+        r.dec.set_layout(LayoutCrop{SourceCrop{1920, 720, 560, 150, 800, 460}, 612, 352, {}});
+        r.sequence("1920x900", 3, 10);
+        r.sequence("1920x720", 2, 20);
+        r.sequence("1920x900", 2, 30);
+        expect(r.pictures == std::vector<uint8_t>({10, 11, 12, 20, 21, 30, 31}), "iDrive 8: every picture of each size");
+        expect(count("vpp 48,58,1376,790") == 5 && count("vpp 560,150,800,460") == 2, "iDrive 8: high and mid crops");
+        expect(count("init 1920x900") == 1 && count("init 1920x720") == 0, "iDrive 8: both layouts fit the high display surfaces");
+        expect(count("vpp-reset 48,58,1376,790 612x352") == 1 && count("vpp-reset 560,150,800,460 612x352") == 1, "iDrive 8: VPP set up for each rect");
     }
     {
         /* A compatible SPS that makes a sequence croppable: a larger stream,

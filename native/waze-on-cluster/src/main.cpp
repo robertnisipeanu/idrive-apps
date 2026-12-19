@@ -18,7 +18,10 @@
  * (patch/carplay_patch.js --sink/--capture), after the patch advertises the 2nd
  * display and makes CarPlay self-start the stream (PATCH.md Edits 1 and 3). It
  * receives on the media bus (avb_stream, the AVB capture mode), a local UDP
- * socket (udp_port) and the FIFO. README.md. */
+ * socket (udp_port) and the FIFO. README.md.
+ *
+ * On iDrive 8 the cluster draws CarPlay's map itself; the service shows the
+ * map on the HUD alone, from the same stream (id8_hud.h). */
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
@@ -46,6 +49,7 @@
 #include "guidance_link.h"
 #include "turn_card_setting.h"
 #include "head_unit.h"
+#include "id8_hud.h"
 #include "keyframe_ask.h"
 #include "keys.h"
 #include "layout_state.h"
@@ -90,9 +94,10 @@ std::string status_line(const FeedStatus &s, const TurnCardSetting &card, const 
            ",\"cluster\":" + (s.cluster ? "1" : "0") +
            ",\"hud\":" + (s.hud ? "1" : "0") + ",\"hud_state\":" + json_escape(s.hud_state) +
            ",\"hud_width_pct\":" + std::to_string(s.hud_width_pct) +
+           (s.hud_standard_pct ? ",\"hud_standard_pct\":" + std::to_string(s.hud_standard_pct) : std::string()) +
            ",\"hud_x\":" + std::to_string(s.hud_offset_x) + ",\"hud_y\":" + std::to_string(s.hud_offset_y) +
            ",\"hud_keep_shown\":" + (s.hud_keep_shown ? "1" : "0") +
-           ",\"turn_card\":" + json_escape(card.name()) +
+           (s.state == "native" ? std::string() : ",\"turn_card\":" + json_escape(card.name())) +
            (card.offers_phone() ? (card.phone() ? ",\"carplay_card\":1" : ",\"carplay_card\":0") : "") +
            /* only while a cluster setting keeps the card's manoeuvres away */
            (*turn_card_blocked ? ",\"turn_card_blocked\":" + json_escape(turn_card_blocked) : std::string()) +
@@ -104,7 +109,7 @@ std::string status_line(const FeedStatus &s, const TurnCardSetting &card, const 
 
 class Server : public Control::Handler {
 public:
-    Server(MapFeeds *feeds, GuideSetting *guide, TurnCardSetting *card) : feeds_(feeds), guide_(guide), card_(card) {}
+    Server(MapFeeds *feeds, GuideSetting *guide, TurnCardSetting *card, bool id8) : feeds_(feeds), guide_(guide), id8_(id8), card_(card) {}
     void set_control(Control *c) { control_ = c; }
     /* The layout a test asks for (the layout command; empty: none). */
     const std::string &test_layout() const { return test_layout_; }
@@ -119,6 +124,7 @@ public:
         auto pct = msg.find("hud_width_pct");
         auto hx = msg.find("hud_x"), hy = msg.find("hud_y"), on = msg.find("on");
         auto keep = msg.find("hud_keep_shown");
+        if (id8_ && cmd != "hud" && cmd != "cluster") return;
         if (cmd == "guide" && hide != msg.end() && guide_->set(hide->second)) {
             log_info("guide: BMW's turn box %s while the map shows", guide_->hide() ? "hidden" : "shown");
             feeds_->set_guide_hold(guide_->hide());
@@ -149,7 +155,10 @@ public:
             test_layout_ = msg.count("id") ? msg.at("id") : std::string();
             log_info("layouts: a test asks for %s", test_layout_.empty() ? "nothing" : test_layout_.c_str());
         } else if (cmd == "cluster" && on != msg.end() && (on->second == "0" || on->second == "1")) {
-            feeds_->set_cluster(on->second == "1");
+            if (!id8_)
+                feeds_->set_cluster(on->second == "1");
+            else if (on->second == "0")
+                log_warn("cluster: iDrive 8's cluster draws the map itself; it stays on");
         } else if (cmd == "hud" && (on != msg.end() || pct != msg.end() || hx != msg.end() || hy != msg.end() ||
                                     keep != msg.end())) {
             if (on != msg.end()) {
@@ -179,7 +188,7 @@ public:
                 }
             }
             /* and whether it stays shown over BMW's pop-ups */
-            if (keep != msg.end()) {
+            if (!id8_ && keep != msg.end()) {
                 if (keep->second == "0" || keep->second == "1")
                     feeds_->set_hud_keep_shown(keep->second == "1");
                 else
@@ -244,6 +253,7 @@ private:
 
     MapFeeds *feeds_;
     GuideSetting *guide_;
+    bool id8_;
     TurnCardSetting *card_;
     CardChoice choice_;
     Control *control_ = nullptr;
@@ -267,12 +277,13 @@ int64_t monotonic_ms_of(int64_t mtime_ns)
  * aapd runs as), each one's select request, and what the decoder serves. */
 class Layouts {
 public:
-    Layouts(uint32_t map_w, uint32_t map_h, const std::string &group, const SourceCrop &src_crop)
+    Layouts(uint32_t map_w, uint32_t map_h, const std::string &group, const SourceCrop &src_crop, bool id8)
         : p_{Projection("layouts", "carplay", kSessionFile, kLayoutRequest, map_w, map_h),
              Projection("aa layouts", "aapd", kAaSessionFile, kAaRequest, map_w, map_h)},
           src_crop_(src_crop)
     {
         std::string err;
+        if (id8) return;
         if (!make_layout_dir(kLayoutDir, group, &err))
             log_warn("layouts: %s", err.c_str());
         fd_ = bind_view_socket(kViewSocket, group, &err);
@@ -457,16 +468,24 @@ int serve(Config cfg)
     vc.udp_port = (uint16_t)cfg.num("udp_port");
     vc.avb_stream = cfg.str("avb_stream");
     vc.drm_device = cfg.str("drm_device");
-    if (!cfg.size("tex_size", &vc.tex_width, &vc.tex_height)) {
-        log_error("tex_size must be WxH");
+    /* iDrive 8: the HUD's part of the cluster display's picture (id8_hud.h) */
+    const bool id8 = head_unit_generation() == 8;
+    const std::string tex_key = id8 ? "id8_tex_size" : "tex_size", crop_key = id8 ? "id8_src_crop" : "src_crop";
+    if (!cfg.size(tex_key.c_str(), &vc.tex_width, &vc.tex_height)) {
+        log_error("%s must be WxH", tex_key.c_str());
         return 1;
     }
     if (const char *e = texture_size_error(vc.tex_width, vc.tex_height)) {
-        log_error("tex_size %ux%u: %s", vc.tex_width, vc.tex_height, e);
+        log_error("%s %ux%u: %s", tex_key.c_str(), vc.tex_width, vc.tex_height, e);
         return 1;
     }
-    if (const char *why = parse_source_crop(cfg.str("src_crop"), &vc.src_crop))
-        log_warn("src_crop = %s is ignored: %s; the whole picture is the map", cfg.str("src_crop").c_str(), why);
+    if (const char *why = parse_source_crop(cfg.str(crop_key.c_str()), &vc.src_crop))
+        log_warn("%s = %s is ignored: %s; the whole picture is the map", crop_key.c_str(), cfg.str(crop_key.c_str()).c_str(),
+                 why);
+    if (id8)
+        log_info("iDrive 8: the cluster draws CarPlay's map itself; the HUD map from %s, its %s scaled to %ux%u",
+                 vc.avb_stream.c_str(), cfg.str(crop_key.c_str()).empty() ? "whole picture" : cfg.str(crop_key.c_str()).c_str(),
+                 vc.tex_width, vc.tex_height);
     struct Range { const char *key; long lo, hi; } ranges[] = {
         {"dirty_threshold", 0, 64}, {"dirty_settle_ms", 0, 3600000}, {"tex_level_bits", 0, 3},
         {"target_fps", 0, 60},      {"picture_fps", 0, 60},          {"pan_blocks", 0, 1},
@@ -524,7 +543,7 @@ int serve(Config cfg)
     }
     fc.hud_offset_x = (int)cfg.num("hud_offset_x");
     fc.hud_offset_y = (int)cfg.num("hud_offset_y");
-    fc.hud_keep_shown = cfg.num("hud_keep_shown") != 0;
+    fc.hud_keep_shown = !id8 && cfg.num("hud_keep_shown") != 0;
     fc.scale_down = cfg.num("hud_scale_down") != 0;
     fc.hud_round_corners = cfg.num("hud_round_corners") != 0;
     fc.hud_black_background = cfg.num("hud_black_background") != 0;
@@ -556,14 +575,24 @@ int serve(Config cfg)
     if (sig_fd < 0) { log_error("signalfd: %s", strerror(errno)); return 1; }
 
     GuideSetting guide(cfg.str("hide_bmw_guidance"), cfg.str("state_file"));
-    fc.guide_hold = guide.hide();
+    fc.guide_hold = !id8 && guide.hide();
+    if (id8) {
+        vc.fifo_path.clear();
+        vc.udp_port = 0;
+    }
 
     std::string err;
     VideoProducer producer(vc);
-    MapFeeds feed(fc, cfg.num("cluster") == 1, cfg.num("hud") == 1, (unsigned)cfg.num("hud_fps"));
+    if (id8) {
+        LayoutServe mid;
+        mid.id = "ic_box_mid";
+        mid.crop = mid_hud(vc.tex_width, vc.tex_height);
+        producer.set_layout(mid);
+    }
+    MapFeeds feed(fc, !id8 && cfg.num("cluster") == 1, cfg.num("hud") == 1, (unsigned)cfg.num("hud_fps"));
     TurnCardSetting card(cfg.str("turn_card"), cfg.str("turn_card_state_file"));
-    feed.set_turn_card(card.mode() != TurnCardSetting::Off, card.mode() == TurnCardSetting::Top);
-    Server server(&feed, &guide, &card);
+    if (!id8) feed.set_turn_card(card.mode() != TurnCardSetting::Off, card.mode() == TurnCardSetting::Top);
+    Server server(&feed, &guide, &card, id8);
     Control control(&server);
     server.set_control(&control);
     if (!control.listen(cfg.str("socket_path"), (unsigned)std::strtoul(cfg.str("socket_mode").c_str(), nullptr, 8),
@@ -588,12 +617,13 @@ int serve(Config cfg)
     int64_t errs_logged_ms = -60000;
     const AltScreen alt((uint16_t)cfg.num("alt_screen_port"), (uint32_t)cfg.num("alt_screen_uid"));
     StreamLiveness liveness(vc.stall_ms);
-    Layouts layouts(vc.tex_width, vc.tex_height, vc.carplay_group, vc.src_crop);
+    NativeSession native;
+    Layouts layouts(vc.tex_width, vc.tex_height, vc.carplay_group, vc.src_crop, id8);
     KeyframeAsk keyframe_ask;
     uint64_t keyframe_seq = 0;
     bool keyframe_said = false;   /* a request that could not be written, said once an episode */
     /* carplay watches the request's folder from its own start (keyframe_ask.h) */
-    if (!make_request_folder(kKeyframeRequest, &err))
+    if (!id8 && !make_request_folder(kKeyframeRequest, &err))
         log_warn("waze: keyframe requests: %s", err.c_str());
     std::string last_detail;
     std::string status;
@@ -661,7 +691,7 @@ int serve(Config cfg)
         feed.set_bmw_route(guided && guidance.bmw_route());
         /* Hosts choose their own layout. A HUD on its own keeps the map alone. */
         const bool phone = card.phone() && feed.cluster() && !feed.cluster()->hosted();
-        layouts.tick(now, server.test_layout().empty() ? feed.host_layout() : server.test_layout(), phone, &producer);
+        if (!id8) layouts.tick(now, server.test_layout().empty() ? feed.host_layout() : server.test_layout(), phone, &producer);
         uint64_t id = 0;
         bool same = false;
         OutputPart part;
@@ -685,7 +715,12 @@ int serve(Config cfg)
             alt_state = s;
             alt_read_ms = now;
         }
-        const bool live = liveness.live(alt_state, producer.last_frame_ms(), now);
+        if (id8) {
+            struct timespec boot;
+            if (clock_gettime(CLOCK_BOOTTIME, &boot) == 0 &&
+                native.resumed(now, (int64_t)boot.tv_sec * 1000 + boot.tv_nsec / 1000000, now_ms()))
+                producer.rejoin_avb();
+        }
         /* Whose map it is: the phone whose guidance the navigation shows
          * (guidingProvider: 1 CarPlay, 2 Android Auto); while none or not
          * known, Android Auto's while its stream is the 1280x720 or
@@ -698,10 +733,15 @@ int serve(Config cfg)
             map_aa = provider == 2;
         else if (producer.sequence(&seq_w, &seq_h))
             map_aa = alt_state != AltScreen::Connected && ((seq_w == 1280 && seq_h == 720) || (seq_w == 1920 && seq_h == 1080));
-        if (card.set_projection(map_aa, layouts.has_phone_layout())) {
+        if (!id8 && card.set_projection(map_aa, layouts.has_phone_layout())) {
             log_info("turn card: %s on %s", card.phone() ? "phone" : card.name(), map_aa ? "Android Auto" : "CarPlay");
             feed.set_turn_card(card.mode() != TurnCardSetting::Off, card.mode() == TurnCardSetting::Top);
         }
+        /* Stream 15 is shared. Only mirror known CarPlay cluster pictures. */
+        const bool live = id8 ? native.live(alt_state, producer.last_frame_ms(), now, vc.stall_ms) &&
+                                    provider != 2 && producer.sequence(&seq_w, &seq_h) &&
+                                    seq_w == 1920 && (seq_h == 900 || seq_h == 720)
+                              : liveness.live(alt_state, producer.last_frame_ms(), now);
         const VideoProducer::StreamState st = producer.update_live(live, now);
         producer.set_pictures(feed.wants_frames());
         feed.set_stream(live, st.frozen, st.picture);
@@ -735,9 +775,11 @@ int serve(Config cfg)
         const bool status_due = last_status_report < 0 || now - last_status_report >= 500 ||
                                 control_ev || renderer_ev || stream_changed || status_write_due;
         if (status_due) {
-            const FeedStatus fs = feed.status(producer.decode_status(), producer.stream_reason());
-            active = live || control.owner_fd() >= 0 || fs.state != "idle" ||
+            FeedStatus fs = feed.status(producer.decode_status(), producer.stream_reason());
+            /* iDrive 8's cluster feed is always off: only the HUD's counts there */
+            active = live || control.owner_fd() >= 0 || (fs.state != "idle" && !(id8 && fs.state == "off")) ||
                      (fs.hud_state != "off" && fs.hud_state != "idle");
+            if (id8) native_cluster(&fs, live);
             status = status_line(fs, card,
                                  turn_card_blocked(guided && !guidance.on_hook() && card.mode() != TurnCardSetting::Off &&
                                                        feed.card_has_map(),
@@ -778,7 +820,7 @@ int serve(Config cfg)
             std::string ask_line;
             const KeyframeAsk::Ask ask = keyframe_ask.sample(
                 now, producer.stream_lost() || producer.keyframe_stall_ms(now) >= StreamHealth::kLostMs,
-                alt_state == AltScreen::Connected, producer.last_frame_ms(), &ask_line);
+                !id8 && alt_state == AltScreen::Connected, producer.last_frame_ms(), &ask_line);
             if (!ask_line.empty())
                 log_info("%s", ask_line.c_str());
             if (!keyframe_ask.asks())
@@ -913,11 +955,13 @@ int main(int argc, char **argv)
 
     if (i == argc) {
         /* Before any source, decoder or renderer connection. The map needs
-         * the iDrive 7 renderer, which links libvsomeip3. */
+         * cluster-render's renderers, which link libvsomeip3. */
         std::string why = head_unit_refused();
         if (why.empty())
             why = head_unit_vsomeip3_refused();
-        return why.empty() ? serve(cfg) : serve_refused(cfg, why);
+        if (!why.empty())
+            return serve_refused(cfg, why);
+        return serve(cfg);
     }
     if (i + 2 == argc && !std::strcmp(argv[i], "bench-pack"))
         return bench_pack(cfg, argv[i + 1]);

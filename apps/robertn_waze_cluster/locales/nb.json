@@ -160,6 +160,7 @@
     "Check the CarPlay status above. These map settings need a supported patch.": "Disse innstillingene krever en kompatibel CarPlay-patch. Sjekk CarPlay-statusen ovenfor.",
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "Oppdater Instrumentpanel-renderer i Store. Kartet i instrumentpanelet er fortsatt tilgjengelig.",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "Velg først Bruk patch under Android Auto. Deretter kan du justere zoom og svingkort.",
-    "These settings need a compatible Android Auto patch. Check the status above.": "Disse innstillingene krever en kompatibel Android Auto-patch. Sjekk statusen ovenfor."
+    "These settings need a compatible Android Auto patch. Check the status above.": "Disse innstillingene krever en kompatibel Android Auto-patch. Sjekk statusen ovenfor.",
+    "Shown by the cluster": "Vises av instrumentpanelet"
   }
 }

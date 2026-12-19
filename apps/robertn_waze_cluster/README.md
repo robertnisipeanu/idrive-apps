@@ -1,10 +1,11 @@
 # Maps on cluster
 
 Shows your phone's navigation map on the instrument cluster of a BMW with
-iDrive 7. It can also show it on the head-up display (experimental).
+iDrive 7, or iDrive 8 with CarPlay. It can also show it on the head-up
+display (experimental).
 
 - **CarPlay:** Waze, Apple Maps, Google Maps or Yandex Maps.
-- **Android Auto:** Google Maps.
+- **Android Auto** on iDrive 7 supports Google Maps.
 
 Whether your car and its software are supported can differ for CarPlay and
 Android Auto. The app's **Status** for each tells you.
@@ -22,7 +23,28 @@ Android Auto. The app's **Status** for each tells you.
    to **Map view**.
 4. Connect your phone and start navigation.
 
-## What happens automatically
+## iDrive 8 with CarPlay
+
+Start with **Cluster**. Select the cluster's map view, connect CarPlay
+and open your map app. The phone and BMW decide when a stream is
+available. Try starting a route if the app sends no map while idle.
+The app listens automatically, including after reconnecting.
+
+- **Built in** means BMW already offers a cluster display. Leave it as is.
+- On a limited set of cars with CarPlay 23.12.3 and cluster coding 7,
+  **Patched** means the phone can be offered a display. The cluster still
+  needs to request and decode it. This is experimental.
+- **Waiting for the phone** means there is no live map stream. Select
+  **Cluster and HUD** to mirror a live map. The HUD cannot start a map
+  independently. Use **Size** and **Position** to adjust the copy.
+- If the car is unsupported or the map stays blank, save logs after
+  reconnecting. Include the phone app, route state and cluster view in
+  the report. Leave BMW's coding alone.
+
+The Android Auto, turn card, map colour and Apple Maps view controls
+below apply to iDrive 7. BMW controls these features on iDrive 8.
+
+## What happens automatically on iDrive 7
 
 - Installing the app turns the map on for CarPlay and for Android Auto,
   each where your car supports it. You don't need to press anything.
@@ -61,7 +83,10 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
 
 - **Show on:** where the map shows: **Cluster** (the default), **HUD
   (experimental)**, **Cluster and HUD (experimental)** or **Off**. The
-  change is immediate. **Off** shows BMW's own content on both.
+  change is immediate. **Off** shows BMW's own content on both. On iDrive 8
+  the cluster always shows the map itself, and Show on offers **Cluster**
+  or **Cluster and HUD (experimental)**; the HUD map shows while the
+  cluster shows CarPlay's map.
 - **Own settings for this driver:** ticked, the current driver profile
   keeps its own display choice, HUD size, position and preference for
   showing the map over BMW's pop-ups.
@@ -98,7 +123,7 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
 - **Keep HUD map over BMW's pop-ups:** unticked (the default), the map steps
   aside while BMW's pop-ups and lists show on the HUD (calls, Traffic
   Camera Information, the media source list). Ticked, it
-  stays.
+  stays. Unavailable on iDrive 8.
 - **Size** adjusts the map width from 30% to 85% of the HUD in steps of 5%.
 - **Move left**, **Move right**, **Move up** and **Move down** shift the
   map by 10 pixels per press. **Centre** resets its position and keeps
@@ -210,7 +235,21 @@ the RHMI text files, which hold the tile's name and the Logs page's title.
 `node tools/test_i18n.js` checks that every language has every word with
 the same `{n}`, and every HMI language its text file.
 
-### Settings previews
+### iDrive 8 controls
+
+[Watch the display selection and HUD controls](docs/id8-controls.mp4)
+
+The emulator recording is sped up. The Logs screenshot shows the service
+disconnected to keep the private download address out of the image.
+
+| iDrive 8 | Emulator |
+|---|---|
+| General and display selection | ![](docs/id8-main-general.png) |
+| HUD size at 75% | ![](docs/id8-main-hud.png) |
+| CarPlay and Android Auto on a cluster with built-in support | ![](docs/id8-main-carplay.png) |
+| Logs | ![](docs/id8-logs-page.png) |
+
+### iDrive 7 settings previews
 
 Each focusable setting has an entry in `src/previews.js`. Keep the choices
 in the same order as the native value list. The header and the initial
@@ -231,13 +270,14 @@ The Logs page uses the download address to generate its QR code on demand.
   stays clear. Run `python3 tools/make_previews.py` with Pillow built
   with libimagequant to redraw the set.
 - `node tools/test_page.js` checks coverage, focus changes, image dimensions
-  and QR replacement against both shipped RHMI descriptions.
+  and QR replacement on iDrive 7. Hmi8 has its own RHMI description with a native drop-down and a square QR preview.
 
 ### Build and test
 
 ```sh
 node tools/test_control.js           # the socket client against fake sockets
 node tools/test_page.js              # the page against a fake SDK and HMI
+WOC_PAGE_HMI=ID8 node tools/test_page.js   # the same with iDrive 8's page
 node tools/test_profiles.js          # the driver profiles against fake sockets and SessionManager
 node tools/test_i18n.js              # every language: its words, placeholders, RHMI text files
 node tools/build.js                  # robertn_waze_cluster@<version>.src.tgz

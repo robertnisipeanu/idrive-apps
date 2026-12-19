@@ -38,15 +38,18 @@ function chunk(type, data) {
     return Buffer.concat([len, body, crc]);
 }
 
-function qrPng(text) {
+function qrPng(text, square) {
     const code = qrcodegen.QrCode.encodeText(text, qrcodegen.QrCode.Ecc.MEDIUM);
     const modules = code.size + 2 * QUIET;
     const scale = Math.floor(360 / modules);
     const side = modules * scale;
-    const left = Math.floor((WIDTH - side) / 2);
-    const top = Math.floor((TOP - side) / 2);
-    const stride = WIDTH * 4 + 1;
-    const raw = Buffer.alloc(stride * HEIGHT);
+    // Hmi8 has a dedicated QR widget with no caption.
+    const width = square ? side : WIDTH;
+    const height = square ? side : HEIGHT;
+    const left = Math.floor((width - side) / 2);
+    const top = square ? 0 : Math.floor((TOP - side) / 2);
+    const stride = width * 4 + 1;
+    const raw = Buffer.alloc(stride * height);
     const black = Buffer.from([0, 0, 0, 255]);
     for (let y = 0; y < modules; y += 1) {
         const start = (top + y * scale) * stride + 1 + left * 4;
@@ -61,8 +64,8 @@ function qrPng(text) {
         }
     }
     const ihdr = Buffer.alloc(13);
-    ihdr.writeUInt32BE(WIDTH, 0);
-    ihdr.writeUInt32BE(HEIGHT, 4);
+    ihdr.writeUInt32BE(width, 0);
+    ihdr.writeUInt32BE(height, 4);
     ihdr[8] = 8;
     ihdr[9] = 6;
     const png = Buffer.concat([

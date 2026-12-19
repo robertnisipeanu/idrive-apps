@@ -160,6 +160,7 @@
     "Check the CarPlay status above. These map settings need a supported patch.": "Bu ayarlar uyumlu bir CarPlay yaması gerektirir. Yukarıdaki CarPlay durumunu kontrol edin.",
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "Store’da Gösterge oluşturucu bileşenini güncelleyin. Gösterge haritası hâlâ kullanılabilir.",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "Yakınlaştırma ve dönüş kartını ayarlamak için önce Android Auto altında Yamala seçeneğini belirleyin.",
-    "These settings need a compatible Android Auto patch. Check the status above.": "Bu ayarlar uyumlu bir Android Auto yaması gerektirir. Yukarıdaki durumu kontrol edin."
+    "These settings need a compatible Android Auto patch. Check the status above.": "Bu ayarlar uyumlu bir Android Auto yaması gerektirir. Yukarıdaki durumu kontrol edin.",
+    "Shown by the cluster": "Gösterge paneli gösteriyor"
   }
 }

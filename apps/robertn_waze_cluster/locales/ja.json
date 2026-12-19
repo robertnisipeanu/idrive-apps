@@ -160,6 +160,7 @@
     "Check the CarPlay status above. These map settings need a supported patch.": "対応するCarPlayパッチが必要です。上のCarPlayの状態を確認してください。",
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "Storeでメーターレンダラーを更新してください。メーターの地図は引き続き使えます。",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "Android Autoで「パッチを適用」を選ぶと、ズームと案内カードを設定できます。",
-    "These settings need a compatible Android Auto patch. Check the status above.": "この設定には対応するAndroid Autoパッチが必要です。上の状態を確認してください。"
+    "These settings need a compatible Android Auto patch. Check the status above.": "この設定には対応するAndroid Autoパッチが必要です。上の状態を確認してください。",
+    "Shown by the cluster": "メーターパネルが表示"
   }
 }

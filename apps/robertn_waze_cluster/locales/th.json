@@ -160,6 +160,7 @@
     "Check the CarPlay status above. These map settings need a supported patch.": "ต้องใช้แพตช์ CarPlay ที่รองรับ ตรวจสอบสถานะ CarPlay ด้านบน",
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "อัปเดตตัวเรนเดอร์หน้าปัดใน Store แผนที่หน้าปัดยังใช้ได้",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "เลือกใช้แพตช์ใน Android Auto เพื่อตั้งค่าซูมและการ์ดเลี้ยว",
-    "These settings need a compatible Android Auto patch. Check the status above.": "ต้องใช้แพตช์ Android Auto ที่รองรับ ตรวจสอบสถานะด้านบน"
+    "These settings need a compatible Android Auto patch. Check the status above.": "ต้องใช้แพตช์ Android Auto ที่รองรับ ตรวจสอบสถานะด้านบน",
+    "Shown by the cluster": "แสดงโดยแผงหน้าปัด"
   }
 }

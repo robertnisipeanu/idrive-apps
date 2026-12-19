@@ -1795,7 +1795,7 @@ async function recoveryTests() {
     }));
     var unitText = fs.readFileSync(path.join(PATCH, '..', 'systemd', 'waze-on-cluster-aa-boot.service'), 'utf8');
     ok('the aa boot unit runs before aapd.service, after the coding, a oneshot', /^Before=aapd\.service$/m.test(unitText) && /^After=.*runvariantp\.service/m.test(unitText) &&
-        /^Type=oneshot$/m.test(unitText) && /recovery\.js boot aapd$/m.test(unitText));
+        /^Type=oneshot$/m.test(unitText) && /^ExecStart=.*woc-recovery" boot aapd; .*recovery\.js" boot aapd'$/m.test(unitText));
     var dropin = fs.readFileSync(path.join(PATCH, '..', 'systemd', 'aapd.service.d', '50-waze-on-cluster.conf'), 'utf8');
     ok('aapd.service\'s drop-in reads the env file of an armed start, optional', /^EnvironmentFile=-\/run\/woc-preload\/aapd\.env$/m.test(dropin) &&
         !/^(ExecStart|Environment|User|SuccessExitStatus)=/m.test(dropin));

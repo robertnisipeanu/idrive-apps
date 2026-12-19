@@ -160,6 +160,7 @@
     "Check the CarPlay status above. These map settings need a supported patch.": "הגדרות אלה דורשות תיקון תואם של CarPlay. יש לבדוק את מצב CarPlay למעלה.",
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "עדכנו ביישום Store את מנוע התצוגה של לוח המחוונים. המפה בלוח המחוונים עדיין זמינה.",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "יש לבחור תחילה בהחלת תיקון תחת Android Auto כדי להתאים את הזום ואת כרטיס הפנייה.",
-    "These settings need a compatible Android Auto patch. Check the status above.": "להגדרות אלה דרוש תיקון תואם של Android Auto. יש לבדוק את המצב למעלה."
+    "These settings need a compatible Android Auto patch. Check the status above.": "להגדרות אלה דרוש תיקון תואם של Android Auto. יש לבדוק את המצב למעלה.",
+    "Shown by the cluster": "מוצג על ידי לוח המחוונים"
   }
 }

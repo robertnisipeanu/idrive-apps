@@ -162,6 +162,7 @@
     "Check the CarPlay status above. These map settings need a supported patch.": "这些设置需要兼容的 CarPlay 补丁。请查看上方的 CarPlay 状态。",
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "请在应用商店中更新“仪表盘渲染器”。仪表盘地图仍可使用。",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "在 Android Auto 下选择“应用补丁”，即可调整缩放和转向卡片。",
-    "These settings need a compatible Android Auto patch. Check the status above.": "这些设置需要兼容的 Android Auto 补丁。请查看上方的状态。"
+    "These settings need a compatible Android Auto patch. Check the status above.": "这些设置需要兼容的 Android Auto 补丁。请查看上方的状态。",
+    "Shown by the cluster": "由仪表盘显示"
   }
 }

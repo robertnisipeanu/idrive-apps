@@ -712,6 +712,62 @@ test('a safe area other than the daemon\'s default prompts CarPlay\'s Patch butt
     c.close();
 });
 
+test('iDrive 8: the patch current with no geometry of ours (the cluster gives it), the map shown by the cluster; a geometry other than the wanted one prompts CarPlay\'s Patch button', async (render, patch) => {
+    const c = control();
+    c.open();
+    await until('connected', () => c.connectedPatch() && c.connectedRender());
+    render.idrive8();
+    patch._broadcast({ ev: 'status', state: 'patched', panel: 'high', mode: 'avb', res: null, safe: null });
+    await until('current', () => c.statusText() === 'Status: Patched' && c.mapText() === 'Cluster map: Shown by the cluster');
+    assert.strictEqual(c.canEnable(), false);
+    /* A geometry of ours where the build wants the cluster's (another tool's or an earlier patch). */
+    patch._broadcast({ ev: 'status', state: 'patched', panel: 'high', mode: 'avb', res: '840x720', safe: '840x720+0+0' });
+    await until('outdated', () => c.statusText() === 'Status: Update needed' && c.canEnable());
+    c.close();
+});
+
+test('iDrive 8: the HUD map chosen beside the cluster\'s own map, sized and moved; Standard the widest step; the turn box and Keep over pop-ups unavailable', async (render, patch) => {
+    const c = control();
+    c.open();
+    await until('connected', () => c.connectedPatch() && c.connectedRender());
+    render.idrive8();
+    patch._broadcast({ ev: 'status', state: 'patched', panel: 'high', mode: 'avb', res: null, safe: null });
+    await until('native, the HUD off', () => c.native() && c.shownOn() === 'cluster' && c.canChooseShownOn() &&
+        c.statusText() === 'Status: Patched');
+    assert.strictEqual(c.mapText(), 'Cluster map: Shown by the cluster');
+    assert.strictEqual(c.hudText(), 'HUD map: Off');
+    assert.strictEqual(c.canChangeHudSize(), false, 'the HUD\'s rows greyed while it is off');
+    c.showOn('both');
+    await until('the HUD on beside the cluster', () => render.hud === 1 && patch.map.hud === 1 && c.shownOn() === 'both' &&
+        c.hudText() === 'HUD map: Showing');
+    assert(!render.received.some((m) => m.cmd === 'cluster' && m.on === '0'), 'no cluster off sent');
+    assert.deepStrictEqual([c.hudSizeText(), c.hudSizeStep()], ['Size: Standard', HUD_SIZE_STEPS], 'Standard: 85 %, the widest step');
+    assert.strictEqual(c.canChangeHudSize(), true);
+    c.setHudSizeStep(0);
+    await until('30 %', () => render.hudWidth === 30 && c.hudSizeText() === 'Size: 30 %');
+    c.moveHud('right');
+    await until('moved', () => render.hudX === 10 && c.hudPositionText() === 'Position: 10 px right');
+    assert.strictEqual(c.canKeepHud(), false, 'Keep HUD map over BMW\'s pop-ups unavailable');
+    assert.strictEqual(c.guidanceUnavailable(), true, 'Hide BMW\'s turn box unavailable');
+    c.showOn('cluster');
+    await until('the HUD off again', () => render.hud === 0 && c.shownOn() === 'cluster' && c.hudText() === 'HUD map: Off');
+    assert(!render.received.some((m) => m.cmd === 'cluster' && m.on === '0'), 'no cluster off sent');
+    /* a cluster coded for its IC box: CarPlay built in, the cluster's map shown all the same */
+    patch._broadcast({ ev: 'status', state: 'original', panel: null, mode: null, conflict: 'built in on this cluster (kombi ic_box_high: CarPlay and Android Auto stream the cluster map themselves)' });
+    await until('built in', () => c.statusText() === 'Status: Built in' && c.mapText() === 'Cluster map: Shown by the cluster');
+    assert(c.canChooseShownOn() && !c.canEnable() && !c.canSetTurnCard());
+    render.announce('native', 'Waiting for the phone');
+    await until('built in without a stream', () => c.mapText() === 'Cluster map: Waiting for the phone');
+    c.showOn('off');
+    c.showOn('hud');
+    assert.strictEqual(c.shownOn(), 'cluster');
+    patch._broadcast({ ev: 'status', state: 'original', conflict: 'not supported on this cluster (coding unreadable)' });
+    await until('unreadable coding', () => !c.canChooseShownOn() && !c.canEnable());
+    c.showOn('both');
+    assert.strictEqual(c.shownOn(), 'cluster');
+    c.close();
+});
+
 test('a patch with the URLs the phone is asked for in an earlier release\'s form prompts CarPlay\'s Patch button, which writes them', async (render, patch) => {
     const c = control();
     c.open();

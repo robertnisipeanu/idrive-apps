@@ -458,8 +458,12 @@ crk::QuadRect MapFeed::quad(uint32_t tw, uint32_t th) const
     /* the shape of what the HUD shows: the frame, or a layout's part of it */
     const MapRect src = shown_part();
     crk::QuadRect q;
+    /* iDrive 8's HUD scene is the HUD's map box itself: the default is the
+     * widest size, not the kit's fitted box */
     const bool f_series = tw == kFSeriesHudWidth && th == kFSeriesHudHeight;
-    const unsigned pct = !cfg_.hud_width_pct && f_series ? kHudStandardPct : cfg_.hud_width_pct;
+    const unsigned pct = cfg_.hud_width_pct ? cfg_.hud_width_pct
+                         : client_.backend == "id8" ? kHudMaxPct
+                         : f_series ? kHudStandardPct : 0;
     if (!pct) {
         q = crk::map_quad(tw, th, src.w, src.h);
     } else {
@@ -894,6 +898,7 @@ FeedStatus MapFeed::status(const std::string &decode, const std::string &stream)
     s.guide_hold = cfg_.guide_hold;
     auto g = client_.guide_disabled.find(cfg_.target);
     s.guide_disabled = client_.connected() && g != client_.guide_disabled.end() && g->second;
+    s.hud_standard_pct = client_.connected() && client_.backend == "id8" ? kHudMaxPct : 0;
     s.disabled = disabled();
     char cap[96] = "";
     if (cap_kb_ && cap_kb_ < max_kb_)

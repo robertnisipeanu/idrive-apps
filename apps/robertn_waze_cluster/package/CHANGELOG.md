@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+On iDrive 8, choose Cluster or Cluster and HUD for CarPlay. Size and
+position apply to the experimental HUD map. BMW controls the cluster.
+
 ## 0.10.0
 
 Highlight a setting to see an illustration and a short explanation beside it.

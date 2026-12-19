@@ -9,7 +9,7 @@ const OnlineApp = require('oap-sdk/src/core/OnlineApp.js');
 const logging = require('oap-sdk/src/logging/logging');
 const someipBuilders = require('oap-sdk/src/someip/someipBuilders');
 const i18n = require('./i18n.js');
-const { WazeClusterControl, SHOWN_ON, MAP_COLOURS, TURN_CARD_MODES } = require('./waze_cluster_control.js');
+const { WazeClusterControl, SHOWN_ON, SHOWN_ON_ID8, MAP_COLOURS, TURN_CARD_MODES } = require('./waze_cluster_control.js');
 const { LogsControl, ROWS: LOGS_ROWS } = require('./logs_control.js');
 const { MAIN, LOGS, HINTS } = require('./previews.js');
 const { ProfileSync, sessionReader } = require('./profile_sync.js');
@@ -124,8 +124,20 @@ class WazeClusterApp extends OnlineApp {
         });
     }
 
+    /* iDrive 8: the oap-sdk keeps package.json as packageJson there, as _packageJson on iDrive 7. */
+    _id8() {
+        return !this._packageJson && !!this.packageJson;
+    }
+
+    /* Show on's choices in their order on the page: iDrive 8's cluster always
+     * shows the map, so there the choice is the HUD map. */
+    _shownOnChoices() {
+        return this._id8() ? SHOWN_ON_ID8 : SHOWN_ON;
+    }
+
     _appInitialized() {
-        logger.info(`robertn_waze_cluster ${this.getAppId()} v${this._packageJson.version} starting`);
+        const pkg = this._packageJson || this.packageJson || {};
+        logger.info(`robertn_waze_cluster ${this.getAppId()} v${pkg.version} starting`);
         this._profiles.start();
         if (!this.rhmiApplication) {
             logger.info('no RhmiApplication for this start reason; initializing without a screen');
@@ -171,10 +183,11 @@ class WazeClusterApp extends OnlineApp {
             return Promise.reject(new Error(`uiDescription has no ${STATE_NAME} or ${LOGS_STATE}`));
         }
         const names = [STATUS_NAME, MAP_NAME, RESTART_STATUS_NAME, ENABLE_NAME, DISABLE_NAME, WIFI_NAME, WIFI_HINT_NAME, LAYOUTS_PENDING_NAME, AA_STATUS_NAME,
-            AA_ENABLE_NAME, AA_DISABLE_NAME, AA_ZOOM_NAME, AA_CARD_NAME, CP_COLOURS_NAME, CP_SAME_VIEW_NAME, CP_SAME_VIEW_OFF_NAME, RESTART_NAME, GUIDE_NAME, TURN_CARD_NAME, CP_TURN_CARD_NAME, TURN_CARD_SHOW_NAME, TURN_CARD_HINT_NAME,
+            AA_ENABLE_NAME, AA_DISABLE_NAME, AA_ZOOM_NAME, AA_CARD_NAME, CP_COLOURS_NAME, CP_SAME_VIEW_NAME, CP_SAME_VIEW_OFF_NAME, RESTART_NAME, GUIDE_NAME, TURN_CARD_NAME, TURN_CARD_SHOW_NAME, TURN_CARD_HINT_NAME,
             HEAD_GENERAL_NAME, HEAD_HUD_NAME, SHOW_ON_NAME, PROFILE_NAME, PROFILE_STATUS_NAME, HUD_NAME, HUD_KEEP_NAME, HUD_SIZE_NAME, HUD_POS_NAME]
             .concat(Object.values(HUD_MOVE_NAMES), [HUD_CENTRE_NAME, CAPTURE_NAME, CAPTURE_STATUS,
-                LOGS_NAME, LOGS_SAVE, LOGS_STATUS, PREVIEW_NAME, LOGS_PREVIEW, LOGS_URL], LOGS_ROW_NAMES);
+                LOGS_NAME, LOGS_SAVE, LOGS_STATUS, LOGS_PREVIEW, LOGS_URL], LOGS_ROW_NAMES);
+        if (!this._id8()) names.push(PREVIEW_NAME, CP_TURN_CARD_NAME);
         names.forEach((name) => { this._components[name] = rhmi.getByName(name); });
         const missing = names.filter((name) => !this._components[name]);
         if (missing.length) {
@@ -215,9 +228,10 @@ class WazeClusterApp extends OnlineApp {
             this._render();
         });
         // The SDK selects the item before the control can accept or refuse it.
-        [[SHOW_ON_NAME, SHOWN_ON, (v) => this._control.showOn(v)], [TURN_CARD_NAME, TURN_CARD_MODES, (v) => this._control.setTurnCard(v)],
+        [[SHOW_ON_NAME, this._shownOnChoices(), (v) => this._control.showOn(v)], [TURN_CARD_NAME, TURN_CARD_MODES, (v) => this._control.setTurnCard(v)],
             [CP_TURN_CARD_NAME, TURN_CARD_MODES, (v) => this._control.setTurnCard(v)],
             [CP_COLOURS_NAME, MAP_COLOURS, (v) => this._control.setMapColours(v)]]
+            .filter(([name]) => name !== CP_TURN_CARD_NAME || !this._id8())
             .forEach(([name, values, set]) => this._components[name].on('action', (ev) => this._press(name, () => {
                 delete this._written[`cell:${name}:SelectedItem`];
                 set(values[ev && ev.row]);
@@ -240,14 +254,16 @@ class WazeClusterApp extends OnlineApp {
         this._bind(LOGS_NAME, () => Promise.resolve(rhmi.openState(LOGS_STATE))
             .catch((err) => logger.warn(`openState ${LOGS_STATE} failed: ${err && err.message}`)));
         this._bind(LOGS_SAVE, () => this._logs.save());
-        this._bindFocus(Object.keys(MAIN), (name, row) => {
-            this._focus = { name, row };
-            this._renderPreview();
-        });
-        this._bindFocus([CAPTURE_NAME, LOGS_SAVE, LOGS_URL].concat(LOGS_ROW_NAMES), (name) => {
-            this._logsFocus = name;
-            this._renderLogsPreview();
-        });
+        if (!this._id8()) {
+            this._bindFocus(Object.keys(MAIN), (name, row) => {
+                this._focus = { name, row };
+                this._renderPreview();
+            });
+            this._bindFocus([CAPTURE_NAME, LOGS_SAVE, LOGS_URL].concat(LOGS_ROW_NAMES), (name) => {
+                this._logsFocus = name;
+                this._renderLogsPreview();
+            });
+        }
         // Presses also arrive as the application's raw 'userEvent'; both paths
         // land in _press, which keeps a press delivered twice to one.
         rhmi.on('userEvent', (ev) => {
@@ -495,7 +511,7 @@ class WazeClusterApp extends OnlineApp {
 
     _selectedRow(name) {
         const c = this._control;
-        if (name === SHOW_ON_NAME) return SHOWN_ON.indexOf(c.shownOn());
+        if (name === SHOW_ON_NAME) return this._shownOnChoices().indexOf(c.shownOn());
         if (name === CP_COLOURS_NAME) return MAP_COLOURS.indexOf(c.mapColours());
         return TURN_CARD_MODES.indexOf(c.turnCard());
     }
@@ -504,12 +520,19 @@ class WazeClusterApp extends OnlineApp {
     _writeValueList(name, header) {
         const index = this._selectedRow(name);
         this._writeCell(name, 'HeaderText', header, 'Text');
-        MAIN[name].choices.forEach((choice, row) => {
+        const selected = Math.max(index, 0);
+        const key = `cell:${name}:${selected}:ItemText`;
+        const previous = this._written[key];
+        const choices = MAIN[name].choices;
+        const items = name === SHOW_ON_NAME && this._id8() ? SHOWN_ON_ID8.map((v) => choices[SHOWN_ON.indexOf(v)]) : choices;
+        items.forEach((choice, row) => {
             const item = row === 0 && index < 0 ? '—' : t(choice.label);
             this._writeCell(name, 'ItemText', item, 'Text', row);
-            this._writeCell(name, 'ItemSelectionText', item, 'Text', row);
+            if (!this._id8()) this._writeCell(name, 'ItemSelectionText', item, 'Text', row);
         });
-        this._writeCell(name, 'SelectedItem', Math.max(index, 0), 'UInt');
+        // Hmi8 refreshes the closed label only when the selection is written.
+        if (this._id8() && previous !== this._written[key]) delete this._written[`cell:${name}:SelectedItem`];
+        this._writeCell(name, 'SelectedItem', selected, 'UInt');
     }
 
     // iDrive can retain a blank, focusable row when a value list shrinks.
@@ -583,7 +606,7 @@ class WazeClusterApp extends OnlineApp {
         this._writeCell(AA_ZOOM_NAME, 'Value', c.zoomStep() === null ? 0 : c.zoomStep(), 'SInt', 0);
         this._write(AA_CARD_NAME, c.cardText());
         this._setSelected(AA_CARD_NAME, c.cardHidden());
-        this._writeValueList(CP_COLOURS_NAME, t('Cluster map colours'));
+        if (!this._id8()) this._writeValueList(CP_COLOURS_NAME, t('Cluster map colours'));
         this._write(CP_SAME_VIEW_NAME, c.sameViewText());
         this._setSelected(CP_SAME_VIEW_NAME, c.sameView() === true);
         const sameViewOff = c.sameViewDroppedText();
@@ -606,7 +629,7 @@ class WazeClusterApp extends OnlineApp {
         this._setVisibleComp(WIFI_NAME, wifi !== '');
         this._write(WIFI_HINT_NAME, hint);
         this._setVisibleComp(WIFI_HINT_NAME, hint !== '');
-        const layoutsPending = c.layoutsPendingText();
+        const layoutsPending = this._id8() ? '' : c.layoutsPendingText();
         this._write(LAYOUTS_PENDING_NAME, layoutsPending);
         this._setVisibleComp(LAYOUTS_PENDING_NAME, layoutsPending !== '');
         const hide = c.hideGuidance();
@@ -624,9 +647,14 @@ class WazeClusterApp extends OnlineApp {
         this._setEnabled(GUIDE_NAME, hide !== null && !unavailable && c.clusterOn() !== false);
         this._write(GUIDE_NAME, t("Hide BMW's turn box"));
         this._setSelected(GUIDE_NAME, !!hide && !unavailable);
-        this._writeTurnCard();
+        if (this._id8()) {
+            [TURN_CARD_NAME, CP_COLOURS_NAME, CP_SAME_VIEW_NAME, AA_ENABLE_NAME, AA_DISABLE_NAME, AA_ZOOM_NAME, AA_CARD_NAME]
+                .forEach((name) => this._setVisibleComp(name, false));
+        } else {
+            this._writeTurnCard();
+        }
         this._write(TURN_CARD_SHOW_NAME, t('Show an example'));
-        this._setVisibleComp(TURN_CARD_SHOW_NAME, c.turnCard() !== 'phone');
+        this._setVisibleComp(TURN_CARD_SHOW_NAME, !this._id8() && c.turnCard() !== 'phone');
         this._setEnabled(TURN_CARD_SHOW_NAME, c.canShowTurnCardExample());
         const cardHint = c.turnCardHint();
         this._write(TURN_CARD_HINT_NAME, cardHint);
@@ -676,6 +704,7 @@ class WazeClusterApp extends OnlineApp {
     }
 
     _renderPreview() {
+        if (this._id8()) return;
         const { name, row } = this._focus;
         const item = MAIN[name];
         // Opening a list need not send a new focus event for its saved row.
@@ -688,6 +717,7 @@ class WazeClusterApp extends OnlineApp {
     }
 
     _renderLogsPreview() {
+        if (this._id8()) return;
         let text;
         if (this._logsFocus === CAPTURE_NAME) {
             const c = this._control;
@@ -741,7 +771,7 @@ class WazeClusterApp extends OnlineApp {
         const rhmi = this.rhmiApplication;
         const bundle = rhmi.getResourceBundle();
         const show = async (image) => {
-            await this._components[LOGS_PREVIEW].setValue(0, 'Illustration', image, 'ResourceId');
+            await this._components[LOGS_PREVIEW].setValue(0, this._id8() ? 'Graphic' : 'Illustration', image, 'ResourceId');
             await rhmi.flush();
         };
         // A missing hotspot or a failed registration must never leave a
@@ -780,7 +810,7 @@ class WazeClusterApp extends OnlineApp {
         }
         fs.chmodSync(QR_DIR, 0o755);
         const file = path.join(QR_DIR, `qr_${this._qr.next++}.png`);
-        fs.writeFileSync(file, require('./qr.js').qrPng(url));
+        fs.writeFileSync(file, require('./qr.js').qrPng(url, this._id8()));
         fs.chmodSync(file, 0o644);
         return file;
     }

@@ -82,6 +82,14 @@
  *            different forms, or one written and not the other, read as
  *            unrecognised, like another edit's site that reads as neither.
  *
+ * A build that reads the cluster display from carplay.conf (carplay
+ * 23.12.3, iDrive 8, PATCH.md "carplay.conf") is patched with the variant
+ * alone: it has no sink, resolution, map URL or ShowUI URL site, and needs
+ * no self-start. Its cluster is an IC box, which BMW's own HMI asks for the
+ * stream on and which decodes and draws it, at the size and layout it asks
+ * for, as on BMW's own IC-box cars. It plans the high panel in the avb mode
+ * with the build's own geometry only.
+ *
  * The sites are found in each build by carplay_locate.js; a build where one
  * of the first four is not found, or reads as neither stock nor this patch,
  * is refused. Any build whose sites are all found and verified is planned:
@@ -244,6 +252,7 @@ function variantState(buf, v) {
 
 function sinkState(buf, s) {
     if (!s.ok) return { state: 'unknown', reason: s.reason };
+    if (s.config) return { state: 'original', config: true };
     var slot = buf.slice(s.offset, s.offset + s.len), nul = slot.indexOf(0);
     var url = (nul >= 0 ? slot.slice(0, nul) : slot).toString('latin1');
     return url === locator.SINK_STOCK ? { state: 'original' } : { state: 'redirected', url: url };
@@ -289,6 +298,7 @@ function urlsOurs(c) { return mapUrlOurs(c.mapurl) || showUiOurs(c.showui); }
 
 function selfstartState(buf, s) {
     if (!s.ok) return { state: 'unknown', reason: s.reason };
+    if (s.config) return { state: 'config' };
     return { state: buf.toString('hex', s.offset, s.offset + 5) === s.original ? 'original' : 'patched' };
 }
 
@@ -308,6 +318,7 @@ function readRes(buf, r) {
  * safe area inside the frame. */
 function resState(buf, r) {
     if (!r.ok) return { state: 'unknown', reason: r.reason };
+    if (r.config) return { state: 'config' };
     var g = readRes(buf, r);
     var inside = g.w > 0 && g.h > 0 && g.safew > 0 && g.safeh > 0 && g.safex + g.safew <= g.w && g.safey + g.safeh <= g.h;
     var ours = g.mmw === RES_DEFAULT.mmw && g.mmh === RES_DEFAULT.mmh;
@@ -336,6 +347,10 @@ function classify(buf) {
              fps: fpsState(loc.fps) };
 }
 
+/* Whether an edit's state is the build's own: stock, or a geometry or sink
+ * carplay.conf gives. */
+function asBuilt(s) { return s.state === 'original' || s.state === 'config'; }
+
 /* Why the patcher does not recognise the build: [] when every edit is found
  * and reads as stock or as this patch. */
 function unrecognised(c) {
@@ -350,7 +365,7 @@ function brief(reasons) { return reasons[0] + (reasons.length > 1 ? ' (+' + (rea
 function notPristine(c) {
     var bad = unrecognised(c);
     if (bad.length) return brief(bad);
-    var edited = EDITS.filter(function (e) { return c[e].state !== 'original'; }).concat(mapUrlOurs(c.mapurl) ? ['mapurl'] : [],
+    var edited = EDITS.filter(function (e) { return !asBuilt(c[e]); }).concat(mapUrlOurs(c.mapurl) ? ['mapurl'] : [],
         showUiOurs(c.showui) ? ['showui'] : [], c.fps.state === 'patched' ? ['fps'] : []);
     return edited.length ? edited.join(', ') + ' edited' : null;
 }
@@ -364,11 +379,12 @@ function label(c) {
     return c.loc.buildId ? 'build ' + c.loc.buildId : 'build without a build-id';
 }
 
-/* The byte ranges the four located edits write. */
+/* The byte ranges the four located edits write (on a build that reads
+ * carplay.conf, the variant's). */
 function located(loc) {
-    var r = loc.res;
-    return [[loc.variant.slot, 4], [loc.sink.offset, loc.sink.len], [loc.selfstart.offset, 5],
-        [r.mm, 8], [r.px, 8], [r.safe1, 8], [r.safe2, 8]];
+    var r = loc.res, ss = loc.selfstart.sites.map(function (s) { return [s[1], s[2].length / 2]; });
+    if (loc.config) return [[loc.variant.slot, 4]].concat(ss);
+    return [[loc.variant.slot, 4], [loc.sink.offset, loc.sink.len]].concat(ss, [[r.mm, 8], [r.px, 8], [r.safe1, 8], [r.safe2, 8]]);
 }
 
 /* The byte ranges the edits write in the classified image `c`, the URL
@@ -410,7 +426,9 @@ function describe(name, s) {
     if (name === 'fps') return s.state === 'absent' ? 'NOT APPLIED (' + s.reason + ')'
         : s.state === 'original' ? 'ORIGINAL (the phone may send the cluster map ' + s.stockFps + ' frames a second)'
         : 'PATCHED (the phone may send the cluster map ' + locator.CLUSTER_FPS + ' frames a second)';
-    if (name === 'selfstart') return s.state === 'original' ? 'ORIGINAL (waits for NavController; stream never starts)' : 'SELF-START (CarPlay starts the cluster stream itself)';
+    if (s.state === 'config') return name === 'selfstart' ? 'CLUSTER (the cluster asks for the stream through NavController)'
+        : 'CLUSTER (the cluster selects the display layout)';
+    if (name === 'selfstart') return s.state === 'original'  ? 'ORIGINAL (waits for NavController; stream never starts)' : 'SELF-START (CarPlay starts the cluster stream itself)';
     return s.state === 'original' ? 'ORIGINAL (IC_HIGH advertises ' + s.res.w + 'x' + s.res.h + ')' : 'PATCHED (IC_HIGH advertises ' + geomText(s.res) + ')';
 }
 
@@ -425,13 +443,26 @@ function header(target, buf, c) {
 /* The build's patch state for the usage statistics (patch_report.js):
  * every edit classify reads, the first four required. */
 function reportOf(buf, c) {
+    var refusal = displayRefusal(buf, c);
     var names = c.ok ? Object.keys(c).filter(function (k) { return c[k] && typeof c[k].state === 'string'; }) : EDITS;
     return report.entry('carplay', c.loc, sha256(buf), names.map(function (e) {
         var s = c.ok ? c[e] : null;
         if (!s) return [e, 'other', c.reason];
+        if (e === 'variant' && refusal) return [e, 'refused', refusal];
+        if (s.config || s.state === 'config') return [e, 'skipped', 'managed by the cluster'];
         if (s.state === 'unknown' || (s.state === 'absent' && EDITS.indexOf(e) >= 0)) return [e, 'refused', s.reason];
         return s.state === 'absent' ? [e, 'skipped', s.reason] : [e, 'applied'];
-    }), c.ok && !unrecognised(c).length);
+    }), c.ok && !refusal && !unrecognised(c).length);
+}
+
+/* Matching the display builder alone says nothing about the cluster's
+ * request and decoder protocol on another generation or firmware. */
+function displayRefusal(buf, c) {
+    var id8 = headUnit.generation() === 8;
+    if (!id8 && !c.loc.config) return null;
+    if (!id8 || !c.loc.config || sha256(buf) !== '1df38d199a6521aa5bfd0fef313ea4cbfb78caa6b753a5cad8a8df0bf04bde5a')
+        return 'unverified iDrive 8 cluster display';
+    return null;
 }
 
 function cmdStatus(target, kombiDir) {
@@ -447,7 +478,8 @@ function cmdStatus(target, kombiDir) {
      * outside the sites of our edits. */
     var fo = foreignIn(target, { buf: buf, c: c, p: p });
     line('foreign', fo === null ? 'unknown' : fo ? 'yes' : 'no');
-    var bad = unrecognised(c);
+    var bad = unrecognised(c), refusal = displayRefusal(buf, c);
+    if (refusal) bad.unshift(refusal);
     if (!c.ok) { line('known', 'NO — ' + c.reason); return; }
     /* A backup the patch would refuse (another build's original, or
      * not the original recorded) makes the build one this tool cannot patch,
@@ -477,11 +509,11 @@ function cmdProbe(target) {
     if (d && d.length) line('differs', d.join(', '));
     var at = {
         variant: loc.variant.ok && 'slot ' + hex(loc.variant.slot) + ' (table ' + hex(loc.variant.table) + ', ' + loc.variant.slots + ' slots): ',
-        sink: loc.sink.ok && 'slot ' + hex(loc.sink.offset) + ' (' + loc.sink.len + ' bytes): ',
-        selfstart: loc.selfstart.ok && 'call ' + hex(loc.selfstart.offset) + ' in onSuggestUi ' + hex(loc.selfstart.onSuggestUi) +
+        selfstart: loc.selfstart.ok && !loc.selfstart.config && 'call ' + hex(loc.selfstart.offset) + ' in onSuggestUi ' + hex(loc.selfstart.onSuggestUi) +
             ' (setStreamStatus ' + hex(loc.selfstart.setStreamStatus) + ', requestStream ' + hex(loc.selfstart.requestStream) + '): ',
-        res: loc.res.ok && 'immediates ' + [loc.res.mm, loc.res.px, loc.res.safe1, loc.res.safe2].map(hex).join(' ') +
-            ' (builder ' + hex(loc.res.builder) + '): ',
+        sink: loc.sink.ok && (loc.sink.config ? 'base URL ' + hex(loc.sink.offset) + ', options from carplay.conf: ' : 'slot ' + hex(loc.sink.offset) + ' (' + loc.sink.len + ' bytes): '),
+        res: loc.res.ok && (loc.res.config ? 'from carplay.conf (ICSafeAreaProvider ' + hex(loc.res.ctor) + ', storeICParameters ' + hex(loc.res.store) + '): '
+            : 'immediates ' + [loc.res.mm, loc.res.px, loc.res.safe1, loc.res.safe2].map(hex).join(' ') + ' (builder ' + hex(loc.res.builder) + '): '),
         mapurl: loc.mapurl.ok && 'string ' + hex(loc.mapurl.slot) + ' (' + loc.mapurl.len + ' bytes, log ' + hex(loc.mapurl.log) + '), initial URL ' +
             hex(loc.mapurl.lea) + ' (display builder ' + hex(loc.mapurl.builder) + '): ',
         showui: loc.showui.ok && 'log text ' + hex(loc.showui.str) + ' (' + loc.showui.len + ' bytes), call site ' + hex(loc.showui.call) + ' (' +
@@ -490,7 +522,8 @@ function cmdProbe(target) {
             hex(loc.fps.getter) + ', constant ' + hex(loc.fps.constant) + ', display configuration ' + hex(loc.fps.ctor) + '): ',
     };
     EDITS.concat(OPTIONAL).forEach(function (e) { line(e, (at[e] || '') + describe(e, c[e])); });
-    var bad = unrecognised(c);
+    var bad = unrecognised(c), refusal = displayRefusal(buf, c);
+    if (refusal) bad.unshift(refusal);
     line('patchable', bad.length ? 'no — ' + bad.join('; ') : 'yes');
 }
 
@@ -661,24 +694,30 @@ function edited(buf, c, orig, panel, sinkUrl, wantRes) {
      * the sink is the stock avb:// endpoint (resetting it if a previous patch
      * redirected it), so `--panel X` alone is the AVB test mode: variant
      * patched, stock sink. */
-    var sinkWant = Buffer.alloc(slotLen, 0);
-    sinkWant.write(sinkUrl !== undefined ? sinkUrl : locator.SINK_STOCK, 'latin1');
-    put(sinkUrl !== undefined ? 'sink -> ' + sinkUrl : 'sink -> stock AVB', loc.sink.offset, sinkWant);
+    if (!loc.config) {
+        var sinkWant = Buffer.alloc(slotLen, 0);
+        sinkWant.write(sinkUrl !== undefined ? sinkUrl : locator.SINK_STOCK, 'latin1');
+        put(sinkUrl !== undefined ? 'sink -> ' + sinkUrl : 'sink -> stock AVB', loc.sink.offset, sinkWant);
+    }
 
     /* Self-start is applied in every mode: without it NavController never
      * forwards the start command and the phone never streams, whatever the sink
-     * is. Enabling the map therefore always ensures this edit is present. */
-    put('self-start -> requestStream', loc.selfstart.offset, Buffer.from(loc.selfstart.patched, 'hex'));
+     * is. Enabling the map therefore always ensures this edit is present. A
+     * build that reads carplay.conf has no site: the cluster asks. */
+    loc.selfstart.sites.forEach(function (s) { put('self-start -> requestStream', s[1], Buffer.from(s[3], 'hex')); });
 
     /* The advertised IC_HIGH geometry: this tool's display size on the high
      * panel, the backup's stock immediates otherwise, so the binary carries
-     * one panel's geometry at a time. */
-    var resBuf = wantRes ? Buffer.alloc(32) : null;
-    if (wantRes) writeRes(resBuf, { mm: 0, px: 8, safe1: 16, safe2: 24 }, wantRes);
-    var resText = wantRes ? 'resolution -> ' + geomText(wantRes) : 'resolution -> stock ' + readRes(orig, loc.res).w + 'x' + readRes(orig, loc.res).h;
-    [loc.res.mm, loc.res.px, loc.res.safe1, loc.res.safe2].forEach(function (o, i) {
-        put(resText, o, wantRes ? resBuf.slice(i * 8, i * 8 + 8) : orig.slice(o, o + 8));
-    });
+     * one panel's geometry at a time. A build that reads carplay.conf keeps
+     * carplay.conf's. */
+    if (!loc.config) {
+        var resBuf = wantRes ? Buffer.alloc(32) : null;
+        if (wantRes) writeRes(resBuf, { mm: 0, px: 8, safe1: 16, safe2: 24 }, wantRes);
+        var resText = wantRes ? 'resolution -> ' + geomText(wantRes) : 'resolution -> stock ' + readRes(orig, loc.res).w + 'x' + readRes(orig, loc.res).h;
+        [loc.res.mm, loc.res.px, loc.res.safe1, loc.res.safe2].forEach(function (o, i) {
+            put(resText, o, wantRes ? resBuf.slice(i * 8, i * 8 + 8) : orig.slice(o, o + 8));
+        });
+    }
 
     /* The URL and max FPS edits, in every mode, where the build has them. */
     var writes = { mapurl: c.mapurl.state !== 'absent', showui: c.showui.state !== 'absent', fps: c.fps.state !== 'absent', res: wantRes };
@@ -692,8 +731,8 @@ function edited(buf, c, orig, panel, sinkUrl, wantRes) {
     var cc = classify(out);
     var wrong = !sameBuild(c, cc) ? 'the edit sites' : cc.variant.panel !== panel ? 'variant'
         : cc.sink.state !== (sinkUrl !== undefined ? 'redirected' : 'original') ? 'sink'
-        : cc.selfstart.state !== 'patched' ? 'self-start'
-        : cc.res.state !== (wantRes ? 'patched' : 'original') ? 'resolution'
+        : cc.selfstart.state !== (loc.config ? 'config' : 'patched') ? 'self-start'
+        : cc.res.state !== (loc.config ? 'config' : wantRes ? 'patched' : 'original') ? 'resolution'
         : cc.mapurl.state !== (writes.mapurl ? 'patched' : 'absent') ? 'map URL'
         : cc.showui.state !== (writes.showui ? 'patched' : 'absent') ? 'ShowUI URL'
         : cc.fps.state !== (writes.fps ? 'patched' : 'absent') ? 'max FPS'
@@ -764,15 +803,16 @@ function cmdVerify(target) {
      * would advertise the display but never start the stream; a high-panel
      * build with stock resolution advertises a display size this tool does
      * not show. Verify calls neither enabled. The mid panel keeps the stock
-     * geometry by design. */
-    var resOk = c.variant.panel !== 'high' || c.res.state === 'patched';
-    var enabled = c.variant.state === 'patched' && c.selfstart.state === 'patched' && resOk;
+     * geometry by design; a build that reads carplay.conf needs the variant
+     * alone. */
+    var resOk = c.variant.panel !== 'high' || c.res.state === 'patched' || c.res.state === 'config';
+    var enabled = c.variant.state === 'patched' && (c.selfstart.state === 'patched' || c.selfstart.state === 'config') && resOk;
     var partial = (c.variant.state === 'patched' || c.selfstart.state === 'patched' || c.res.state === 'patched') && !enabled;
     if (partial) { process.stderr.write('FAIL: partially patched — variant ' + c.variant.state + ', self-start ' + c.selfstart.state + ', res ' + c.res.state + ' (the patch applies all edits)\n'); process.exit(1); }
     process.stdout.write('OK: variant ' + (c.variant.state === 'original' ? 'original' : 'IC_' + c.variant.panel.toUpperCase()) +
         ', sink ' + (c.sink.state === 'original' ? 'original (AVB 15)' : c.sink.url) +
-        ', self-start ' + (c.selfstart.state === 'patched' ? 'on' : 'off') +
-        ', res ' + (c.res.state === 'patched' ? c.res.res.w + 'x' + c.res.res.h : 'stock') +
+        ', self-start ' + (c.selfstart.state === 'patched' ? 'on' : c.selfstart.state === 'config' ? 'the cluster\'s' : 'off') +
+        ', res ' + (c.res.state === 'patched' ? c.res.res.w + 'x' + c.res.res.h : c.res.state === 'config' ? 'the cluster\'s' : 'stock') +
         ', map URL ' + (c.mapurl.state === 'patched' ? 'on' : c.mapurl.state === 'eta' ? 'on with ETA' : c.mapurl.state === 'original' ? 'off' : 'n/a') +
         ', ShowUI URL ' + (c.showui.state === 'patched' ? 'map' : c.showui.state === 'eta' ? 'with ETA' : c.showui.state === 'original' ? 'stock' : 'n/a') +
         ', max FPS ' + (c.fps.state === 'patched' ? locator.CLUSTER_FPS : c.fps.state === 'original' ? 'stock' : 'n/a') + '\n');
@@ -812,7 +852,7 @@ function repairMode(target, yes) {
 
 /* The names of the regions regions(c) lists, in its order. */
 function regionNames(c) {
-    var out = ['variant', 'sink', 'selfstart', 'res-mm', 'res-px', 'res-safe1', 'res-safe2'];
+    var out = c.loc.config ? ['variant'] : ['variant', 'sink', 'selfstart', 'res-mm', 'res-px', 'res-safe1', 'res-safe2'];
     OPTIONAL.forEach(function (e) { if (c[e].sites) c[e].sites.forEach(function (s, i) { out.push(e + '-' + (i + 1)); }); });
     return out;
 }
@@ -911,21 +951,27 @@ function cmdPlan(target, panel, capture, sink, res, safe, kombiDir, outFile) {
     if (panel !== 'high' && panel !== 'mid') die('--panel must be high or mid');
     var cd = coding.readSettled(kombiDir), codingBad = codingRefusal(cd);
     if (codingBad) die('refusing: ' + codingBad);
+    var buf = readTarget(target), c = classify(buf), bad = unrecognised(c), config = c.ok && c.loc.config;
+    var refusal = displayRefusal(buf, c);
+    if (refusal) die('refusing: ' + refusal);
+    if (config && cd.err) die('refusing: unreadable iDrive 8 cluster coding');
+    if (config && panel !== 'high') die('refusing: this carplay reads the cluster display from carplay.conf; it is patched for the high panel only');
+    if (config && (res !== undefined || safe !== undefined)) die('refusing: this carplay reads the cluster display from carplay.conf and takes the size the cluster asks for; --res and --safe do not apply');
+    if (config && (capture !== undefined || sink !== undefined)) die('refusing: this carplay sends the cluster stream to AVB stream 15 only (the avb mode)');
     var sinkUrl = sinkUrlFor(capture, sink);
     if (sinkUrl !== undefined && Buffer.byteLength(sinkUrl, 'latin1') > locator.SINK_STOCK.length) die('sink URL too long');
-    var buf = readTarget(target), c = classify(buf), bad = unrecognised(c);
     if (bad.length) die('refusing: ' + bad.join('; '));
     var why = notPristine(c);
     if (why) die('in memory needs the pristine build on disk: ' + why);
     /* the default safe area for what the plan asks the phone for */
-    var wantRes = resFor(panel, res, safe, c.showui.state !== 'absent');
+    var wantRes = config ? null : resFor(panel, res, safe, c.showui.state !== 'absent');
     var e = edited(buf, c, buf, panel, sinkUrl, wantRes);
     if (e.wrong) die('refusing: the edited image does not verify (' + e.wrong + ')');
     var p = planText(buf, e.out, c);
     if (p.err) die('refusing: ' + p.err);
-    var view = viewLine();
+    var view = config ? { why: 'cluster' } : viewLine();
     if (view.line) p.text = p.text.replace(/\nend (\d+)\n$/, '\n' + view.line + '\nend $1\n');
-    var lay = layoutsLine(wantRes);
+    var lay = config ? { why: 'cluster' } : layoutsLine(wantRes);
     if (lay.line) p.text = p.text.replace(/\nend (\d+)\n$/, '\n' + lay.line + '\nend $1\n');
     var o = overlay(buf, p.text);
     if (o.err || !o.buf.equals(e.out)) die('refusing: the plan does not reproduce the edited image (' + (o.err || 'bytes differ') + ')');

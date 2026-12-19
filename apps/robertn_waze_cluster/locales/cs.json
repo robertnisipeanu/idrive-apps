@@ -160,6 +160,7 @@
     "Check the CarPlay status above. These map settings need a supported patch.": "Tato nastavení vyžadují podporovanou opravu CarPlay. Zkontrolujte výše stav CarPlay.",
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "V aplikaci Store aktualizujte Renderer přístrojového štítu. Mapa na štítu je dál dostupná.",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "Nejprve v části Android Auto zvolte Použít opravu. Pak lze nastavit přiblížení a kartu odbočení.",
-    "These settings need a compatible Android Auto patch. Check the status above.": "Nastavení vyžaduje kompatibilní opravu Android Auto. Zkontrolujte stav výše."
+    "These settings need a compatible Android Auto patch. Check the status above.": "Nastavení vyžaduje kompatibilní opravu Android Auto. Zkontrolujte stav výše.",
+    "Shown by the cluster": "Zobrazuje přístrojový panel"
   }
 }

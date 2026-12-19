@@ -160,6 +160,7 @@
     "Check the CarPlay status above. These map settings need a supported patch.": "Estos ajustes requieren un parche de CarPlay compatible. Comprueba el estado de CarPlay más arriba.",
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "Actualiza el Renderizador del cuadro en Store. El mapa del cuadro sigue disponible.",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "Elige «Aplicar parche» en Android Auto para ajustar el zoom y la tarjeta de maniobra.",
-    "These settings need a compatible Android Auto patch. Check the status above.": "Estos ajustes requieren un parche compatible con Android Auto. Comprueba el estado más arriba."
+    "These settings need a compatible Android Auto patch. Check the status above.": "Estos ajustes requieren un parche compatible con Android Auto. Comprueba el estado más arriba.",
+    "Shown by the cluster": "Mostrado por el cuadro de instrumentos"
   }
 }

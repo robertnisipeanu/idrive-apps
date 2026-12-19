@@ -160,6 +160,7 @@
     "Check the CarPlay status above. These map settings need a supported patch.": "Các cài đặt này cần bản vá CarPlay tương thích. Kiểm tra trạng thái CarPlay ở trên.",
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "Cập nhật Trình hiển thị bảng đồng hồ trong Store. Bản đồ trên bảng đồng hồ vẫn dùng được.",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "Chọn Áp dụng bản vá trong Android Auto để điều chỉnh mức thu phóng và thẻ rẽ.",
-    "These settings need a compatible Android Auto patch. Check the status above.": "Các cài đặt này cần bản vá Android Auto tương thích. Kiểm tra trạng thái ở trên."
+    "These settings need a compatible Android Auto patch. Check the status above.": "Các cài đặt này cần bản vá Android Auto tương thích. Kiểm tra trạng thái ở trên.",
+    "Shown by the cluster": "Hiển thị bởi bảng đồng hồ"
   }
 }

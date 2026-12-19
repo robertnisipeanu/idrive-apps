@@ -850,7 +850,8 @@ function editState(text, known) {
     var redirect = /^sink:\s+REDIRECTED -> (\S+)/m.exec(text);
     var sinkRedirected = !!redirect;
     var sinkOriginal = /^sink:\s+ORIGINAL/m.test(text);
-    var selfstart = /^selfstart:\s+SELF-START/m.test(text);
+    var cluster = /^selfstart:\s+CLUSTER /m.test(text) && /^res:\s+CLUSTER /m.test(text);
+    var selfstart = cluster || /^selfstart:\s+SELF-START/m.test(text);
     var resMatch = /^res:\s+PATCHED \(IC_HIGH advertises (\d+x\d+)/m.exec(text);
     var safeMatch = /^res:\s+PATCHED \(IC_HIGH advertises [^,\n]*, safe (\d+x\d+) at (\d+),(\d+)\)/m.exec(text);
     var resOriginal = /^res:\s+ORIGINAL/m.test(text);
@@ -872,7 +873,7 @@ function editState(text, known) {
      * button. */
     var safe = safeMatch ? safeMatch[1] + '+' + safeMatch[2] + '+' + safeMatch[3] : null;
     var safeDefault = !!safe && safe === require('./safe_area.js').defaultSafeKey(res, !/^showui:\s+NOT APPLIED/m.test(text));
-    var resOk = !variant || variant[1] !== 'HIGH' || !!resMatch;
+    var resOk = !variant || variant[1] !== 'HIGH' || !!resMatch || cluster;
     if (!known) state = 'unknown';
     else if (variant && selfstart && resOk && (sinkRedirected || sinkOriginal)) {
         state = 'patched';
@@ -890,7 +891,7 @@ function editState(text, known) {
     else if (/^variant:\s+ORIGINAL/m.test(text) && sinkOriginal) state = 'original';
     else state = 'unknown';
     return { state: state, mode: mode, reason: reason, res: res, safe: safe, safeDefault: safeDefault, mapurl: mapurl, panel: variant ? variant[1].toLowerCase() : null,
-             ours: !!(variant || selfstart || resMatch || sinkRedirected) };
+             ours: !!(variant || (selfstart && !cluster) || resMatch || sinkRedirected) };
 }
 
 var cpCache = null;          /* { st, key, pid } */
@@ -1173,7 +1174,7 @@ function inmemOverlay(t, st, low, cb) {
             var es = t.overlayState(text);
             Object.keys(es.show).forEach(function (k) { st[k] = es.show[k]; });
             st.removable = true;
-            st.conflict = headUnit.refused() ? notSupported(headUnit.refused()) : codingConflict(st.coding) || foreignStart(t);
+            st.conflict = headUnit.refused() ? notSupported(headUnit.refused()) : codingConflict(st.coding, t) || foreignStart(t);
             var res = inmem.result(t.name);
             var running = runsPatch(t, pid, mem);
             if (!running && !inmem.armed(t.name)) {
@@ -1322,7 +1323,7 @@ function readAaState(cb, fresh, low) {
         else if (known) st.reason = 'partly patched; Android Auto\'s Patch button applies the rest';
         st.binary = st.state;
         var hu = headUnit.refused();
-        st.conflict = hu ? notSupported(hu) : codingConflict(coding) || (
+        st.conflict = hu ? notSupported(hu) : codingConflict(coding, AA) || (
               st.otherBuild && !st.replaced ? 'aapd is another build than our backup'
             : !known && !backup ? 'not patchable' + (unknownWhy ? ': ' + unknownWhy[1] : '')
             : !backup && !pristine ? AA.modified
@@ -1344,9 +1345,12 @@ function readAaState(cb, fresh, low) {
 }
 /* The conflict of a coding a status read (codingOf: its name, or null when
  * it is unreadable), in the patchers' words (coding.js codingRefusal):
- * every coding but high_4_1 has one; an unreadable coding has none and is
- * patched as high_4_1. */
-function codingConflict(coding) {
+ * only iDrive 7 accepts unreadable coding as high_4_1. */
+function codingConflict(coding, target) {
+    if (headUnit.generation() === 8) {
+        if (target === AA) return 'no Android Auto patch on iDrive 8';
+        if (!coding) return 'not supported on this cluster (coding unreadable)';
+    }
     return coding ? require('./coding.js').codingRefusal({ kombi: coding }) : null;
 }
 
@@ -2589,7 +2593,7 @@ function aaHook(which, cb) {
          * still goes back to stock. Any other build is planned, on trial
          * until it ran healthy on this car. */
         var conflict = st.conflict && !aaRetryable(st.conflict) ? st.conflict : null;
-        var acc = codingConflict(st.coding);
+        var acc = codingConflict(st.coding, AA);
         if (acc) dropPlan(AA, acc);
         if (conflict) {
             if (!ours || st.foreign || !st.restorable) { out(0, 'aapd left as it is: ' + conflict, conflict); return; }
@@ -3582,5 +3586,10 @@ function main() {
     process.on('SIGINT', quit);
 }
 
-if (process.argv[2] === 'activate' || process.argv[2] === 'deactivate') oneShot(process.argv[2]);
-else main();
+/* editState: for the tests, which require this file without starting it. */
+module.exports = { editState: editState };
+
+if (require.main === module) {
+    if (process.argv[2] === 'activate' || process.argv[2] === 'deactivate') oneShot(process.argv[2]);
+    else main();
+}
