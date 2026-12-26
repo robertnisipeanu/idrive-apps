@@ -518,6 +518,25 @@ static void test_compositor()
             /* A small video's exact frames fit the budget. */
             ok(b, drawn && (mode ? !tiles : tiles ? db > 28 : s[0] < 1000));
         }
+    {   /* what fits as blocks fits as tiles: a panel and two maps */
+        bool fits[2];
+        for (const bool tiles : {false, true}) {
+            Rig r(tiles, "", 8);
+            VideoParams vp;
+            LayerParams lp;
+            std::string err;
+            uint32_t made = 0;
+            for (const uint32_t w : {1088u, 1088u, 1920u}) {
+                vp.w = w;
+                vp.h = w == 1920 ? 720 : 480;
+                lp.rect = Rect{0, 0, vp.w, vp.h};
+                vp.map_updates = !made;
+                made += r.comp->add_video(1, 0, lp, vp, r.now, &err) != 0;
+            }
+            fits[tiles] = made == 3;
+        }
+        ok("three large videos fit the service's memory as tiles as they do as blocks", fits[0] && fits[1]);
+    }
     /* Two videos in one, moving. */
     Rig r(true, "", 1);
     const uint32_t a = r.video(1088, 480, 0, 0), c = r.video(640, 400, 1100, 100);

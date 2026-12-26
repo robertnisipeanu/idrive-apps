@@ -1001,7 +1001,7 @@ private:
     int tile_fx_ = 0, tile_view_fx_ = 0;          /* made with the first packed video; all of them, or none */
     bool tiles_tried_ = false;
     bool tile_effects();
-    /* A video's packed bytes on the display. */
+    /* The service's copy of a video's picture packed, at most. */
     size_t packed_bytes(const VideoParams &vp) const;
     std::string plan_error_;   /* why the last reconcile changed nothing; logged once */
     std::map<uint32_t, Entry> layers_;

@@ -214,7 +214,7 @@ bool Compositor::tile_effects()
 
 size_t Compositor::packed_bytes(const VideoParams &vp) const
 {
-    return edge_fx_[3] ? (size_t)crk::kTileTexW * crk::tile_tex_h(vp.w, vp.h) * 4 : crk::block_bytes(vp.w, vp.h);
+    return edge_fx_[3] ? crk::tile_data_max(vp.w, vp.h) : crk::block_bytes(vp.w, vp.h);
 }
 
 uint32_t Compositor::admit(uint64_t owner, int target, int64_t pixel_bytes, std::string *err)
