@@ -22,7 +22,7 @@
  * copy and no scaling, so both layers stay fed. cluster-render writes the
  * HUD's frames from the HUD's share of the upload budget (its README.md
  * "Upload budget"): a frame goes while the share has any allowance left,
- * exact, into debt, or as packed 4x4 blocks while it moves and the
+ * exact, into debt, or packed while it moves and the
  * cluster's writes wait (pan_blocks, as the cluster's), and waits while the
  * share is in debt.
  *

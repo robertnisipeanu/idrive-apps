@@ -288,13 +288,15 @@ static void test_held()
 
 /* A map comes to rest in steps too small to use up the budget, the exact
  * picture returns, and it moves again; the loop sleeps as wake_in_ms() says.
- * With half of the burst, as beside a HUD layer, too. */
+ * Beside a HUD layer that writes nothing, whose share is on, too. */
 static void test_moves_again()
 {
-    for (const int64_t burst_ms : {250, 125})
+    for (const bool hud : {false, true})
         for (const bool always : {false, true}) {
             const uint32_t w = 1920, h = 720;
-            crk::UploadPacer pacer(2000 * 1024, burst_ms);
+            crk::UploadPacer pacer(2000 * 1024, 250), share;
+            share.share_of(&pacer);
+            pacer.set_share(hud ? 50 : 0);
             VideoParams vp = Play::params(always);
             vp.w = w;
             vp.h = h;
@@ -343,15 +345,19 @@ static void test_moves_again()
                 offer(f);
                 run(200);
             }
-            run(3000);
+            for (int i = 0; i < 90; i++) {   /* the phone goes on sending the still picture */
+                layer.repeat(now);
+                wake = now;
+                run(33);
+            }
             frames = stages = 0;
             for (int i = 0; i < 60; i++) {
                 offer(map[(size_t)i % 4]);
                 run(33);
             }
             char b[160];
-            std::snprintf(b, sizeof b, "%s1920x720 at rest, then moving at 2000 KB/s, %d ms of it kept: %zu writes in 2 s, %zu looks",
-                          always ? "always_packed: " : "", (int)burst_ms, frames, stages);
+            std::snprintf(b, sizeof b, "%s1920x720 at rest, then moving at 2000 KB/s%s: %zu writes in 2 s, %zu looks",
+                          always ? "always_packed: " : "", hud ? " beside a HUD" : "", frames, stages);
             ok(b, frames >= 14 && stages < 60 * 6);
             layer.detach(false);
         }
@@ -655,8 +661,10 @@ static void test_compositor()
             }
         }
         char b[160];
-        std::snprintf(b, sizeof b, "1920x720 moving at 3000 KB/s: the loop runs %d times in 2 s", looks);
-        ok(b, looks < 400);
+        const uint64_t frames = static_cast<VideoLayer *>(r.comp->layer(1, id))->write_stats().frames;
+        std::snprintf(b, sizeof b, "1920x720 moving at 3000 KB/s: %llu frames in 3 s, the loop runs %d times in 2 s",
+                      (unsigned long long)frames, looks);
+        ok(b, frames >= 40 && looks < 400);
     }
     /* Two videos in one, moving. */
     Rig r(true, "", 1);

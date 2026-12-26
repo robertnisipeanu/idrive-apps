@@ -734,8 +734,10 @@ Stage VideoLayer::stage(int64_t now_ms)
         return Stage::Idle;
     }
     /* Not held_budget_: the budget is open, and wake_in_ms() says when. */
-    if (paced && !uncover && (now_ms < tiles_due_ms_ || (!parked_ && tile_wait_ms(now_ms))))
+    if (paced && !uncover && (now_ms < tiles_due_ms_ || (!parked_ && tile_wait_ms(now_ms)))) {
+        pacer_.save();
         return Stage::Idle;
+    }
     tiles_due_ms_ = -1;
     const StageTimes::Mark m = step_start();
     const Stage s = stage_write(now_ms, paced);
@@ -891,6 +893,7 @@ bool VideoLayer::hold_tiles(int64_t now_ms)
     const size_t need = blocks_shown_ ? tiles_->least_limit() : crk::tile_data_max(p_.w, p_.h) / 4, limit = tile_limit();
     if (forced_write_ || limit >= need)
         return false;
+    pacer_.save();
     tiles_due_ms_ = now_ms + 1 + (int64_t)(need - limit) * 1000 / std::max<int64_t>(1, pacer_.rate());
     return true;
 }
@@ -993,7 +996,7 @@ Stage VideoLayer::stage_exact(int64_t now_ms, bool fresh)
         if (!p.rects.empty() || buffer_stale_ || (!fresh && unfinished())) {
             const bool exact = rest || p.whole || p.settled_tiles;
             mark_tiles(rest ? all : p.rects, exact);
-            leftover_ = !rest && (leftover_ || !exact);
+            leftover_ = !rest && (leftover_ || (!exact && !p.rects.empty()));
             s = stage_tiles(now_ms, fresh);
         }
         if (s == Stage::Idle) {
