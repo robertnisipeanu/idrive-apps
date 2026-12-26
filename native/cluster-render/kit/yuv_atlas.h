@@ -38,6 +38,16 @@
 
 namespace crk {
 
+/* round_levels() on one level. */
+struct LevelRound {
+    unsigned half, keep;
+    explicit LevelRound(unsigned bits) : half(bits ? 1u << (bits - 1) : 0), keep(~((1u << bits) - 1u)) {}
+    uint8_t operator()(unsigned v) const
+    {
+        v = (v + half) & keep;
+        return (uint8_t)(v > 255 ? 255 : v);
+    }
+};
 #if defined(__SSE2__)
 /* round_levels() on 16 bytes, bits 1-3. */
 struct Round16 {

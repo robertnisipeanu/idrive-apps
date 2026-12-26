@@ -12,8 +12,7 @@
  *     surfaces) and shares with MSDK VPP.
  *   - VPP scales NV12 to NV12 on the GPU, to the requested size, into one
  *     of two reused system-memory surfaces, by turns, and the CPU packs its
- *     planes into one reused atlas with its levels rounded
- *     (pack_nv12_atlas). Nothing is converted to colour on MGU: the
+ *     planes into one reused atlas (pack_nv12_atlas). Nothing is converted to colour on MGU: the
  *     cluster's GPU does that (the map shader).
  *   - VPP renders into video memory, which MSDK copies into the surface.
  *     With gpu_copy the session asks for that copy on the GPU (GPUCopy on:
@@ -188,9 +187,10 @@ public:
 
     /* dev: the render node, "/dev/dri/renderD128". out_w/out_h: output size,
      * even, or both 0 for the stream's own size (the crop's, when it applies).
-     * level_bits: low bits of each level rounded away in the atlas
-     * (round_levels, yuv_atlas.h); 0: exact. gpu_copy: VPP's output copied
-     * to system memory on the GPU.
+     * level_bits: a picture is the same as the last when their levels are
+     * once rounded to multiples of 2^level_bits (round_levels, yuv_atlas.h);
+     * its atlas is exact. gpu_copy: VPP's output copied to system memory on
+     * the GPU.
      * crop: the part of a picture of its size that VPP scales to the output
      * (source_crop.h), decided per picture, after waiting for its decode,
      * while its sequence (the size each SPS gives) is of the crop's size or

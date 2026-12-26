@@ -37,6 +37,15 @@ void main() {
 })";
 }  // namespace
 
+const char *const kQuadVertexShader300 = R"(#version 300 es
+in vec2 a_position;
+uniform mat4 u_mvp;
+out vec2 v_uv;
+void main() {
+    v_uv = vec2(a_position.x, 1.0 - a_position.y);
+    gl_Position = u_mvp * vec4(a_position, 0.0, 1.0);
+})";
+
 std::vector<int> plan_passes(const std::vector<bool> &views)
 {
     std::vector<int> pass(views.size());
@@ -129,6 +138,8 @@ Compositor::~Compositor()
     if (atlas_view_fx_) gpu_->drop_effect(atlas_view_fx_);
     if (block_view_fx_) gpu_->drop_effect(block_view_fx_);
     if (map_fx_) gpu_->drop_effect(map_fx_);
+    if (tile_fx_) gpu_->drop_effect(tile_fx_);
+    if (tile_view_fx_) gpu_->drop_effect(tile_view_fx_);
     if (atlas_fx_) gpu_->drop_effect(atlas_fx_);
     if (block_fx_) gpu_->drop_effect(block_fx_);
     if (image_fx_) gpu_->drop_effect(image_fx_);
@@ -185,6 +196,25 @@ bool Compositor::edge_effects()
             log_warn("compositor: no edges for hosts' packed videos: %s", why.c_str());
     }
     return edge_fx_[0] != 0;
+}
+
+bool Compositor::tile_effects()
+{
+    if (video_tiles_ && !tiles_tried_) {
+        tiles_tried_ = true;
+        std::string why;
+        if ((tile_fx_ = gpu_->effect(kQuadVertexShader300, crk::tile_fragment_shader().c_str(), &why)) &&
+            (tile_view_fx_ = gpu_->effect(kQuadVertexShader300, tile_view_shader().c_str(), &why)))
+            edge_fx_[3] = gpu_->effect(kQuadVertexShader300, edge_tile_shader().c_str(), &why);
+        if (!edge_fx_[3])
+            log_warn("compositor: packed video as 4x4 blocks, not tiles: %s", why.c_str());
+    }
+    return edge_fx_[3] != 0;
+}
+
+size_t Compositor::packed_bytes(const VideoParams &vp) const
+{
+    return edge_fx_[3] ? crk::tile_data_max(vp.w, vp.h) : crk::block_bytes(vp.w, vp.h);
 }
 
 uint32_t Compositor::admit(uint64_t owner, int target, int64_t pixel_bytes, std::string *err)
@@ -537,6 +567,7 @@ uint32_t Compositor::add_video(uint64_t owner, int target, const LayerParams &lp
         *err = "too many video layers";
         return 0;
     }
+    const bool tiles = vp.pan_blocks && tile_effects();
     std::vector<VideoSpec> specs = video_specs(), real = video_specs(true);
     VideoSpec mine;
     mine.target = target;
@@ -551,11 +582,11 @@ uint32_t Compositor::add_video(uint64_t owner, int target, const LayerParams &lp
     uint64_t now_composites = 0;
     for (const Target &t : targets_)
         now_composites += t.composite_bytes;
-    const bool pan = vp.pan_blocks && vp.h % 4 == 0;
+    const bool pan = vp.pan_blocks && (tiles || vp.h % 4 == 0);
     const bool packed_only = pan && vp.always_packed;
     const size_t atlas = (size_t)vp.w * crk::atlas_height(vp.h);
-    const bool map = vp.map_updates && pan && !packed_only && vp.w == 1088 && vp.h == 480;
-    const size_t bytes = atlas * (packed_only ? 3 : 4) + (pan ? crk::block_bytes(vp.w, vp.h) : 0) +
+    const bool map = !tiles && vp.map_updates && pan && !packed_only && vp.w == 1088 && vp.h == 480;
+    const size_t bytes = atlas * (packed_only ? 3 : 4) + (pan ? packed_bytes(vp) : 0) +
                          (map ? 3 * MapUpload::kBytes + 2 * MapUpload::kTable : 0);
     const uint32_t id = admit(owner, target, (int64_t)bytes + (int64_t)composites - (int64_t)now_composites, err);
     if (!id)
@@ -571,8 +602,9 @@ uint32_t Compositor::add_video(uint64_t owner, int target, const LayerParams &lp
             log_warn("map dictionary unavailable: %s", why.c_str());
     }
     const bool indexed = map && map_fx_ && edge_fx_[2];
-    VideoLayer *v = new VideoLayer(id, target, ++seq_, pacer_for(target), atlas_fx_, indexed ? map_fx_ : block_fx_,
-                                   vp, now_ms, indexed);
+    VideoLayer *v = new VideoLayer(id, target, ++seq_, pacer_for(target), atlas_fx_,
+                                   tiles ? tile_fx_ : indexed ? map_fx_ : block_fx_, vp, now_ms,
+                                   tiles ? Packing::Tiles : indexed ? Packing::MapBlocks : Packing::Blocks);
     v->time_steps(&stage_times_);
     e.layer.reset(v);
     e.layer->params = lp;
@@ -2425,7 +2457,7 @@ void Compositor::arrange(int64_t now_ms)
                 if (ed.on() && !edge_effects())
                     ed = VideoEdge();
                 auto *video = static_cast<VideoLayer *>(e.layer.get());
-                if (video->set_edge(ed, edge_fx_[0], edge_fx_[video->dictionary() ? 2 : 1])) {
+                if (video->set_edge(ed, edge_fx_[0], edge_fx_[1 + (int)video->packing()])) {
                     t.dirty = true;
                     mark(e, t.arr.order[pos], t);
                 }
@@ -3857,7 +3889,7 @@ Compositor::VideoPlan Compositor::compose_plan(int ti, const std::vector<VideoSp
     const TargetSpec &spec = slots_->targets()[ti];
     int64_t x0 = INT32_MAX, y0 = INT32_MAX, x1 = INT32_MIN, y1 = INT32_MIN;
     VideoParams vp;
-    vp.level_bits = 0;
+    vp.level_bits = UINT32_MAX;
     vp.dirty_threshold = UINT32_MAX;
     vp.dirty_settle_ms = 0;
     vp.fps = 0;
@@ -3877,6 +3909,7 @@ Compositor::VideoPlan Compositor::compose_plan(int ti, const std::vector<VideoSp
         y0 = std::min<int64_t>(y0, r.y);
         x1 = std::max<int64_t>(x1, (int64_t)r.x + r.w);
         y1 = std::max<int64_t>(y1, (int64_t)r.y + r.h);
+        vp.level_bits = std::min(vp.level_bits, s->vp.level_bits);
         vp.dirty_threshold = std::min(vp.dirty_threshold, s->vp.dirty_threshold);
         if (s->vp.dirty_settle_ms > 0 && (vp.dirty_settle_ms == 0 || s->vp.dirty_settle_ms < vp.dirty_settle_ms))
             vp.dirty_settle_ms = s->vp.dirty_settle_ms;
@@ -3916,10 +3949,9 @@ Compositor::VideoPlan Compositor::compose_plan(int ti, const std::vector<VideoSp
     pl.clip.w = (uint32_t)std::min<int64_t>(vp.w, (int64_t)(spec.width & ~1u) - pl.x);
     pl.clip.h = (uint32_t)std::min<int64_t>(vp.h, (int64_t)(spec.height & ~1u) - pl.y);
     pl.vp = vp;
-    const bool pan = vp.pan_blocks && vp.h % 4 == 0;
-    const bool packed_only = pan && vp.always_packed;
+    const bool packed_only = vp.pan_blocks && vp.always_packed;
     pl.bytes = (uint64_t)vp.w * crk::atlas_height(vp.h) * (packed_only ? 3 : 4) +
-               (pan ? crk::block_bytes(vp.w, vp.h) : 0);
+               (vp.pan_blocks ? packed_bytes(vp) : 0);
     return pl;
 }
 
@@ -4123,7 +4155,7 @@ bool Compositor::keep_composite(int ti, VideoPlan *pl)
     if (!c || pl->composited.empty())
         return false;
     const VideoParams &cv = c->video();
-    const bool settings = cv.fps == pl->vp.fps && cv.dirty_threshold == pl->vp.dirty_threshold &&
+    const bool settings = cv.fps == pl->vp.fps && cv.level_bits == pl->vp.level_bits && cv.dirty_threshold == pl->vp.dirty_threshold &&
                           cv.dirty_settle_ms == pl->vp.dirty_settle_ms && cv.pan_blocks == pl->vp.pan_blocks &&
                           cv.always_packed == pl->vp.always_packed && cv.stall_ms == pl->vp.stall_ms;
     if (settings && c->x() == pl->x && c->y() == pl->y && c->clip() == pl->clip && cv.w == pl->vp.w &&
@@ -4249,8 +4281,10 @@ void Compositor::reconcile_make(int ti, const VideoPlan &pl)
         std::string err;
         if (!view_effects(&err))
             log_error("composite on %s: %s", slots_->targets()[ti].name.c_str(), err.c_str());
-        t.composite.reset(new CompositeVideo(ti, pacer_for(ti), atlas_view_fx_, block_view_fx_, pl.vp, pl.x, pl.y,
-                                             pl.clip, now_ms_));
+        const bool tiles = tile_effects();
+        t.composite.reset(new CompositeVideo(ti, pacer_for(ti), atlas_view_fx_, tiles ? tile_view_fx_ : block_view_fx_,
+                                             pl.vp, pl.x, pl.y, pl.clip, now_ms_,
+                                             tiles ? Packing::Tiles : Packing::Blocks));
         t.composite->time_steps(&stage_times_);
         t.composite_bytes = pl.bytes;
         t.composite_made_ms = now_ms_;

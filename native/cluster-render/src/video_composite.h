@@ -79,6 +79,7 @@ namespace crs {
  * h in canvas pixels) the quad covers; u_size the canvas. */
 extern const char *const kAtlasViewFragmentShader;
 extern const char *const kBlockViewFragmentShader;
+std::string tile_view_shader();
 
 /* The most sources compose_rect() takes. */
 const size_t kComposeMax = 16;
@@ -106,7 +107,7 @@ public:
     /* The canvas p.w x p.h has its top-left at (x, y) on the target; clip
      * is the target's rectangle the sources are drawn within. */
     CompositeVideo(int target, crk::UploadPacer &pacer, int atlas_effect, int block_effect, const VideoParams &p,
-                   int32_t x, int32_t y, const Rect &clip, int64_t now_ms);
+                   int32_t x, int32_t y, const Rect &clip, int64_t now_ms, Packing packing = Packing::Blocks);
     const char *kind() const override { return "composite"; }
     int32_t x() const { return x_; }
     int32_t y() const { return y_; }
@@ -164,7 +165,7 @@ protected:
     bool make_block_quads(Graph *g) override;
     void drop_quads() override;
     void show_quads(bool blocks) override;
-    bool bank_quads(int buf) override;
+    bool bank_quads(unsigned bank) override;
     void set_opacity() override;
 
 private:
@@ -198,7 +199,7 @@ private:
     /* rect on the target, in the canvas. */
     crk::PixelRect in_canvas(const Rect &r) const;
     void mark(const Rect &r);
-    bool make_quad(Graph *g, Source &s, bool blocks, int bank);
+    bool make_quad(Graph *g, Source &s, bool blocks);
     void place_quads(Source &s);
     /* Moves and shows whose canvas this tick's write carries (or the
      * display's buffer holds already) go to the quads; whether any did. */

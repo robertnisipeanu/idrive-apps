@@ -25,7 +25,8 @@
  * source little. A source sitting full, nothing spent since a refill filled
  * it, gives the share its whole refill, so a share writing alone has the
  * whole rate and up to the whole burst; a source that spends takes back what
- * the share holds over its part. The two together never hold more than one
+ * the share holds over its part, and so does one saving up for a write
+ * (save()). The two together never hold more than one
  * burst (what the share holds comes off what the source may hold), so their
  * bytes in any t stay within the burst and t of the rate. The source never
  * gets less than 100 - share_pct of its rate. With the share off the share
@@ -112,7 +113,7 @@ public:
             if (share_ && share_pct_) {
                 int64_t &hud = share_->allowance_;
                 const int64_t part = cap * share_pct_ / 100;
-                /* Nothing spent since a refill filled it. */
+                /* Nothing spent or saved up since a refill filled it. */
                 full = allowance_ > 0 && allowance_ == full_at_;
                 const int64_t give = full ? refill : std::min(refill * share_pct_ / 100, pos(part - hud));
                 hud = std::min(hud + give, cap);
@@ -163,6 +164,11 @@ public:
         const int64_t rem = base + ms - now_ms;
         return rem > 0 ? rem : 1;
     }
+
+    /* A write waits for more than this holds: on a source, what comes in is
+     * then not taken for left over. Call it at each look that waits. */
+    void save() { full_at_ = -1; }
+
     /* Charges bytes sent. Call ready() first, so the allowance is current. */
     void spend(uint64_t bytes)
     {
@@ -170,8 +176,10 @@ public:
             allowance_ -= int64_t(bytes);
     }
 
-private:
+    /* Bytes a second, a share pacer's source's; 0: no limit. */
     int64_t rate() const { return source_ ? source_->rate_ : rate_; }
+
+private:
     static int64_t pos(int64_t v) { return v > 0 ? v : 0; }
 
     int64_t rate_;

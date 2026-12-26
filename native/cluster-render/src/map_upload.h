@@ -7,9 +7,11 @@
 
 namespace crs {
 
-/* Split only the exact planner's writes. Hidden tiles and the noise
- * filter's decisions belong to that planner. */
-void trim_map(crk::UploadPlan *plan, const uint8_t *shown, const uint8_t *frame, uint32_t w, uint32_t h);
+/* Split only the exact planner's writes, down to the levels that differ once
+ * rounded by level_bits as the planner rounds them. Hidden tiles and the
+ * noise filter's decisions belong to that planner. */
+void trim_map(crk::UploadPlan *plan, const uint8_t *shown, const uint8_t *frame, uint32_t w, uint32_t h,
+              unsigned level_bits = 0);
 
 class MapUpload {
 public:

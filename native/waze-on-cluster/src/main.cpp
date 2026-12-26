@@ -557,12 +557,11 @@ int serve(Config cfg)
         log_info("hosted_vpp_scale: a host's part of the map is cropped and scaled by VPP, on the GPU");
     fc.always_packed = cfg.num("always_packed") == 1;
     if (fc.always_packed)
-        log_info("always_packed: every update of the cluster map as packed 4x4 blocks");
-    fc.scaled_level_bits = vc.tex_level_bits;
+        log_info("always_packed: every update of the cluster map packed");
     fc.video.w = vc.tex_width;
     fc.video.h = vc.tex_height;
     fc.video.fps = (unsigned)cfg.num("target_fps");
-    fc.video.level_bits = 0;   /* rounded in the decoder's packing (video_producer.h) */
+    fc.video.level_bits = vc.tex_level_bits;   /* the renderer's: what makes no difference, or is rounded away */
     fc.video.dirty_threshold = (unsigned)cfg.num("dirty_threshold");
     fc.video.settle_ms = (unsigned)cfg.num("dirty_settle_ms");
     fc.video.map_updates = cfg.num("map_updates") == 1;

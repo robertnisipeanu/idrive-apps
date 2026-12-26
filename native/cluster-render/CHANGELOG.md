@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+On iDrive 7, a moving map is smoother and sharper: it is drawn in finer
+detail while it moves, and updates more often when little upload is to
+spare. Its colours are drawn as the phone sent them.
+
 ## 0.11.2
 
 Route shutdown signals through the renderer’s event loop even when logging is enabled, so the renderer can release its display slots and disconnect cleanly.

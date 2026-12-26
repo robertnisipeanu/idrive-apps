@@ -194,7 +194,6 @@ void MapFeed::make_layer()
         shape_.crop_y = crop.y;
         shape_.crop_w = crop.w;
         shape_.crop_h = crop.h;
-        shape_.level_bits = cfg_.video.level_bits;
         if (cfg_.vpp_scale)
             part_ = OutputPart{crop.x, crop.y, crop.w, crop.h, dw, dh};
         log_info("render: hosted on %s: the map's %ux%u at %u,%u, as %ux%u%s", host_.into.c_str(), crop.w,
@@ -225,7 +224,6 @@ void MapFeed::make_layer()
             shape_.crop_w = src.w;
             shape_.crop_h = src.h;
         }
-        shape_.level_bits = cfg_.scaled_level_bits;
         shape_.radius = cfg_.hud_round_corners ? (dh / 12 > 6 ? dh / 12 : 6) : 0;
         shape_.black = cfg_.hud_black_background;
     }

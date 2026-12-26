@@ -11,22 +11,12 @@
 
 namespace crk {
 
-namespace {
-
-uint8_t round_level(unsigned v, unsigned half, unsigned keep)
-{
-    v = (v + half) & keep;
-    return (uint8_t)(v > 255 ? 255 : v);
-}
-
-}  // namespace
-
 void pack_nv12_atlas(const uint8_t *y, size_t y_pitch, const uint8_t *uv, size_t uv_pitch, uint32_t w, uint32_t h,
                      uint8_t *out, unsigned bits)
 {
     for (uint32_t r = 0; r < h; r++)
         round_levels(out + (size_t)r * w, y + r * y_pitch, w, bits);
-    const unsigned half = bits ? 1u << (bits - 1) : 0, keep = ~((1u << bits) - 1u);
+    const LevelRound round1(bits);
     const uint32_t cw = w / 2;
     uint8_t *cu = out + (size_t)h * w;
 #if defined(__SSE2__)
@@ -63,8 +53,8 @@ void pack_nv12_atlas(const uint8_t *y, size_t y_pitch, const uint8_t *uv, size_t
         }
 #endif
         for (; x < cw; x++) {
-            du[x] = round_level(s[2 * x], half, keep);
-            dv[x] = round_level(s[2 * x + 1], half, keep);
+            du[x] = round1(s[2 * x]);
+            dv[x] = round1(s[2 * x + 1]);
         }
     }
 }
@@ -75,7 +65,7 @@ void round_levels(uint8_t *dst, const uint8_t *src, size_t n, unsigned bits)
         std::memcpy(dst, src, n);
         return;
     }
-    const unsigned half = 1u << (bits - 1), keep = ~((1u << bits) - 1u);
+    const LevelRound round1(bits);
     size_t i = 0;
 #if defined(__SSE2__)
     const Round16 round(bits);
@@ -84,7 +74,7 @@ void round_levels(uint8_t *dst, const uint8_t *src, size_t n, unsigned bits)
                          round(_mm_loadu_si128(reinterpret_cast<const __m128i *>(src + i))));
 #endif
     for (; i < n; i++)
-        dst[i] = round_level(src[i], half, keep);
+        dst[i] = round1(src[i]);
 }
 
 /* Texel coordinates: luma pixel x's centre is x + 0.5. Chroma sample k sits

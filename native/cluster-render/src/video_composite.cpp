@@ -74,6 +74,19 @@ void main() {
     gl_FragColor = vec4(mix(c0, c1, w), u_opacity);
 })";
 
+/* video_tiles.cpp's shader over the part u_view of the canvas. */
+std::string tile_view_shader()
+{
+    return std::string(crk::kTileShaderLibrary) + R"(uniform vec4 u_view;
+uniform float u_opacity;
+in vec2 v_uv;
+out vec4 o_color;
+void main() {
+    vec2 p = clamp(floor(u_view.xy + v_uv * u_view.zw), u_view.xy, u_view.xy + u_view.zw - 1.0);
+    o_color = vec4(tile_rgb(ivec2(p)), u_opacity);
+})";
+}
+
 void blend_bytes(uint8_t *dst, const uint8_t *src, size_t n, uint32_t t, bool simd)
 {
     size_t i = 0;
@@ -194,16 +207,16 @@ uint32_t alpha_of(float opacity)
 }
 
 /* Whether the frames a and b (w x h atlases) differ over r (frame pixels,
- * even), and copy_part() copying it. */
-bool part_differs(const uint8_t *a, const uint8_t *b, uint32_t w, uint32_t h, const PixelRect &r)
+ * even), their levels rounded by level_bits, and copy_part() copying it. */
+bool part_differs(const uint8_t *a, const uint8_t *b, uint32_t w, uint32_t h, const PixelRect &r, unsigned level_bits)
 {
     for (uint32_t y = r.y; y < r.y + r.h; y++)
-        if (std::memcmp(a + (size_t)y * w + r.x, b + (size_t)y * w + r.x, r.w))
+        if (!crk::same_levels(a + (size_t)y * w + r.x, b + (size_t)y * w + r.x, r.w, level_bits))
             return true;
     const size_t base = (size_t)w * h;
     for (uint32_t k = r.y / 2; k < (r.y + r.h) / 2; k++)
         for (size_t off : {base + (size_t)k * w + r.x / 2, base + (size_t)k * w + w / 2 + r.x / 2})
-            if (std::memcmp(a + off, b + off, r.w / 2))
+            if (!crk::same_levels(a + off, b + off, r.w / 2, level_bits))
                 return true;
     return false;
 }
@@ -232,8 +245,9 @@ bool intersect(const PixelRect &a, const PixelRect &b, PixelRect *out)
 }  // namespace
 
 CompositeVideo::CompositeVideo(int target, crk::UploadPacer &pacer, int atlas_effect, int block_effect,
-                               const VideoParams &p, int32_t x, int32_t y, const Rect &clip, int64_t now_ms)
-    : VideoLayer(0, target, 0, pacer, atlas_effect, block_effect, p, now_ms), x_(x), y_(y), clip_(clip),
+                               const VideoParams &p, int32_t x, int32_t y, const Rect &clip, int64_t now_ms,
+                               Packing packing)
+    : VideoLayer(0, target, 0, pacer, atlas_effect, block_effect, p, now_ms, packing), x_(x), y_(y), clip_(clip),
       cols_((p.w + crk::kTileSize - 1) / crk::kTileSize), rows_((p.h + crk::kTileSize - 1) / crk::kTileSize),
       dirty_(cols_ * rows_, 0)
 {
@@ -288,8 +302,7 @@ void CompositeVideo::add(uint32_t id, VideoLayer *src)
     src_.push_back(s);
     if (g_) {
         Source &n = src_.back();
-        if (make_quad(g_, n, false, 0) &&
-            (!p_.pan_blocks || !block_buf_[0] || make_quad(g_, n, true, block_buf_[block_bank_]))) {
+        if (make_quad(g_, n, false) && (!p_.pan_blocks || !has_block_buffer() || make_quad(g_, n, true))) {
             source_opacity(n);
             source_shows(n);
         }
@@ -491,7 +504,7 @@ void CompositeVideo::compose(int64_t now_ms)
                         if (!intersect(tile, c, &part))
                             continue;
                         const PixelRect in_frame{part.x - (uint32_t)s.fx, part.y - (uint32_t)s.fy, part.w, part.h};
-                        if (part_differs(f, taken, w, h, in_frame)) {
+                        if (part_differs(f, taken, w, h, in_frame, loose_bits())) {
                             dirty_[ty * cols_ + tx] = 1;
                             copy_part(taken, f, w, h, in_frame);
                         }
@@ -662,7 +675,7 @@ void CompositeVideo::end_hidden()
     hide(visible_.data());
 }
 
-bool CompositeVideo::make_quad(Graph *g, Source &s, bool blocks, int bank)
+bool CompositeVideo::make_quad(Graph *g, Source &s, bool blocks)
 {
     const float size[2] = {(float)p_.w, (float)p_.h};
     int &q = blocks ? s.block_quad : s.atlas_quad;
@@ -678,7 +691,7 @@ bool CompositeVideo::make_quad(Graph *g, Source &s, bool blocks, int bank)
     const Rect r = lazy_block ? (s.placed.w ? s.placed : clip_) : (s.rect.w ? s.rect : clip_);
     const float op = lazy_block && opaque_ ? s.quad_opacity * fade_ : 0.0f;
     q = g->quad(blocks ? block_effect_ : atlas_effect_, r);
-    if (!q || !g->texture(q, "u_image", blocks ? bank : atlas_buf_) ||
+    if (!q || !(blocks ? draw_bank(g, q, shown_bank()) : g->texture(q, "u_image", atlas_buf_)) ||
         !g->uniform(q, "u_size", size, 2) || !g->uniform(q, "u_opacity", &op, 1) || !g->show(q, false) ||
         !g->order(q, s.order + (blocks ? 1 : 0)))
         return false;
@@ -700,7 +713,7 @@ bool CompositeVideo::make_atlas_quads(Graph *g)
 {
     /* g_ is the graph being attached: view_uniforms() writes through it. */
     for (Source &s : src_)
-        if (!make_quad(g, s, false, 0))
+        if (!make_quad(g, s, false))
             return false;
     return true;
 }
@@ -708,7 +721,7 @@ bool CompositeVideo::make_atlas_quads(Graph *g)
 bool CompositeVideo::make_block_quads(Graph *g)
 {
     for (Source &s : src_)
-        if (!make_quad(g, s, true, block_buf_[0])) {
+        if (!make_quad(g, s, true)) {
             for (Source &d : src_)
                 if (d.block_quad) {
                     g->drop_quad(d.block_quad);
@@ -749,12 +762,12 @@ void CompositeVideo::show_quads(bool)
         source_shows(s);
 }
 
-bool CompositeVideo::bank_quads(int buf)
+bool CompositeVideo::bank_quads(unsigned bank)
 {
     bool ok = true;
     for (Source &s : src_)
         if (s.block_quad)
-            ok = g_->texture(s.block_quad, "u_image", buf) && ok;
+            ok = draw_bank(g_, s.block_quad, bank) && ok;
     return ok;
 }
 
