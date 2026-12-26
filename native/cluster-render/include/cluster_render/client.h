@@ -84,7 +84,7 @@ struct VideoOptions {
     unsigned level_bits = 2, dirty_threshold = 8, settle_ms = 1000;
     bool pan_blocks = true;
     unsigned stall_ms = 6000;
-    /* Every write as packed 4x4 blocks, never the exact atlas (PROTOCOL.md);
+    /* Every write packed, never the exact atlas (PROTOCOL.md);
      * sent only when set, to a service whose hello takes it
      * (Client::takes_always_packed). */
     bool always_packed = false;

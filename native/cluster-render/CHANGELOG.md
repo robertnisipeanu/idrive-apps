@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+On iDrive 7, a moving map is smoother and sharper. While it moves, it no
+longer turns into a grid of small two-colour blocks, it updates more often
+when little upload is to spare, and it takes less of the head unit's
+processor. Its colours are drawn as the phone sent them.
+
 ## 0.11.1
 
 On iDrive 7, the map can still appear when the instrument cluster refuses

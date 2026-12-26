@@ -938,6 +938,8 @@ public:
 /* The default vertex shader: a_position over the quad, v_uv from its
  * top-left. */
 extern const char *const kQuadVertexShader;
+/* The same for a GLSL ES 3.00 fragment shader. */
+extern const char *const kQuadVertexShader300;
 
 /* The render passes a backend with ordered passes draws the scene in: each
  * view in a pass of its own, and the quads between two views sharing one.

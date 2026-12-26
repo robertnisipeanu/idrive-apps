@@ -961,7 +961,7 @@ bool Decoder::State::run_vpp(mfxFrameSurface1 *in, const FrameSink &cb)
         const size_t n = (size_t)w * atlas_height(h);
         if (pixels.size() != n)
             pixels.assign(n, 0);
-        pack_nv12_atlas(out.Data.Y, out.Data.Pitch, out.Data.UV, out.Data.Pitch, w, h, pixels.data(), level_bits);
+        pack_nv12_atlas(out.Data.Y, out.Data.Pitch, out.Data.UV, out.Data.Pitch, w, h, pixels.data(), 0);
         last = 1 - last;
     }
     pack_us.add(now_us() - t0);

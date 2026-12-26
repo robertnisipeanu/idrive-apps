@@ -85,7 +85,7 @@ each faded on its own; outside fades they look as drawn on their own,
 unless another layer is between two overlapping translucent ones in the
 stack. They are written as
 one video: while any of them moves faster than the upload budget covers,
-all of them go as packed 4x4 blocks. A shared video moved or shown again
+all of them go packed. A shared video moved or shown again
 appears at its new place with the write that puts its pixels there, never
 before.
 A target's videos starting or stopping sharing rewrites its video whole, as
@@ -127,12 +127,12 @@ Kind fields:
 |---|---|---|---|
 | video | `vw`, `vh` | 1088, 480 | the frame size; width a multiple of 4, height even, up to 1920x720 |
 | | `fps` | 30 | updates a second at most (0: no clock) |
-| | `level_bits` | 2 | low bits of each level rounded away (0-3) |
+| | `level_bits` | 2 | low bits of each level that make no difference (0-3): levels equal once rounded to multiples of 2^`level_bits` are the same picture. Drawn exact where packed video goes as tiles (README.md "Upload budget"), rounded elsewhere |
 | | `dirty_threshold` | 8 | tiles differing by at most this many levels are not written (0-64) |
 | | `settle_ms` | 1000 | such a tile is written after this long anyway (0: never) |
 | | `map_updates` | 0 | optional map hint for sparse updates, paced refinement and shared-frame coalescing. Older services ignore it. |
-| | `pan_blocks` | 1 | fast motion as packed 4x4 blocks |
-| | `always_packed` | 0 | optional; 1: every write as packed 4x4 blocks, never the exact atlas. Each update is planned as an exact one (`dirty_threshold`, `settle_ms`, the tiles), and only the blocks in its tiles that changed are written, in place; the whole packed buffer goes only with the layer's first write in a scene or after a failed one, and a still picture writes nothing. Needs `pan_blocks` 1 and `vh` a multiple of 4, else it is off. A target's shared video has it only when all of its videos do. Send it only to a service whose hello has `always_packed` 1 (a service without it ignores it and writes the layer exact); a layer without it is written exact |
+| | `pan_blocks` | 1 | fast motion packed: as tiles on iDrive 7, else as 4x4 blocks, which need `vh` a multiple of 4 |
+| | `always_packed` | 0 | optional; 1: every write packed as `pan_blocks` packs, never the exact atlas. Each update is planned as an exact one (`dirty_threshold`, `settle_ms`, the tiles), and only what changed in its tiles is written; the whole picture goes only with the layer's first write in a scene, or as blocks after a failed one, and a still picture writes nothing. Off where `pan_blocks` is. A target's shared video has it only when all of its videos do. Send it only to a service whose hello has `always_packed` 1 (a service without it ignores it and writes the layer exact); a layer without it is written exact |
 | | `stall_ms` | 6000 | no frame for this long: the layer is stalled (not drawn) |
 | | `fresh_ms` | 0 | optional, 0-1000; when the target is written again after it was not (parked, waiting, locked, released), a frame that came before, once the layer has written one, waits up to this long for a newer frame before it is written, so a client that sends its newest picture when its layer is shown again (the `layer` event) is drawn with that first, never with an older one, unless the target waits on this layer meanwhile (tiles of it that a change uncovers, its buffer left half written): then the older frame is written at once, so the target's other layers are never held up. Not for a video drawn through its target's composite. Send it only to a service whose hello has `fresh_ms` 1 (a service without it ignores it) |
 | image | `iw`, `ih` | the rect | the image size, up to 1920x720 |

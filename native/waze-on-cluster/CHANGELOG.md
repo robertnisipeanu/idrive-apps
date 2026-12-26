@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+The map's exact colours go to the cluster renderer, which draws them on
+iDrive 7. The map looks best with Cluster renderer updated too; with an
+older one it looks as before.
+
 ## 0.21.1
 
 Android Auto's map shows on the cluster and the HUD again when the phone is

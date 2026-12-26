@@ -3,7 +3,7 @@
 /* VideoProducer: the CarPlay cluster stream from capture to decoded frames.
  * It owns the AVB, UDP and FIFO sources, the RTP depacketiser (rtp_h264.h)
  * and the MSDK/VAAPI decoder (decoder_msdk.h), and keeps the newest decoded
- * frame as a 4:2:0 atlas (yuv_atlas.h) with its levels rounded, for the map
+ * frame as a 4:2:0 atlas (yuv_atlas.h), for the map
  * feed (map_feed.h) to hand to the shared cluster renderer. Only the newest
  * frame waits: each decoded frame replaces one not yet taken. A frame whose
  * picture is the last one again (the decoder's `same`) waits as that: no
@@ -111,9 +111,9 @@ struct VideoConfig {
     uint32_t tex_width = 1088;      /* decode target: the map area's size, which the patch */
     uint32_t tex_height = 480;      /* advertises to the phone */
     SourceCrop src_crop;            /* the part of a picture of its size that is the map */
-    /* Low bits of each Y, U and V level rounded away in the decoder's
-     * packing (round_levels, yuv_atlas.h): at 2 a byte is at most 2 levels
-     * off and 0, 128 and 255 stay exact. 0: exact. */
+    /* Low bits of each Y, U and V level that make no new picture (rounded
+     * away, round_levels in yuv_atlas.h, before two are compared). 0: all
+     * do. */
     uint32_t tex_level_bits = 2;
     bool gpu_copy = true;           /* VPP's output copied to system memory on the GPU (decoder_msdk.h) */
     /* A frame decoded within this long is live, while the alternate

@@ -22,7 +22,7 @@ slots between its clients, and spends one upload budget for all of them.
 
 | Part | What | Who links it |
 |---|---|---|
-| `kit/` | the pixel path: 4:2:0 atlas, dirty tiles, packed blocks, SIMD conversion and rounding, pacer, frame clock, map geometry | the service, and any producer that prepares frames |
+| `kit/` | the pixel path: 4:2:0 atlas, dirty tiles, video tiles, packed blocks, SIMD conversion and rounding, pacer, frame clock, map geometry | the service, and any producer that prepares frames |
 | `src/` | the service: slot arbitration, the layer stack, layers, the upload governor, the iDrive 7 and iDrive 8 backends, the socket | — (one process, `hmi_5000`) |
 | `include/`, `client/` | the C++ client and protocol, `libcluster_render_client.a` on the unit | native producers |
 | `js/cluster_render_client.js` | the Node 8 client | OAP apps |
@@ -274,15 +274,34 @@ within one budget (`src/governor.h`, `kit/upload_pacer.h`):
   heartbeat silence), a retransmission timeout on that
   connection, or window probes pending 500 ms or more in the second.
 - Within the cap the top layers write first. A video frame whose exact
-  write the budget cannot cover (on the HUD: while the cluster's writes
-  wait, below) goes as packed 4x4 blocks (with `pan_blocks`), the exact
+  write the budget cannot cover goes packed (with `pan_blocks`), the exact
   picture follows when the budget allows, and only the newest frame waits.
+  Packed is tiles on iDrive 7, 4x4 blocks elsewhere (on the HUD, only while
+  the cluster's writes wait, below).
+- **Video tiles** (iDrive 7, whose cluster draws GLSL ES 3.00; blocks when
+  the renderer refuses their shader or with `instancing = 0`). A moving
+  picture goes as 16x16 tiles in one persistent buffer, unpacked by the
+  shader (`kit/video_tiles.h`). Each 8x8 quarter of a tile takes 4 to 60
+  bytes: one colour, a straight edge between two, or two colours with 1 to 3
+  bits a pixel, with all its chroma where that pays. The kinds are chosen so
+  that a write takes at most the bytes the budget has saved up for the layer
+  since its last one, so the budget is never in debt for tiles. At 1088x480
+  a moving map takes about 70 KB a frame at 2000 KB/s and 30 a second. When
+  that would make the picture worse than 4x4 blocks do, it waits for more
+  bytes, to 8 a second at the least: a dense map at 1920x720 and 2000 KB/s
+  goes about 10 times a second. Only tiles that changed are written, and
+  with bytes to spare those coded coarsely are written again, better. A
+  write never touches what the shown picture is drawn from
+  (`src/tile_upload.h`), so a refused one leaves it as it was.
+- **Levels.** With tiles a video is drawn with the levels it came with, and
+  `level_bits` only says which differences are noise: levels equal once
+  rounded by it are the same. Without tiles the levels drawn are rounded.
 - **Map updates.** A map can ask for smaller uploads with `map_updates` 1.
   The service keeps at most one waiting shared slot and releases superseded
   pictures without copying them. It trims exact writes to changed bytes,
   subdividing small regions along 32-pixel luma and 16-sample chroma
-  boundaries when the savings cover the extra writes. A direct 1088×480
-  map compares each packed update with its destination buffer. When cheaper
+  boundaries when the savings cover the extra writes. Without video tiles, a
+  direct 1088×480 map compares each packed update with its destination buffer. When cheaper
   it sends a table of distinct 4×4 blocks and their indices in that same
   buffer. This preserves the packed colours and detail. A refused map shader
   falls back to direct blocks. A whole exact refresh can span several
@@ -290,12 +309,11 @@ within one budget (`src/governor.h`, `kit/upload_pacer.h`):
   at least 16 ms between ordinary writes even when a deadline was missed.
 - **Always packed.** A video layer sent with `always_packed` 1 (optional,
   PROTOCOL.md; only to a service whose hello has `always_packed` 1) writes
-  every update as packed 4x4 blocks, never the exact atlas, for about a
-  third of the bytes. Updates are planned as exact ones (the tiles,
-  `dirty_threshold`, `settle_ms`), and only the blocks in them that changed
-  are written, in place, in at most 64 rects. The whole packed buffer goes
-  with the layer's first write in a scene and after a failed write; a still
-  picture writes nothing. waze-on-cluster's `always_packed` key uses it
+  every update packed, never the exact atlas. Updates are planned as exact
+  ones (the tiles, `dirty_threshold`, `settle_ms`), and only what changed in
+  them is written. The whole picture goes with the layer's first write in a
+  scene, and with blocks after a failed write; a still picture writes
+  nothing once its tiles are as good as they get. waze-on-cluster's `always_packed` key uses it
   (its README, "Experimental: hosted_vpp_scale and always_packed"). Layers
   without it write as above.
 - **Bandwidth for a layer.** A layer sent with `others_fps` (PROTOCOL.md
@@ -315,8 +333,8 @@ within one budget (`src/governor.h`, `kit/upload_pacer.h`):
 - **The HUD's share.** While `hud` has a layer, its layers and assets write
   from up to half of the budget, only as much as they spend; what the HUD
   leaves goes to the cluster. With the cluster idle the HUD gets the whole
-  cap. Together they never exceed it. A new HUD video frame (with
-  `pan_blocks`) goes as packed blocks while the cluster's side of the budget
+  cap. Together they never exceed it. As blocks, a new HUD video frame (with
+  `pan_blocks`) goes packed while the cluster's side of the budget
   is in debt, and exact otherwise, so a moving map on both keeps the HUD at
   its rate and leaves the cluster most of the cap.
 - Video tiles wholly covered by opaque layers drawn above them are not
@@ -358,10 +376,10 @@ pack: n=12 ... pool_mean=4100 pool_p95=5200 pool_max=6020
 
 | Step | What it times |
 |---|---|
-| `take` | copying a frame into the layer, rounding its levels on the way (one pass): out of its shared slot when the layer stages it, or out of the client's message or slot when it arrives |
+| `take` | copying a frame into the layer, without video tiles rounding its levels on the way (one pass): out of its shared slot when the layer stages it, or out of the client's message or slot when it arrives |
 | `tiles` | comparing the frame with what the buffer holds, 64x64 tile by tile, and planning the write (whole, rects, quiet tiles); also the packed picture's comparison and held tiles' check |
 | `trim` | narrowing a map's planned rects to the bytes that differ (`map_updates`) |
-| `pack` | packing 4x4 blocks: the picture's blocks on the loop thread and two helpers, or with `always_packed` finding the blocks that changed and packing those; `pool_…` is the CPU time of every packing thread together |
+| `pack` | finding and coding the tiles that changed, on the loop thread; or packing 4x4 blocks: the picture's on the loop thread and two helpers, or with `always_packed` finding the blocks that changed and packing those; `pool_…` is the CPU time of every packing thread together |
 | `map` | the map's block dictionary and its diff with the bank written before (`map_updates`) |
 | `write` | handing the rects to the renderer (`setData`), each rect's rows gathered first |
 | `stage` | a layer's update once its frame clock and the budget let it go, the steps above included (`take` only for a frame from a shared slot); updates that find nothing to write count too |
@@ -373,7 +391,7 @@ Timing costs a few clock reads a step and is always on.
 
 | Kind | What the client sends | What the service does |
 |---|---|---|
-| video | 4:2:0 atlases (`w*h*3/2` bytes) | one persistent buffer; only 64x64 tiles that changed past a noise filter are written, settled after `settle_ms`; packed 4x4 blocks for motion the budget cannot cover; newest frame only |
+| video | 4:2:0 atlases (`w*h*3/2` bytes) | one persistent buffer; only 64x64 tiles that changed past a noise filter are written, settled after `settle_ms`; packed as tiles or 4x4 blocks for motion the budget cannot cover; newest frame only |
 | image | RGBA rectangles that changed | one persistent RGBA8 buffer, written in those rectangles at most `fps` a second |
 | effect | a fragment shader (GLSL ES 1.00, or 3.00 with a vertex shader of its own), uniforms (arrays too), binds to assets, its blending and colour mask | a quad drawn by it; `u_time` at `time_fps`, or from the renderer's own clock |
 | text | a font once (an `r8` atlas and its glyph table), then strings | the line laid out (advances, kerning, alignment, UTF-8), two triangles a glyph in vertex buffers the scene keeps, rewritten in place when the string changes, at most 30 times a second within the budget; up to 256 glyphs a layer |
@@ -432,7 +450,8 @@ Beside the layers:
   one draw by `gl_InstanceID` (PROTOCOL.md "Draw modes and instances").
   Instances are on as shipped on iDrive 7, whose cluster draws GLSL ES 3.00
   and instanced draws; `instancing = 0` in `cluster-render.conf` turns them
-  off, and with them the GLSL ES 3.00 shader for distance-field text. On
+  off, and with them the GLSL ES 3.00 shaders for distance-field text and
+  video tiles. On
   iDrive 8 they are off (`id8_instancing = 0`): whether its cluster draws
   them is not known.
 - **Part hierarchies:** a mesh part can follow another part or a pivot that

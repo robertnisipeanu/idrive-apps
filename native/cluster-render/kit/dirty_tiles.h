@@ -89,6 +89,9 @@ public:
      * it is written (0: as long as it stays quiet). */
     UploadPlanner(uint32_t w, uint32_t h, uint32_t bpp, uint32_t tile_w, uint32_t tile_h,
                   uint32_t threshold = 0, int64_t settle_ms = 0);
+    /* Differences are taken between levels rounded to multiples of 2^bits
+     * (yuv_atlas.h round_levels(), bits 0-3), whatever is written. */
+    void round(unsigned bits) { level_bits_ = bits; }
 
     /* Plans writing cur over a texture holding shown. shown null: the whole
      * frame. hidden (tiles(), row by row): nonzero for a hidden tile (above);
@@ -109,6 +112,7 @@ public:
 
 private:
     uint32_t w_, h_, bpp_, tile_w_, tile_h_, cols_, rows_, threshold_;
+    unsigned level_bits_ = 0;
     int64_t settle_ms_;
     std::vector<int64_t> quiet_since_;   /* per tile; -1: equal to what is shown */
     std::vector<size_t> open_runs_, next_runs_;
@@ -120,8 +124,20 @@ private:
 UploadPlan plan_upload(const uint8_t *prev, const uint8_t *cur, uint32_t w, uint32_t h, uint32_t bpp,
                        uint32_t tile_w, uint32_t tile_h);
 
-/* The largest absolute difference between a[i] and b[i] over n bytes. */
-uint8_t max_abs_diff(const uint8_t *a, const uint8_t *b, size_t n);
+/* The largest absolute difference between a[i] and b[i] over n bytes, each
+ * rounded to a multiple of 2^bits first. */
+uint8_t max_abs_diff(const uint8_t *a, const uint8_t *b, size_t n, unsigned bits = 0);
+/* The same over the rectangle r of two pictures w bytes wide; past limit any
+ * larger value. */
+uint8_t max_abs_diff(const uint8_t *a, const uint8_t *b, size_t w, const PixelRect &r, unsigned bits, uint32_t limit);
+/* Whether a and b are equal over n bytes, rounded so. */
+bool same_levels(const uint8_t *a, const uint8_t *b, size_t n, unsigned bits);
+
+/* Covers the marked cells of a w x h grid (row by row, nonzero: marked) with
+ * at most max rectangles in cells: each row's runs, a run under one of the
+ * same columns extending its rectangle; past max, every square of 2, then 4,
+ * 8 ... cells a side with a mark is marked whole. */
+void cover_cells(std::vector<uint8_t> *mask, uint32_t w, uint32_t h, size_t max, std::vector<PixelRect> *out);
 
 /* The rectangle's pixels with rows packed: a pointer into frame when the
  * rectangle spans whole rows, else into *scratch, which stays valid until the

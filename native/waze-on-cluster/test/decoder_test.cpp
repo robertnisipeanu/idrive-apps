@@ -5,7 +5,7 @@
  * task, an Android Auto one is waited for and cropped, and a session that
  * goes from one to the other and back sets VPP up for each. Its pictures: a
  * picture equal to the one before comes out as the same, unpacked, and the
- * others packed with their levels rounded; after forget_last, the same
+ * others packed with their exact levels; after forget_last, the same
  * picture once more packed. GPU copy: asked for with
  * MFXInitEx on page-aligned surfaces. A session that cannot be made or set
  * up with it is made again without, the sequence starting over as it began
@@ -292,8 +292,8 @@ int main()
         r.feed(nullptr, false, 5);
         r.feed(kCarPlay, true, 5);
         r.feed(kAndroidAuto, true, 5);
-        expect(r.frames == std::vector<int>({4, 0, 0, 8, 0, -1, 0, 4, 0, 4}),
-               "the same pictures, the others rounded to 2 bits");
+        expect(r.frames == std::vector<int>({5, 0, 0, 6, 0, -1, 0, 5, 0, 5}),
+               "the same pictures, the others with their exact levels");
         expect(r.whole, "each atlas packed whole");
         expect(count("vpp-sync") == 9, "VPP on every frame with a picture");
         expect(r.dec.pack_us().n == 9, "each compared or packed");
@@ -301,7 +301,7 @@ int main()
         r.dec.forget_last();
         r.feed(nullptr, false, 5);
         r.feed(nullptr, false, 5);
-        expect(r.frames.size() == 12 && r.frames[10] == 4 && r.frames[11] == 0,
+        expect(r.frames.size() == 12 && r.frames[10] == 5 && r.frames[11] == 0,
                "after forget_last the last picture again is packed, then the same");
         /* Pictures differing only within level_bits rounding (4 vs 5, 254 vs 255)
          * come out as same without repacking; crossing a rounding boundary packs. */
@@ -310,8 +310,8 @@ int main()
         r.feed(nullptr, false, 254);
         r.feed(nullptr, false, 255);
         r.feed(nullptr, false, 253);
-        expect(r.frames.size() == 17 && r.frames[12] == 0 && r.frames[13] == 0 && r.frames[14] == 255 &&
-                   r.frames[15] == 0 && r.frames[16] == 252,
+        expect(r.frames.size() == 17 && r.frames[12] == 0 && r.frames[13] == 0 && r.frames[14] == 254 &&
+                   r.frames[15] == 0 && r.frames[16] == 253,
                "rounded-level same_picture absorbs sub-rounding LSB noise");
     }
     {

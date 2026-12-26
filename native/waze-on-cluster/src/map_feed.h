@@ -137,10 +137,8 @@ struct FeedConfig {
     bool hud_keep_shown = false;
     /* A target shown smaller than the decoded frame (the HUD) gets the frame
      * scaled on the head unit to the size it is shown at (atlas_scale.h), on
-     * a worker thread, at most video.fps a second, rounded to these level
-     * bits. */
+     * a worker thread, at most video.fps a second. */
     bool scale_down = true;
-    unsigned scaled_level_bits = 2;
     /* the HUD map's corners rounded (a twelfth of its height, at least 6 px) */
     bool hud_round_corners = true;
     /* the HUD map's dark background made black (see-through on a HUD) */
