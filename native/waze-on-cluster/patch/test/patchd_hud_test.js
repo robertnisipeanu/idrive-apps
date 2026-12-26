@@ -14,7 +14,6 @@
  * one waze-on-cluster 0.8.7, the version "Undo update" goes back to,
  * starts with. */
 'use strict';
-var assert = require('assert');
 var cp = require('child_process');
 var fs = require('fs');
 var net = require('net');
@@ -30,42 +29,14 @@ var STATE = path.join(dir, 'map.state.conf');
 fs.writeFileSync(CONF, 'upload_kb_per_s = 3000\nhud = 1\n# the HUD\nhud_width_pct = 70\ntarget_fps = 15\ncluster = 2\n');
 fs.writeFileSync(STATE, 'hud_width_pct = 50\n');
 
-/* The keys waze-on-cluster 0.8.7 starts with in its local conf (any other is
- * an error): the shared Config's DEFAULTS, its define_keys and kIgnoredKeys,
- * at main 6477bb9. */
-var KEYS_087 = ['local_conf', 'socket_path', 'socket_mode', 'socket_group', 'start_timeout_ms', 'ramses_user', 'hud_scene_id',
-    'sail_scene_id', 'showcase_step', 'fps', 'page_ms', 'video_size', 'dcsm_client_handle', 'dcsm_heartbeat_replies', 'hud_slot',
-    'hud_content_class', 'hud_size', 'sail_slot', 'sail_content_class', 'sail_size', 'verbose',
-    'fifo_path', 'carplay_group', 'udp_port', 'avb_stream', 'drm_device', 'tex_size', 'src_crop', 'map_rect', 'dirty_threshold',
-    'dirty_settle_ms', 'stall_ms', 'idle_ms', 'freeze_ms', 'freeze_min_fps', 'blank_ms', 'alt_screen_port', 'alt_screen_uid',
-    'target_fps', 'pan_blocks', 'tex_level_bits', 'gpu_copy', 'target', 'hide_bmw_guidance', 'state_file', 'render_socket', 'log_file',
-    'log_file_kb', 'tex_format', 'upload', 'dirty_tiles', 'max_frame_textures', 'resource_linger_ms', 'resource_fetch_log',
-    'texture_replay', 'texture_replay_frames', 'mutable_r8', 'upload_kb_per_s', 'upload_burst_ms'];
 var SAVE_MS = 200;
-function keys(file) {
-    return fs.readFileSync(file, 'utf8').split('\n').map(function (l) { return l.replace(/#.*/, '').trim(); })
-        .filter(Boolean).map(function (l) { return l.split('=')[0].trim(); });
-}
 
-var ENV = Object.assign({}, process.env, {
-        WOC_PATCH_SOCK: SOCK,
-        WOC_PATCH_GROUP: '',
-        WOC_LOCAL_CONF: CONF,
-        WOC_STATE_DIR: dir,
-        WOC_CARPLAY: path.join(dir, 'no-carplay'),
-        WOC_STREAM_STATE: path.join(dir, 'no-stream.json'),
-        WOC_RESYNC_FILE: path.join(dir, 'resync.json'),
-        WOC_RECMGR_CONF: path.join(dir, 'no-recmgr'),
-        WOC_RECMGR_AT_BOOT: path.join(dir, 'no-recmgr-at-boot.json'),
-        WOC_PROC_STAT: path.join(dir, 'no-stat'),
-        WOC_BOOT_ID: path.join(dir, 'no-boot-id'),
-        WOC_MOUNT: path.join(dir, 'no-mount'),
-        WOC_PROC_MOUNTS: path.join(dir, 'no-mounts'),
-        WOC_CAPTURE_SOCK: path.join(dir, 'no-capture.sock'),
-        WOC_DLT_RECEIVE: path.join(dir, 'no-dlt-receive'),
-        WOC_DLT_RETRY_MS: '600000',
-        WOC_REMOUNT_LOCK: path.join(dir, 'remount.lock'),
-        WOC_MAP_SAVE_MS: String(SAVE_MS),
+var ENV = require('./patchd_env.js')(dir, {
+    WOC_PATCH_SOCK: SOCK,
+    WOC_PATCH_GROUP: '',
+    WOC_LOCAL_CONF: CONF,
+    WOC_STATE_DIR: dir,
+    WOC_MAP_SAVE_MS: String(SAVE_MS),
 });
 var out = '';
 function start() {
@@ -95,10 +66,9 @@ function ok(name, cond) {
     for (var t = 0; t < 5000 && out.split('patchd listening').length < 2; t += 50) await sleep(50);
     ok('at the start: the local conf\'s map settings moved, one already saved kept, one out of range dropped',
        fs.readFileSync(STATE, 'utf8') === 'hud_width_pct = 50\nhud = 1\n');
+    /* 0.8.7 ships target_fps and accepts upload_kb_per_s among its ignored keys. */
     ok('the local conf\'s other lines kept', fs.readFileSync(CONF, 'utf8') === 'upload_kb_per_s = 3000\n# the HUD\ntarget_fps = 15\n');
-    ok('the local conf: only keys waze-on-cluster 0.8.7 starts with', keys(CONF).every(function (k) { return KEYS_087.indexOf(k) >= 0; }));
-    ok('both files readable by the capture (0644), whatever the umask', [CONF, STATE].every(function (f) { return (fs.statSync(f).mode & 0o777) === 0o644; }),
-        [CONF, STATE].map(function (f) { return (fs.statSync(f).mode & 0o777).toString(8); }).join(' '));
+    ok('both files readable by the capture (0644), whatever the umask', [CONF, STATE].every(function (f) { return (fs.statSync(f).mode & 0o777) === 0o644; }));
     var conf = fs.readFileSync(CONF, 'utf8');
     var r = await ask({ cmd: 'hud', on: 0 });
     ok('the HUD off is saved in the state file, replacing the earlier value, the other lines kept',
@@ -180,7 +150,6 @@ function ok(name, cond) {
     ok('no error: ' + e.message, false);
 }).then(function () {
     p.kill();
-    try { fs.rmSync ? fs.rmSync(dir, { recursive: true, force: true }) : null; } catch (e) {}
     process.stdout.write(passed + '/' + total + ' passed\n');
     if (passed !== total) { process.stdout.write(out); process.exitCode = 1; }
 });

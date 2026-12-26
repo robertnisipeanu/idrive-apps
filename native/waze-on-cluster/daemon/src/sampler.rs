@@ -436,23 +436,19 @@ impl Sampler {
         }
     }
 
-    fn event(&mut self, t: String) {
-        self.events.push(t);
-    }
-
     /// A source's read: its failure said once until it changes, its
     /// recovery once.
     fn check<T>(&mut self, source: &str, r: Result<T, String>) -> Option<T> {
         match r {
             Ok(v) => {
                 if self.errors.remove(source).is_some() {
-                    self.event(format!("{}: readable again", source));
+                    self.events.push(format!("{}: readable again", source));
                 }
                 Some(v)
             }
             Err(e) => {
                 if self.errors.get(source) != Some(&e) {
-                    self.event(format!("{}: {}", source, e));
+                    self.events.push(format!("{}: {}", source, e));
                     self.errors.insert(source.to_string(), e);
                 }
                 None
@@ -497,7 +493,7 @@ impl Sampler {
                 kept.push(p);
             } else {
                 self.open -= p.open_files();
-                self.event(format!("proc {}/{} gone", p.name, p.pid));
+                self.events.push(format!("proc {}/{} gone", p.name, p.pid));
             }
         }
         for (name, pid, start) in found {
@@ -507,7 +503,7 @@ impl Sampler {
             let uid = read(&join(&proc_, &format!("{}/status", pid))).ok().and_then(|s| {
                 s.lines().find_map(|l| l.strip_prefix("Uid:")).and_then(|r| r.split_whitespace().next()).and_then(|u| u.parse().ok())
             });
-            self.event(format!("proc {}/{} found", name, pid));
+            self.events.push(format!("proc {}/{} found", name, pid));
             kept.push(Proc { name, pid, start, uid, threads: BTreeMap::new(), ticks: None });
         }
         kept.sort_by(|a, b| WATCH.iter().position(|w| w.0 == a.name).unwrap_or(99).cmp(&WATCH.iter().position(|w| w.0 == b.name).unwrap_or(99)).then(a.pid.cmp(&b.pid)));
@@ -642,7 +638,7 @@ impl Sampler {
                 }
             };
             if self.sessions.get(s) != Some(&text) {
-                self.event(format!("session {}: {}", s, text));
+                self.events.push(format!("session {}: {}", s, text));
                 self.sessions.insert(s, text);
             }
         }
@@ -733,20 +729,20 @@ impl Sampler {
                 }
             }
         }
+        let field = |j: &Json, k: &str| {
+            let v = j.get(k);
+            if v.is_undef() { "-".to_string() } else { v.js_string() }
+        };
         /* the map's state */
         let status = join(&self.r.render, "status.json");
         if let Some(text) = self.changed("render status.json", &status, |s| &mut s.map_stamp) {
             if let Some(j) = self.check("render status.json content", Json::parse(&text).ok_or_else(|| format!("{}: not JSON", status))) {
-                let f = |k: &str| {
-                    let v = j.get(k);
-                    if v.is_undef() { "-".to_string() } else { v.js_string() }
-                };
                 let m = format!(
                     "map {} on {} (hosted {}), cluster {}, hud {} ({}), upload cap {} KB/s: {}",
-                    f("state"), f("target"), f("hosted"), f("cluster"), f("hud"), f("hud_state"), f("upload_cap_kb_per_s"), f("reason")
+                    field(&j, "state"), field(&j, "target"), field(&j, "hosted"), field(&j, "cluster"), field(&j, "hud"), field(&j, "hud_state"), field(&j, "upload_cap_kb_per_s"), field(&j, "reason")
                 );
                 if m != self.map_text {
-                    self.event(m.clone());
+                    self.events.push(m.clone());
                     self.map_text = m;
                 }
             }
@@ -755,13 +751,9 @@ impl Sampler {
         let wifi = self.r.wifi.clone();
         if let Some(text) = self.changed("CarPlay Wi-Fi band", &wifi, |s| &mut s.wifi_stamp) {
             if let Some(j) = self.check("CarPlay Wi-Fi band content", Json::parse(&text).ok_or_else(|| format!("{}: not JSON", wifi))) {
-                let f = |k: &str| {
-                    let v = j.get(k);
-                    if v.is_undef() { "-".to_string() } else { v.js_string() }
-                };
-                let w = format!("CarPlay Wi-Fi: session {}, {} on {} at {} MHz ({})", f("carplay"), f("band"), f("iface"), f("freq"), f("reason"));
+                let w = format!("CarPlay Wi-Fi: session {}, {} on {} at {} MHz ({})", field(&j, "carplay"), field(&j, "band"), field(&j, "iface"), field(&j, "freq"), field(&j, "reason"));
                 if w != self.wifi_text {
-                    self.event(w.clone());
+                    self.events.push(w.clone());
                     self.wifi_text = w;
                 }
             }
@@ -828,16 +820,14 @@ impl Sampler {
         for i in gone.into_iter().rev() {
             let p = self.procs.remove(i);
             self.open -= p.open_files();
-            self.event(format!("proc {}/{} gone", p.name, p.pid));
+            self.events.push(format!("proc {}/{} gone", p.name, p.pid));
         }
         for w in SESSIONS {
             if !self.procs.iter().any(|p| p.name == w) {
                 cpu.push(format!("{}/-", w));
             }
         }
-        if !cpu.is_empty() {
-            parts.push(format!("cpu={}", cpu.join(" ")));
-        }
+        parts.push(format!("cpu={}", cpu.join(" ")));
 
         let mut out: Vec<String> = self.events.drain(..).map(|e| format!("{} # {}", time, e)).collect();
         let prev = self.at.replace(now_mono);

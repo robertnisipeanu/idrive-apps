@@ -32,11 +32,7 @@ process.env.WOC_PATCH_REPORT = path.join(dir, 'run', 'mgu-patches', 'waze-on-clu
 var report = require('../patch_report.js');
 var CP = path.join(__dirname, '..', 'carplay_patch.js'), AA = path.join(__dirname, '..', 'aapd_patch.js'), PATCHD = path.join(__dirname, '..', 'patchd.js');
 
-var fails = 0;
-function ok(name, cond, detail) {
-    process.stdout.write((cond ? 'ok   ' : 'FAIL ') + name + (detail !== undefined && !cond ? '  — ' + detail : '') + '\n');
-    if (!cond) fails++;
-}
+var ok = require('./checks.js')();
 function status(script, args) {
     var r = require('./fast_cli.js').execute([script, 'status'].concat(args));
     return { out: r.stdout || '', report: report.parse(r.stdout) };
@@ -92,7 +88,7 @@ var part = require('./part.js')(['others', 'start']);
 if (part.name === 'start') {
     write('carplay-nourl', synthetic.build({}).buf);
     write('aapd-junk', Buffer.from('not an ELF file\n'));
-    startRead().catch(function (err) { ok('no exception', false, err.stack); }).then(function () { process.exit(fails ? 1 : 0); });
+    startRead().catch(function (err) { ok('no exception', false, err.stack); }).then(function () { process.exit(ok.fails ? 1 : 0); });
     return;
 }
 
@@ -316,7 +312,7 @@ async function startRead() {
     ok('patchd: without the tool\'s version no report is written', !fs.existsSync(f));
     q.c.kill();
 
-    if (!await part.others) fails++;
-    process.stdout.write(fails ? '\n' + fails + ' check(s) failed\n' : '\nall checks passed\n');
-    process.exit(fails ? 1 : 0);
+    if (!await part.others) ok.fails++;
+    process.stdout.write(ok.fails ? '\n' + ok.fails + ' check(s) failed\n' : '\nall checks passed\n');
+    process.exit(ok.fails ? 1 : 0);
 })().catch(function (err) { process.stdout.write('FAIL ' + err.stack + '\n'); process.exit(1); });

@@ -30,11 +30,7 @@ var PATCHD = path.join(__dirname, '..', 'patchd.js');
 var RETRY_MS = 100;
 var FAULT = process.env.PATCHD_DLT_TEST_FAULT;   /* early | late | uncaught: the cleanup check's run */
 
-var fails = 0;
-function ok(name, cond, detail) {
-    process.stdout.write((cond ? 'ok   ' : 'FAIL ') + name + (detail !== undefined && !cond ? '  — ' + detail : '') + '\n');
-    if (!cond) fails++;
-}
+var ok = require('./checks.js')();
 
 /* However the test ends, every patchd it started is SIGKILLed and the folder
  * removed (tmp.js), which ends any fake dlt-receive a patchd left running. */
@@ -407,8 +403,7 @@ async function lifecycle() {
     ok('receiving: one recovery log line', count(r.patchd, /dlt-receive: receiving DLT after \d+ failed starts/) === 1, r.patchd.join('\n'));
     var runsAtStream = r.dlt.runs;
 
-    /* The read-only logs socket (Save logs): the rings and DLT health, at
-     * once, then closed; anything but "logs" closes it unanswered. */
+    /* Save logs receives the rings and DLT health in one reply before the socket closes. */
     var ls = path.join(path.dirname(p.sock), 'patch-logs.sock');
     ok('logs socket: there, 0660', fs.existsSync(ls) && (fs.statSync(ls).mode & 0o777) === 0o660);
     var got = await logsSock(ls, '{"cmd":"logs"}\n');
@@ -505,13 +500,13 @@ async function main() {
     fakeCapture(DEFAULT_CAPTURE_SOCK).state = 'open';
     if (FAULT) return lifecycle();
     policy();
-    var faultRuns = ['early', 'late', 'uncaught'].map(faultRun);
+    var faults = ['early', 'late', 'uncaught'];
+    var faultRuns = faults.map(faultRun);
     await Promise.all([backoff(), lifecycle(), missing(), capturePolls(), windowGates()]);
     var faultResults = await Promise.all(faultRuns);
 
     /* A run that fails before patchd answers, after, or with an uncaught
      * exception still reports the failure and leaves no patchd behind. */
-    var faults = ['early', 'late', 'uncaught'];
     for (var i = 0; i < faults.length; i++) {
         var f = faults[i];
         var res = faultResults[i];
@@ -521,6 +516,6 @@ async function main() {
 }
 
 main().catch(function (e) { ok('no exception', false, e.stack); }).then(function () {
-    process.stdout.write(fails ? fails + ' FAILED\n' : 'all passed\n');
-    process.exit(fails ? 1 : 0);
+    process.stdout.write(ok.fails ? ok.fails + ' FAILED\n' : 'all passed\n');
+    process.exit(ok.fails ? 1 : 0);
 });

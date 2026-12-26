@@ -20,28 +20,10 @@
 
 #include "../src/dcsm27_port.h"
 #include "log.h"
+#include "test_calls.h"
+#include "test_ok.h"
 
 using namespace crs;
-
-static int failures;
-static std::vector<std::string> calls;
-
-static void ok(const char *name, bool cond)
-{
-    std::printf("%-4s %s\n", cond ? "ok" : "FAIL", name);
-    if (!cond) failures++;
-}
-
-static bool calls_are(const std::string &want)
-{
-    std::string got;
-    for (auto &c : calls) got += (got.empty() ? "" : "; ") + c;
-    calls.clear();
-    if (got == want)
-        return true;
-    std::printf("     got  \"%s\"\n     want \"%s\"\n", got.c_str(), want.c_str());
-    return false;
-}
 
 struct Wire : Dcsm27Wire {
     bool refuse = false;

@@ -36,11 +36,7 @@ var earlier = require('./earlier_patcher.js');
 var locator = require('../carplay_locate.js');
 var fixtures = require('./carplay_mutations.js')(REF).oldRelease();
 
-var fails = 0;
-function ok(name, cond, detail) {
-    process.stdout.write((cond ? 'ok   ' : 'FAIL ') + name + (detail !== undefined && !cond ? '  — ' + detail : '') + '\n');
-    if (!cond) fails++;
-}
+var ok = require('./checks.js')();
 /* `apply`: an earlier release's patch of the file (this version has none). */
 function run(args) { return require('./fast_cli.js').invoke([earlier.scriptFor(args, SCRIPT)].concat(args)); }
 
@@ -105,23 +101,23 @@ try {
         fs.writeFileSync(tgt, REF, { mode: 0o755 });
         var a = run(['apply', '--target', tgt, '--panel', 'high', '--sink', 'udp://127.0.0.1:20557?mime_type=video/H264', '--yes']);
         if (a.code !== 0) throw new Error(a.out);
-        return fs.readFileSync(tgt);
     }
-    var pr = patchedRef();
+    patchedRef();
     [tgt + '.woc-orig', tgt + '.woc-orig.json'].forEach(function (x) { fs.unlinkSync(x); });
     r = run(['status', '--target', tgt]);
     ok('the proven build patched, no backup: restorable', /^restorable: yes$/m.test(r.out) && /^backup:\s+none$/m.test(r.out), r.out);
     r = run(['revert', '--target', tgt, '--yes']);
     ok('the proven build patched, no backup: revert writes its shipped bytes, byte-exact', r.code === 0 && /the build's shipped bytes/.test(r.out) &&
         fs.readFileSync(tgt).equals(REF) && (fs.statSync(tgt).mode & 0o7777) === 0o755, r.out);
-    pr = patchedRef();
+    patchedRef();
     var bk = fs.readFileSync(tgt + '.woc-orig');
     bk[0x1000] ^= 1;
     fs.writeFileSync(tgt + '.woc-orig', bk);
     r = run(['revert', '--target', tgt, '--yes']);
     ok('the proven build patched, its backup not the recorded original: rebuilt from its shipped bytes, the backup never written', r.code === 0 &&
         fs.readFileSync(tgt).equals(REF), r.out);
-    pr = patchedRef();
+    patchedRef();
+    var pr = fs.readFileSync(tgt);
     [tgt + '.woc-orig', tgt + '.woc-orig.json'].forEach(function (x) { fs.unlinkSync(x); });
     var elsewhere = Buffer.from(pr);
     elsewhere[0x1000] ^= 1;
@@ -145,7 +141,7 @@ try {
     r = run(['revert', '--target', tgt, '--yes']);
     ok('the shipped bytes with mode 0700, no backup: revert leaves the mode', r.code === 0 && (fs.statSync(tgt).mode & 0o7777) === 0o700 && fs.readFileSync(tgt).equals(REF), r.out);
     fs.chmodSync(tgt, 0o755);
-    fs.writeFileSync(tgt, patchedRef());
+    patchedRef();
     var bogus = Buffer.from(REF);
     bogus[0x1000] ^= 1;
     fs.writeFileSync(tgt + '.woc-orig', bogus);
@@ -157,5 +153,5 @@ try {
     cp.execFileSync('rm', ['-rf', dir]);
 }
 
-process.stdout.write(fails ? ('\n' + fails + ' check(s) failed\n') : '\nall checks passed\n');
-process.exit(fails ? 1 : 0);
+process.stdout.write(ok.fails ? ('\n' + ok.fails + ' check(s) failed\n') : '\nall checks passed\n');
+process.exit(ok.fails ? 1 : 0);

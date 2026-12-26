@@ -427,8 +427,17 @@ function linear(buf, start, end) {
     return out;
 }
 
+/* The functions holding a rip-relative lea of one of `offs`: [{ off, end }]. */
+function funcsLoading(im, offs) {
+    var refs = leaRefs(im, offs), out = [];
+    Object.keys(refs).forEach(function (k) {
+        refs[k].forEach(function (p) { var f = im.func(p); if (f && !out.some(function (g) { return g.off === f.off; })) out.push(f); });
+    });
+    return out;
+}
+
 module.exports = {
-    linear: linear,
+    linear: linear, funcsLoading: funcsLoading,
     parseElf: parseElf, Image: Image, noteBuildId: buildId, scan: scan, namedString: namedString, leaRefs: leaRefs,
     funcOfString: funcOfString, relocated: relocated, hex32: hex32, version: version, SWITCH: SWITCH, switchSlots: switchSlots,
     any: any, stringAt: stringAt, parseRelocs: parseRelocs, buildId: elfBuildId,

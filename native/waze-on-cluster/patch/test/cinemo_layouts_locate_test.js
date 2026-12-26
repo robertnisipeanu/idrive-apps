@@ -39,11 +39,7 @@ var KNOWN = {
     '92b581bb4a1be00d4d18d4e9df887cc77517c610': FACTS_22,
 };
 
-var fails = 0;
-function ok(name, cond, detail) {
-    process.stdout.write((cond ? 'ok   ' : 'FAIL ') + name + (detail !== undefined && !cond ? '  — ' + detail : '') + '\n');
-    if (!cond) fails++;
-}
+var ok = require('./checks.js')();
 function hexFacts(f) { var o = {}; L.FACTS.forEach(function (k) { if (f && k in f) o[k] = f[k].toString(16); }); return JSON.stringify(o); }
 function sha(b) { return crypto.createHash('sha256').update(b).digest('hex'); }
 
@@ -54,10 +50,10 @@ var SRC = process.env.CINEMO_CP_LIB || '';
 var others = (process.env.CINEMO_CP_LIBS || '').split(':').filter(Boolean);
 if (!fs.existsSync(SRC)) {
     process.stdout.write('SKIP: set CINEMO_CP_LIB to a copy of the unit\'s /usr/lib/cinemo/libNmeCarPlay.so (carplay 22.28.3)\n');
-    process.exit(fails ? 1 : 0);
+    process.exit(ok.fails ? 1 : 0);
 }
 var REF = fs.readFileSync(SRC);
-if (sha(REF) !== REF_SHA) { process.stdout.write('SKIP: CINEMO_CP_LIB is not carplay 22.28.3\'s libNmeCarPlay.so\n'); process.exit(fails ? 1 : 0); }
+if (sha(REF) !== REF_SHA) { process.stdout.write('SKIP: CINEMO_CP_LIB is not carplay 22.28.3\'s libNmeCarPlay.so\n'); process.exit(ok.fails ? 1 : 0); }
 var ref = L.lib(REF);
 ok('the reference locates to the recorded facts', ref.ok && ref.buildId === '7eaabb0fd9fdb8450394dea0a9367f46a2de9c59' &&
    hexFacts(ref.facts) === hexFacts(FACTS_22), (ref.reason || '') + ' ' + hexFacts(ref.facts));
@@ -129,5 +125,5 @@ refused('SetInitialInfoResponse\'s log text twice', function (b) {
     bytes(b, o2, Buffer.from('[0x%p]->SetInitialInfoResponse()', 'latin1').slice(0, u.length - 1).toString('hex'));
 });
 
-process.stdout.write(fails ? fails + ' failed\n' : 'all passed\n');
-process.exit(fails ? 1 : 0);
+process.stdout.write(ok.fails ? ok.fails + ' failed\n' : 'all passed\n');
+process.exit(ok.fails ? 1 : 0);

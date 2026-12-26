@@ -52,4 +52,4 @@ function fetch(pattern) {
     }
 }
 
-module.exports = { list: list, has: has, fetch: fetch, REPO: REPO };
+module.exports = { git: git, list: list, has: has, fetch: fetch, REPO: REPO };

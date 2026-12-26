@@ -733,12 +733,10 @@ function isMarker(line) {
 var avbLines = [];
 var AVB_MARKERS = [
     '301a9ee',             /* the CarPlay->Kombi video stream id */
-    'CarPlay', 'D14_1722', 'Talker', 'talker', 'TalkerActive',
+    'CarPlay', 'D14_1722', 'Talker', 'talker',
 ];
-function isAvbMarker(line) {
-    for (var i = 0; i < AVB_MARKERS.length; i++)
-        if (line.indexOf(AVB_MARKERS[i]) >= 0) return true;
-    return false;
+function hasMarker(line, markers) {
+    return markers.some(function (marker) { return line.indexOf(marker) >= 0; });
 }
 
 function log(line) {
@@ -1632,7 +1630,7 @@ function followCarplayJournal() {
             var text = ts + ' ' + ident + pid + ': ' + msg;
             pushCarplay({ t: now, msg: own(text.slice(0, 4096)), marker: isMarker(msg) });
         } else if (unit === 'avbstreamhandler.service' || unit === 'avbsourcesinkcontroller.service') {
-            if (!isAvbMarker(msg)) return;
+            if (!hasMarker(msg, AVB_MARKERS)) return;
             avbLines.push({ t: now, msg: own(msg.slice(0, 4096)) });
             if (avbLines.length > 400) avbLines.shift();
         }
@@ -1648,11 +1646,6 @@ function followCarplayJournal() {
  * carplayLines; the CarPlay->Kombi stream's ids and any AVB talker message to
  * avbLines. Kept lines are copied, so they do not pin the chunk they came from. */
 var DLT_AVB_MARKERS = ['301a9ee', 'CarPlay_Kombi', 'D14_1722', 'alker'];
-function isDltAvbMarker(line) {
-    for (var i = 0; i < DLT_AVB_MARKERS.length; i++)
-        if (line.indexOf(DLT_AVB_MARKERS[i]) >= 0) return true;
-    return false;
-}
 var dltErrorLogged = false;
 function own(s) { return Buffer.from(s, 'utf8').toString('utf8'); }
 
@@ -1757,7 +1750,7 @@ function followDlt() {
             if (isMarker(line)) {
                 var trimmed = end < line.length ? line.slice(0, end) : line;
                 pushCarplay({ t: now, msg: own('DLT ' + trimmed.slice(0, 4096)), marker: true });
-            } else if (isDltAvbMarker(line)) {
+            } else if (hasMarker(line, DLT_AVB_MARKERS)) {
                 var trimmedAvb = end < line.length ? line.slice(0, end) : line;
                 avbLines.push({ t: now, msg: own('DLT ' + trimmedAvb.slice(0, 4096)) });
                 if (avbLines.length > 400) avbLines.shift();
@@ -2157,7 +2150,6 @@ function revertFile(t, noRestart, dropBackup, done) {
     runPatch(t, (t === AA ? ['revert', '--yes'].concat(AA_FILES) : ['revert', '--target', TARGET, '--yes']).concat(dropBackup ? ['--drop-backup'] : []),
         'revert', noRestart, done);
 }
-function revert(noRestart, dropBackup, done) { revertFile(CP, noRestart, dropBackup, done); }
 
 /* ---- the patches in memory (inmem.js, PATCH.md "In memory") ----
  *
@@ -2297,7 +2289,7 @@ function inmemApply(t, args, noRestart, done, run, preSt) {
                     done(null, null, null, null, t.name + ' runs as it ships: ' + why + '; it is tried again at the next head-unit start');
                     return;
                 }
-                activate(t, 'apply', noRestart, done, undefined, false, run);
+                activateWith(activationIO, t, 'apply', noRestart, done, undefined, false, run);
             });
         });
     }
@@ -2324,15 +2316,9 @@ function inmemRevert(t, noRestart, removal, done, run) {
             : function (cb) { cb(null, null, null); })(function (pErr, roErr, diskActivation) {
             if (pErr) { done(pErr, roErr, null); return; }
             if (!planText) { done(null, roErr, diskActivation || null); return; }
-            activate(t, 'revert', noRestart, function (e, r, a) { done(e, roErr || r, a || diskActivation || null); }, planText, diskActivation === 'deferred', run);
+            activateWith(activationIO, t, 'revert', noRestart, function (e, r, a) { done(e, roErr || r, a || diskActivation || null); }, planText, diskActivation === 'deferred', run);
         });
     });
-}
-
-/* What t runs against what is wanted (action): nothing to do, a restart
- * where allowed (restartBlocked), else pending until the next start. */
-function activate(t, action, noRestart, done, planText, keepPending, run) {
-    activateWith(activationIO, t, action, noRestart, done, planText, keepPending, run);
 }
 
 var activationIO = {
@@ -2340,6 +2326,8 @@ var activationIO = {
     writePending: writePending, restartUnit: restartUnit, afterStart: afterStart, log: log
 };
 
+/* What t runs against what is wanted (action): nothing to do, a restart
+ * where allowed (restartBlocked), else pending until the next start. */
 function activateWith(io, t, action, noRestart, done, planText, keepPending, run) {
     io.memOf(t, function (pid, mem) {
         if (action === 'apply' ? io.runsPatch(t, pid, mem) : mem === 'stock' || !pid) {
@@ -2390,15 +2378,17 @@ function dropPlan(t, why) {
     log(t.name + ': the patch in memory goes: ' + why);
 }
 
+function hookResult(which, cb, code, status, conflict, reset) {
+    log(which + ': ' + status);
+    var r = { status: status };
+    if (conflict) r.conflict = conflict;
+    if (reset) r.reset = true;
+    cb(code, r);
+}
+
 /* The install hooks' step for carplay: cb(code, {status, conflict}). */
 function inmemHook(which, cb) {
-    function out(code, status, conflict, reset) {
-        log(which + ': ' + status);
-        var r = { status: status };
-        if (conflict) r.conflict = conflict;
-        if (reset) r.reset = true;
-        cb(code, r);
-    }
+    var out = hookResult.bind(null, which, cb);
     if (which === 'deactivate') {
         inmemRevert(CP, true, true, function (err, roErr, activation) {
             if (roErr) log('WARNING: ' + roErr.message + ' — the next head-unit start mounts / read-only again');
@@ -2436,7 +2426,7 @@ function inmemHook(which, cb) {
         if (cc) dropPlan(CP, cc);
         if (conflict) {
             if (!ours || st.foreign || !st.restorable) { out(0, 'carplay left as it is: ' + conflict, conflict); return; }
-            revert(true, true, function (rErr) {
+            revertFile(CP, true, true, function (rErr) {
                 inmem.disarm('carplay');
                 out(rErr ? 1 : 0, rErr ? 'putting carplay back failed: ' + rErr.message : 'carplay put back as it ships; not patched: ' + conflict, conflict);
             });
@@ -2463,13 +2453,7 @@ function inmemHook(which, cb) {
  * recovery turned off stays off for the files it turned off, unless this
  * version's patch revision is newer than the turned-off one. */
 function aaHook(which, cb) {
-    function out(code, status, conflict, reset) {
-        log(which + ': ' + status);
-        var r = { status: status };
-        if (conflict) r.conflict = conflict;
-        if (reset) r.reset = true;
-        cb(code, r);
-    }
+    var out = hookResult.bind(null, which, cb);
     if (which === 'deactivate') {
         readAaState(function (st0) {
             if (st0.state === 'absent') { inmem.disarm('aapd'); try { inmem.remove('aapd'); } catch (e) {} out(0, st0.conflict); return; }
@@ -2677,12 +2661,6 @@ function recentReboots(now) {
     try { at = JSON.parse(fs.readFileSync(REBOOTS_FILE, 'utf8')).at; } catch (e) {}
     return (Array.isArray(at) ? at : []).filter(function (t) { return isFinite(t) && t <= now && now - t < REBOOT_SPACING_MS; });
 }
-function fsyncDir(dir) {
-    try {
-        var fd = fs.openSync(dir, 'r');
-        try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-    } catch (e) {}
-}
 function recordReboots(times) {
     try { fs.mkdirSync(STATE_DIR, 0o755); } catch (e) { if (e.code !== 'EEXIST') throw e; }
     var tmp = REBOOTS_FILE + '.tmp.' + process.pid;
@@ -2693,7 +2671,7 @@ function recordReboots(times) {
         fs.fsyncSync(fd);
     } finally { fs.closeSync(fd); }
     fs.renameSync(tmp, REBOOTS_FILE);
-    fsyncDir(STATE_DIR);
+    try { record.fsyncPath(STATE_DIR); } catch (e) {}
 }
 
 /* CarPlay's cluster map view, which the preload's hooks in carplay apply
@@ -3191,11 +3169,9 @@ function handle(line, sock) {
         saveMapSettings(sock, 'hud-keep-shown-reply', { hud_keep_shown: msg.on }, 'the HUD map over pop-ups');
         return;
     }
-    /* CarPlay's cluster map view: not an operation on carplay either. */
+    /* View, layout and profile settings can change while a patch operation is busy. */
     if (msg.cmd === 'carplay-view') { carplayViewCmd(msg, sock); return; }
-    /* The cluster map layouts: not operations on carplay either. */
     if (/^layout(s|-set|-clear|-claimed)$/.test(msg.cmd)) { layoutCmd(msg, sock); return; }
-    /* The driver profile and its own settings: not operations on carplay either. */
     if (msg.cmd === 'profile' || msg.cmd === 'profile-own') { profileCmd(msg, sock); return; }
     if (msg.cmd === 'reboot') { rebootCmd(sock); return; }
 

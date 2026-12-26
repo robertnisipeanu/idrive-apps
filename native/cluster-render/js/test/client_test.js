@@ -1,49 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Robert Nisipeanu
-/* The Node client (../cluster_render_client.js) against the service on the
- * host with fake display backends (test/host_service.cpp): hello; a video
- * layer stalled until its first frame, then shown; an image overlay of a
- * second client in the same target; the stock HMI taking the slot and a
- * contending layer winning it back; the budget event; refusals; an asset
- * sampled by an effect with the renderer's u_time and a uniform array; a
- * mesh layer with a part, its geometry and an animation; the service
- * restarting under the client, whose layers, assets, parts and binds come
- * back by themselves; a synthetic scene file on the panel, shown with the
- * layers there waiting, its edit lines kept by key, a malformed one and one
- * changing nothing reported, and dropped; one with layers, the layers drawn
- * over it, hosting the map, shown and hidden, the other client told, and the
- * host ended when it is dropped; a host from a theme's layers (no scene),
- * kept before the connection and sent after the hello, live while a layer
- * of it is visible (the hosting event saying so, and why not), hidden with
- * hide (hosted, shown 0) and without it (not hosted), refused, a
- * refused move ending it on both sides, a host sent after a refused move
- * kept on both, unhosted, kept but not sent to an older service, ended when
- * the theme closes; a layer's hosted mark; a hidden preload layer keeping its target
- * loaded, shown when made visible and loaded again after the linger, made
- * again with preload after the restart, and preload 0 releasing the target;
- * an effect layer's look set with a preset or none, kept as the service
- * keeps it and made again so after the restart;
- * a layer's others_fps holding the other client (fps_cap) and releasing it
- * when set to 0, dropped, or the held client closes; render state and
- * samplers: an effect layer's blending set and changed, a part's depth
- * test, an rgba8 asset whose mip levels the service makes and an etc2rgba
- * one sent with its chain, and a factor the service lacks refused; a
- * canvas drawn in with stencil state and sampled on screen; to a service
- * without canvases (a rollback) nothing of a canvas sent, all of it to one
- * that takes them; a shared value a layer's uniform follows, set and
- * animated; a pivot, a part following it and an eased animation; a font
- * and text layers drawn by the service, a line of 64 glyphs one message of
- * its string; a quarantine told in place of the hello, nothing sent while it
- * holds, ended by close() with connect() saying hello again; close() and
- * connect() in one tick making one connection. */
+/* The Node client (../cluster_render_client.js) against the host service
+ * with fake display backends (test/host_service.cpp). */
 'use strict';
 
-const assert = require('assert');
 const { spawn } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
+const readline = require('readline');
 const { ClusterRender } = require('../cluster_render_client.js');
 const { Font, Text } = require('../cluster_render_text.js');
 
@@ -68,9 +34,54 @@ const scenes = fs.mkdtempSync('/tmp/crs-js-scenes-');
 const GAUGE = 'scene 0x010004f8\nnode gauge -\nnode needle_pivot gauge\nmesh needle needle_pivot u_color\n' +
     'mesh quad - u_color\n';
 
-function startService() {
+async function startService() {
     const p = spawn(bin, [sock, scenes], { stdio: ['pipe', 'pipe', 'ignore'] });
-    return new Promise((resolve) => p.stdout.once('data', () => resolve(p)));
+    const lines = readline.createInterface({ input: p.stdout });
+    let timer;
+    try {
+        await new Promise((resolve, reject) => {
+            timer = setTimeout(() => {
+                p.kill('SIGKILL');
+                reject(new Error('host_service startup timed out'));
+            }, 5000);
+            p.once('error', reject);
+            p.once('exit', (code, signal) =>
+                reject(new Error('host_service exited before ready: ' + (signal || code))));
+            lines.on('line', (line) => { if (line === 'ready') resolve(); });
+        });
+        return p;
+    } finally {
+        clearTimeout(timer);
+        lines.close();
+    }
+}
+
+function readFrames(s, messages, captureBinary) {
+    let buf = Buffer.alloc(0);
+    s.on('data', (d) => {
+        buf = Buffer.concat([buf, d]);
+        while (buf.length >= 5) {
+            const end = 4 + buf.readUInt32LE(0);
+            if (buf.length < end) break;
+            if (buf[4] === 0x4a) messages.push(JSON.parse(buf.slice(5, end).toString('utf8')));
+            else if (captureBinary) messages.push({ binary: true });
+            buf = buf.slice(end);
+        }
+    });
+    s.on('error', () => {});
+}
+
+function writeJson(s, msg) {
+    const body = Buffer.from(JSON.stringify(msg));
+    const head = Buffer.alloc(5);
+    head.writeUInt32LE(body.length + 1, 0);
+    head[4] = 0x4a;
+    s.write(Buffer.concat([head, body]));
+}
+
+function writeHello(s, extra) {
+    writeJson(s, Object.assign({ ev: 'hello', proto: 1, backend: 'id7',
+        targets: 'map:1088x480,panel:1920x720' }, extra));
 }
 
 function track(c) {
@@ -699,27 +710,10 @@ async function main() {
     let peer = null;
     const old = net.createServer((s) => {
         peer = s;
-        let buf = Buffer.alloc(0);
-        s.on('data', (d) => {
-            buf = Buffer.concat([buf, d]);
-            while (buf.length >= 5 && buf.length >= 4 + buf.readUInt32LE(0)) {
-                const len = buf.readUInt32LE(0);
-                got.push(buf[4] === 0x4a ? JSON.parse(buf.slice(5, 4 + len).toString('utf8')) : { binary: true });
-                buf = buf.slice(4 + len);
-            }
-        });
-        s.on('error', () => {});
+        readFrames(s, got, true);
     });
     const oldSock = sock + '.old';
     await new Promise((r) => old.listen(oldSock, r));
-    const hello = (extra) => {
-        const body = Buffer.from(JSON.stringify(Object.assign({ ev: 'hello', proto: 1, backend: 'id7',
-            targets: 'map:1088x480,panel:1920x720' }, extra)));
-        const head = Buffer.alloc(5);
-        head.writeUInt32LE(body.length + 1, 0);
-        head[4] = 0x4a;
-        peer.write(Buffer.concat([head, body]));
-    };
     const rc = new ClusterRender('rolled', oldSock);
     rc.connect();
     const rcv = rc.canvas({ target: 'panel', w: 32, h: 32 });
@@ -735,7 +729,7 @@ async function main() {
     rtext.set('2'.repeat(2000));   /* refused here: the replay keeps '21' */
     await until(() => peer !== null, 2000);
     await sleep(100);
-    hello({});
+    writeHello(peer, {});
     await until(() => rc.ready, 2000);
     rc.set(rout, { remember: false });
     ok('remember is sent as 1 on layer and 0 on set',
@@ -759,7 +753,7 @@ async function main() {
     peer = null;
     await until(() => peer !== null, 3000);
     await sleep(100);
-    hello({ canvas: 1, text: 1 });
+    writeHello(peer, { canvas: 1, text: 1 });
     ok('a service that takes canvases: the canvas, the layers in it, a part, its geometry and the bind sent ' +
         'after its hello', await until(() => got.some((m) => m.op === 'bind' && m.ref === rout), 2000) &&
         got.some((m) => m.op === 'canvas' && m.ref === rcv) && got.some((m) => m.op === 'layer' && m.ref === rin &&
@@ -781,22 +775,8 @@ async function main() {
         const seen = [];
         const showSock = sock + '.show';
         const show = net.createServer((s) => {
-            let buf = Buffer.alloc(0);
-            s.on('data', (d) => {
-                buf = Buffer.concat([buf, d]);
-                while (buf.length >= 5 && buf.length >= 4 + buf.readUInt32LE(0)) {
-                    const len = buf.readUInt32LE(0);
-                    if (buf[4] === 0x4a) seen.push(JSON.parse(buf.slice(5, 4 + len).toString('utf8')));
-                    buf = buf.slice(4 + len);
-                }
-            });
-            s.on('error', () => {});
-            const body = Buffer.from(JSON.stringify({ ev: 'hello', proto: 1, backend: 'id7', draw: 1, instances: 1,
-                targets: 'map:1088x480,panel:1920x720' }));
-            const head = Buffer.alloc(5);
-            head.writeUInt32LE(body.length + 1, 0);
-            head[4] = 0x4a;
-            s.write(Buffer.concat([head, body]));
+            readFrames(s, seen);
+            writeHello(s, { draw: 1, instances: 1 });
         });
         await new Promise((r) => show.listen(showSock, r));
         const child = spawn(process.execPath, [path.join(__dirname, '..', 'showcase.js'), 'geometry', '--socket', showSock],
@@ -816,16 +796,7 @@ async function main() {
         let qpeer = null;
         const q = net.createServer((s) => {
             qpeer = s;
-            let buf = Buffer.alloc(0);
-            s.on('data', (d) => {
-                buf = Buffer.concat([buf, d]);
-                while (buf.length >= 5 && buf.length >= 4 + buf.readUInt32LE(0)) {
-                    const len = buf.readUInt32LE(0);
-                    if (buf[4] === 0x4a) qgot.push(JSON.parse(buf.slice(5, 4 + len).toString('utf8')));
-                    buf = buf.slice(4 + len);
-                }
-            });
-            s.on('error', () => {});
+            readFrames(s, qgot);
         });
         const qSock = sock + '.q';
         await new Promise((r) => q.listen(qSock, r));
@@ -835,11 +806,7 @@ async function main() {
         qc.connect();
         const ql = qc.effect({ target: 'panel', w: 32, h: 32, fs: 'void main(){}' });
         await until(() => qpeer !== null && qgot.some((m) => m.op === 'hello'), 2000);
-        const body = Buffer.from(JSON.stringify({ ev: 'quarantine', reason: 'the display service went away' }));
-        const head = Buffer.alloc(5);
-        head.writeUInt32LE(body.length + 1, 0);
-        head[4] = 0x4a;
-        qpeer.write(Buffer.concat([head, body]));
+        writeJson(qpeer, { ev: 'quarantine', reason: 'the display service went away' });
         await until(() => told.length === 1, 2000);
         const sent = qgot.length;
         qc.set(ql, { x: 4 });

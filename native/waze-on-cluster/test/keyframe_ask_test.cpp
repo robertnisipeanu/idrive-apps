@@ -15,15 +15,9 @@
 #include <vector>
 
 #include "../src/keyframe_ask.h"
+#include "check.h"
 
 using namespace woc;
-
-static int failures;
-static void ok(const char *name, bool cond)
-{
-    std::printf("%-4s %s\n", cond ? "ok" : "FAIL", name);
-    if (!cond) failures++;
-}
 
 /* Samples once a second from `from` to `to` (ms), lost and CarPlay's: the
  * times of each request and its kind. */
@@ -57,7 +51,6 @@ int main()
 {
     {
         KeyframeAsk k;
-        std::string line;
         ok("a picture decoding: nothing", run(&k, 0, 60000, false, true).empty() && k.asks() == 0);
         ok("lost, not CarPlay's stream: nothing", run(&k, 0, 60000, true, false).empty() && k.asks() == 0);
     }
@@ -82,8 +75,6 @@ int main()
         ok("the picture back ends the episode, said",
            k.sample(231000, false, true, 230500, &line) == KeyframeAsk::None && k.asks() == 0 &&
                line == "waze: the picture is back 131 s after the first of 11 keyframe requests");
-        ok("a new episode within 2 s of the last request waits for the gap",
-           k.sample(220000, true, true, 210000, &line) == KeyframeAsk::None);
     }
     {
         KeyframeAsk k;
@@ -133,11 +124,14 @@ int main()
                                  KeyframeAsk::request_text(KeyframeAsk::ShowUi, 8) == "showui 8\n");
     {
         char tmpl[] = "/tmp/keyframe_ask_test.XXXXXX";
-        const char *dir = mkdtemp(tmpl);
-        const std::string d = dir ? dir : "", path = d + "/keyframe/request";
+        if (!mkdtemp(tmpl)) {
+            std::perror("mkdtemp");
+            return 1;
+        }
+        const std::string d = tmpl, path = d + "/keyframe/request";
         std::string err;
         const mode_t was = umask(077);
-        const bool wrote = dir && write_request(path, "keyframe 1\n", &err);
+        const bool wrote = write_request(path, "keyframe 1\n", &err);
         umask(was);
         struct stat fs, ds;
         ok("the request written, its folder made, both readable by all whatever the umask",

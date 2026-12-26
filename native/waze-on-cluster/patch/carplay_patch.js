@@ -269,7 +269,7 @@ function mapUrlState(m) {
     if (m.slotIs !== m.leaIs) return { state: 'unknown', reason: 'map URL: partly patched', sites: sites };
     return { state: m.slotIs === 'stock' ? 'original' : m.slotIs === 'current' ? 'patched' : 'eta', sites: sites };
 }
-function mapUrlOurs(s) { return s.state === 'patched' || s.state === 'eta'; }
+function urlOurs(s) { return s.state === 'patched' || s.state === 'eta'; }
 
 /* 'original', 'patched' (SHOWUI_URL) or 'eta' (SHOWUI_ETA_URL) when both
  * sites read stock or both hold that form; 'unknown' when they differ or one
@@ -283,7 +283,6 @@ function showUiState(m) {
     if ((m.strIs === 'eta' ? 'patched' : m.strIs) !== m.callIs || m.strIs === 'mixed') return { state: 'unknown', reason: 'ShowUI URL: partly patched', sites: sites };
     return { state: m.strIs === 'stock' ? 'original' : m.strIs, sites: sites };
 }
-function showUiOurs(s) { return s.state === 'patched' || s.state === 'eta'; }
 
 /* 'original' or 'patched' (CLUSTER_FPS) as the site reads, or 'absent'
  * with why when the locator does not find it: the edit is then left alone.
@@ -294,7 +293,7 @@ function fpsState(m) {
 }
 
 /* The URL edits' states (`c` classified): ours when any holds our bytes. */
-function urlsOurs(c) { return mapUrlOurs(c.mapurl) || showUiOurs(c.showui); }
+function urlsOurs(c) { return urlOurs(c.mapurl) || urlOurs(c.showui); }
 
 function selfstartState(buf, s) {
     if (!s.ok) return { state: 'unknown', reason: s.reason };
@@ -365,8 +364,8 @@ function brief(reasons) { return reasons[0] + (reasons.length > 1 ? ' (+' + (rea
 function notPristine(c) {
     var bad = unrecognised(c);
     if (bad.length) return brief(bad);
-    var edited = EDITS.filter(function (e) { return !asBuilt(c[e]); }).concat(mapUrlOurs(c.mapurl) ? ['mapurl'] : [],
-        showUiOurs(c.showui) ? ['showui'] : [], c.fps.state === 'patched' ? ['fps'] : []);
+    var edited = EDITS.filter(function (e) { return !asBuilt(c[e]); }).concat(urlOurs(c.mapurl) ? ['mapurl'] : [],
+        urlOurs(c.showui) ? ['showui'] : [], c.fps.state === 'patched' ? ['fps'] : []);
     return edited.length ? edited.join(', ') + ' edited' : null;
 }
 

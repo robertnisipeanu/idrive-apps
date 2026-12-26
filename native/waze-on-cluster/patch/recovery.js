@@ -1207,9 +1207,8 @@ Recovery.prototype._decide = function (cb) {
         /* An enabled plan takes the original back by its SHA-256 (adopt);
          * a record still to plan keeps the arguments it holds; without
          * either the patch is recorded as one to plan. */
-        var drec = record.current(t.target);
         if (!prior || (prior.enabled === true && !prior.planSha256 && prior.needsPlan !== true)) {
-            try { inmem.planFailed(t.name, t.planArgs(drec), 'a patch in ' + t.name + '\'s files was put back as they ship at the start; planned again'); }
+            try { inmem.planFailed(t.name, t.planArgs(record.current(t.target)), 'a patch in ' + t.name + '\'s files was put back as they ship at the start; planned again'); }
             catch (e) { this._log(t.name + ': recording the patch to plan failed: ' + e.message); }
         }
         this._putBack = true;
@@ -1283,15 +1282,11 @@ Recovery.prototype._restoreWith = function (fails, saved, cb, refused, why) {
 Recovery.prototype.resetCount = function () {
     var st = this._load();
     if (st.fails || st.unknown) note(st, this.bootId, this.target.name + ': a new patch; failed ' + st.fails + ' and no record ' + st.unknown + ' set to 0');
-    st.fails = 0;
-    st.unknown = 0;
-    st.arm = null;
-    this._crashes = 0;
-    this._save(st);
+    this._clear(null, st);
 };
 
-Recovery.prototype._clear = function (what) {
-    var st = this._load();
+Recovery.prototype._clear = function (what, st) {
+    if (!st) st = this._load();
     if (what) note(st, this.bootId, what);
     st.fails = 0;
     st.unknown = 0;
@@ -1450,13 +1445,12 @@ Recovery.prototype._trial = function (now, st) {
     if (now < this._proveAt) return true;
     if (!this._runsTarget()) return false;
     this.restoring = true;
-    this._prove(function (err, wrote, roErr) {
+    this._prove(function (err, wrote) {
         self.restoring = false;
         if (err) {
             self._proveAt = self._now() + PROVE_RETRY_MS;
             self._log(t.name + ' ran its patch healthy; recording it proven failed: ' + err.message + '; trying again in ' + PROVE_RETRY_MS / 1000 + ' s');
         } else if (wrote) self._log(t.name + ' ran its patch healthy: the patch is recorded proven');
-        if (roErr) self._log(roErr.message + ': / stays read-write until the next head-unit start');
         self._restored.splice(0).forEach(function (f) { f(); });
     });
     return true;

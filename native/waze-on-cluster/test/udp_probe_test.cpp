@@ -7,15 +7,9 @@
 #include <vector>
 
 #include "../src/framing_probe.h"
+#include "check.h"
 
 using namespace woc;
-
-static int failures;
-static void ok(const char *name, bool cond)
-{
-    std::printf("%-4s %s\n", cond ? "ok" : "FAIL", name);
-    if (!cond) failures++;
-}
 
 int main()
 {
@@ -75,12 +69,12 @@ int main()
         p.record(b.data(), b.size());
         ok("cadence: start code split across packets still counted", p.summary().find("IDR=1") != std::string::npos);
     }
+    const std::vector<uint8_t> idr = {0, 0, 0, 1, 0x67, 0x42, 0, 0, 0, 1, 0x68, 0xce, 0, 0, 0, 1, 0x65, 0x88};
+    const std::vector<uint8_t> inter = {0, 0, 0, 1, 0x41, 0x9a};   /* non-IDR slice (type 1) */
     {
         /* Recurring SPS+IDR (a real streaming GOP, one every 2 s at 10 fps):
          * late-join is OK. */
         FramingProbe p;
-        std::vector<uint8_t> idr = {0, 0, 0, 1, 0x67, 0x42, 0, 0, 0, 1, 0x68, 0xce, 0, 0, 0, 1, 0x65, 0x88};
-        std::vector<uint8_t> inter = {0, 0, 0, 1, 0x41, 0x9a};   /* non-IDR slice (type 1) */
         for (int t = 0; t <= 9000; t += 100) {
             const std::vector<uint8_t> &f = t % 2000 == 0 ? idr : inter;
             p.record(f.data(), f.size(), t);
@@ -97,8 +91,6 @@ int main()
         FramingProbe p;
         std::vector<uint8_t> idr2 = {0, 0, 0, 1, 0x67, 0x42, 0, 0, 0, 1, 0x68, 0xce,
                                      0, 0, 0, 1, 0x65, 0x88, 0, 0, 0, 1, 0x65, 0x99};
-        std::vector<uint8_t> idr = {0, 0, 0, 1, 0x67, 0x42, 0, 0, 0, 1, 0x68, 0xce, 0, 0, 0, 1, 0x65, 0x88};
-        std::vector<uint8_t> inter = {0, 0, 0, 1, 0x41, 0x9a};
         p.record(idr2.data(), idr2.size(), 0);
         p.record(idr.data(), idr.size(), 300);
         for (int t = 333; t <= 10000; t += 33) p.record(inter.data(), inter.size(), t);
@@ -110,8 +102,6 @@ int main()
         /* IDRs recur every 2 s for the first 4 s, then stop for 26 s: the
          * cadence seen at the start no longer holds, so late-join is RISK. */
         FramingProbe p;
-        std::vector<uint8_t> idr = {0, 0, 0, 1, 0x67, 0x42, 0, 0, 0, 1, 0x68, 0xce, 0, 0, 0, 1, 0x65, 0x88};
-        std::vector<uint8_t> inter = {0, 0, 0, 1, 0x41, 0x9a};
         for (int t = 0; t <= 30000; t += 100) {
             const std::vector<uint8_t> &f = (t % 2000 == 0 && t <= 4000) ? idr : inter;
             p.record(f.data(), f.size(), t);

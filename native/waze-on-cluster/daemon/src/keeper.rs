@@ -1230,9 +1230,6 @@ fn run(k: &mut K, lp: &mut Lp<K>, follow: bool, mut on_entry: OnEntry, ended: En
 
 fn quit(k: &mut K, lp: &mut Lp<K>) {
     k.quitting = true;
-    if let Some(t) = k.flush_timer.take() {
-        lp.cancel(t);
-    }
     if let Some(t) = k.keep_timer.take() {
         lp.cancel(t);
     }
@@ -1296,9 +1293,9 @@ pub fn main() -> ! {
         std::process::exit(2);
     }
     let proc = env("WOC_PROC", "/proc");
-    let cfg_dir = cfg.dir.clone();
     let mut k = K {
         ring: Ring::new(&cfg.dir),
+        sample_ring: Ring::named(&cfg.dir, "samples.log", SAMPLE_FILES, SAMPLE_FILE_MAX),
         p,
         cfg,
         tool_limit: Limiter::new(RATE / 2.0),
@@ -1316,7 +1313,6 @@ pub fn main() -> ! {
         last_keep: f64::NEG_INFINITY,
         sampler: LoadSampler { proc, state: env("WOC_DEPLOY_STATE", "/var/opt/mgu-deploy/state.json"), prev: None },
         samples: Sampler::new(Roots::from_env()),
-        sample_ring: Ring::named(&cfg_dir, "samples.log", SAMPLE_FILES, SAMPLE_FILE_MAX),
     };
     let mut lp: Lp<K> = Lp::new();
     if let Err(e) = k.ring.trim() {

@@ -187,7 +187,6 @@ void Control::drop_owner()
     owner_fd_ = -1;
     inbuf_.clear();
     log_info("control: owner disconnected");
-    handler_->on_owner_gone();
 }
 
 void Control::on_owner_readable()

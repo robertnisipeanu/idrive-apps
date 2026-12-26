@@ -45,16 +45,9 @@ fs.mkdirSync(wocRoot, { recursive: true });
 fs.mkdirSync(run, { recursive: true });
 write(path.join(dir, 'mounts'), 'none ' + pub + ' ecryptfs rw 0 0\n');
 
-var ENV = Object.assign({}, process.env, {
+var ENV = require('./patchd_env.js')(dir, {
     WOC_PATCH_SOCK: SOCK, WOC_PATCH_LOGS_SOCK: LOGS_SOCK, WOC_PATCH_GROUP: '', WOC_PATCH_LOGS_GROUP: '',
     WOC_LOCAL_CONF: path.join(dir, 'local.conf'), WOC_STATE_DIR: dir,
-    WOC_CARPLAY: path.join(dir, 'no-carplay'), WOC_STREAM_STATE: path.join(dir, 'no-stream.json'),
-    WOC_RESYNC_FILE: path.join(dir, 'resync.json'), WOC_RECMGR_CONF: path.join(dir, 'no-recmgr'),
-    WOC_RECMGR_AT_BOOT: path.join(dir, 'no-recmgr-at-boot.json'), WOC_PROC_STAT: path.join(dir, 'no-stat'),
-    WOC_BOOT_ID: path.join(dir, 'no-boot-id'), WOC_MOUNT: path.join(dir, 'no-mount'),
-    WOC_PROC_MOUNTS: path.join(dir, 'no-mounts'), WOC_CAPTURE_SOCK: path.join(dir, 'no-capture.sock'),
-    WOC_DLT_RECEIVE: path.join(dir, 'no-dlt-receive'), WOC_DLT_RETRY_MS: '600000',
-    WOC_REMOUNT_LOCK: path.join(dir, 'remount.lock'),
     WOC_VAROPT: varopt, WOC_PUBLIC: pub, WOC_DEPLOY: deploy, WOC_LAYOUT_ROOT: wocRoot, WOC_LAYOUT_RUN: run,
     WOC_MOUNTS: path.join(dir, 'mounts'), WOC_CLAIMS_DIR: path.join(dir, 'claims')
 });
@@ -158,7 +151,7 @@ function catalogue() { try { return fs.readFileSync(path.join(wocRoot, 'layouts'
     var after = await ask({ cmd: 'layouts' }, function (m) { return m.ev === 'layouts-reply'; });
     ok('a registration nesting 200000 lists deep: answered, patchd still up', !!deepReply && after.ev === 'layouts-reply', JSON.stringify(deepReply).slice(0, 200));
     var broken = await ask('{"cmd":"layout-set","owner":', function (m) { return m.ev === 'refused'; });
-    ok('a line that is not JSON: refused with why', broken.ev === 'refused' && broken.cmd === null && /not a JSON command/.test(broken.reason),
+    ok('a line that is not JSON: refused with why', broken.cmd === null && /not a JSON command/.test(broken.reason),
        JSON.stringify(broken).slice(0, 200));
     var notCommands = ['[{"cmd":"layouts"}]', '42', '"layouts"', 'null', 'false', 'true', '{"cmd":7}', '{}'], wrongly = [];
     for (k = 0; k < notCommands.length; k++) {

@@ -971,8 +971,7 @@ void SlotManager::reshow(int i, uint64_t other, int64_t now_ms)
 {
     Target &t = t_[i];
     const TargetSpec &spec = specs_[i];
-    if (!spec.take_over_stock || !spec.follows.empty() || !t.requested || t.status.state != TargetState::Shown ||
-        !port_->unmap(spec))
+    if (!t.requested || !port_->unmap(spec))
         return;
     log_warn("INCIDENT target %s hidden: the display unmapped 0x%llx after its fetch failed, which hides slot 0x%llx "
              "on the KOMBI; unmapping scene 0x%llx, kept fetched, and mapping it again once the slot table reports "

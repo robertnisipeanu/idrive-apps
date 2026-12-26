@@ -39,12 +39,11 @@ assert.deepStrictEqual(w.parseNetDev(''), {});
 assert.deepStrictEqual(w.parseNetDev(null), {});
 console.log('ok   /proc/net/dev: the p2p interfaces only, Broadcom\'s and NXP\'s names, a name joined to its count');
 
-var T6 = TCP6_HDR;
-assert(w.sessionIn(T6 + row6(HU6 + ':178E', PHONE6 + ':C001', '01', 13002), 13002), 'carplay to the phone');
-assert(!w.sessionIn(T6 + row6(HU6 + ':178E', PHONE6 + ':C001', '0A', 13002), 13002), 'listening is no session');
-assert(!w.sessionIn(T6 + row6(HU6 + ':178E', PHONE6 + ':C001', '01', 5000), 13002), 'another uid');
-assert(!w.sessionIn(T6 + row6('00000000000000000000000001000000:1F90', '00000000000000000000000001000000:9C40', '01', 13002), 13002), '::1');
-assert(!w.sessionIn(T6 + row6('0000000000000000FFFF00000100007F:1F90', '0000000000000000FFFF00000100007F:9C40', '01', 13002), 13002),
+assert(w.sessionIn(TCP6_HDR + row6(HU6 + ':178E', PHONE6 + ':C001', '01', 13002), 13002), 'carplay to the phone');
+assert(!w.sessionIn(TCP6_HDR + row6(HU6 + ':178E', PHONE6 + ':C001', '0A', 13002), 13002), 'listening is no session');
+assert(!w.sessionIn(TCP6_HDR + row6(HU6 + ':178E', PHONE6 + ':C001', '01', 5000), 13002), 'another uid');
+assert(!w.sessionIn(TCP6_HDR + row6('00000000000000000000000001000000:1F90', '00000000000000000000000001000000:9C40', '01', 13002), 13002), '::1');
+assert(!w.sessionIn(TCP6_HDR + row6('0000000000000000FFFF00000100007F:1F90', '0000000000000000FFFF00000100007F:9C40', '01', 13002), 13002),
     'v4-mapped loopback');
 var T4 = '  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n';
 assert(!w.sessionIn(T4 + '   0: 0100007F:1F90 0100007F:9C40 01 00000000:00000000 00:00000000 00000000 13002 0 1 1\n', 13002), '127.0.0.1');
@@ -109,8 +108,8 @@ var BRCM = { wlan0: { group: '/', freq: 0 }, 'p2p-dev-wlan0': { group: '/', freq
     'p2p-wlan0-0': { group: ROOT + '/Interfaces/2/Groups/4449524543542d6161', freq: 5785 },
     'p2p-wlan0-1': { group: ROOT + '/Interfaces/3/Groups/4449524543542d6262', freq: 2462 } };
 
-function freq(iface, run) {
-    return new Promise(function (resolve) { w.readFreq(iface, run, function (err, mhz) { resolve(err ? err.message : mhz); }); });
+function freq(iface, run, cache) {
+    return new Promise(function (resolve) { w.readFreq(iface, run, function (err, mhz) { resolve(err ? err.message : mhz); }, cache); });
 }
 
 function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
@@ -155,6 +154,13 @@ function traffic(files, ifaces, onIface, rx, secs) {
     ifaces.forEach(function (n) { rows[n] = [n === onIface ? rx * secs : 10 * secs, 600 * secs]; });
     files['/proc/net/dev'] = dev(rows);
 }
+function firstSample(files, t, ifaces, onIface, rate) {
+    traffic(files, ifaces, onIface, 0, 0);
+    t.s.tick();
+    t.now += 5000;
+    traffic(files, ifaces, onIface, rate, 5);
+    return sampled(t);
+}
 var CARPLAY = TCP6_HDR + row6(HU6 + ':178E', PHONE6 + ':C001', '01', 13002);
 
 async function main() {
@@ -191,11 +197,7 @@ async function main() {
     files = { '/proc/net/tcp6': CARPLAY };
     run = supplicant(BRCM);
     t = sampler(files, run);
-    traffic(files, ['p2p-wlan0-0', 'p2p-wlan0-1'], 'p2p-wlan0-1', 0, 0);
-    t.s.tick();
-    t.now += 5000;
-    traffic(files, ['p2p-wlan0-0', 'p2p-wlan0-1'], 'p2p-wlan0-1', 1200 * 1024, 5);
-    await sampled(t);
+    await firstSample(files, t, ['p2p-wlan0-0', 'p2p-wlan0-1'], 'p2p-wlan0-1', 1200 * 1024);
     assert.deepStrictEqual(t.s.current(), { band: '2.4', iface: 'p2p-wlan0-1', freq: 2462 });
     assert.deepStrictEqual(t.logs, ['CarPlay Wi-Fi: 2.4 GHz (p2p-wlan0-1, 2462 MHz, 1201 KB/s)']);
     assert.strictEqual(t.changes, 1);
@@ -259,11 +261,7 @@ async function main() {
     files = { '/proc/net/tcp6': CARPLAY };
     run = supplicant(BRCM);
     t = sampler(files, run);
-    traffic(files, ['p2p-wlan0-0', 'p2p-wlan0-1'], null, 0, 0);
-    t.s.tick();
-    t.now += 5000;
-    traffic(files, ['p2p-wlan0-0', 'p2p-wlan0-1'], null, 0, 5);
-    await sampled(t);
+    await firstSample(files, t, ['p2p-wlan0-0', 'p2p-wlan0-1'], null, 0);
     assert.deepStrictEqual([t.s.current(), t.logs, run.calls, t.changes, t.state().reason],
         [null, [], [], 0, 'no CarPlay traffic over Wi-Fi']);
     console.log('ok   CarPlay over USB: band unknown, no D-Bus call, nothing logged');
@@ -275,11 +273,7 @@ async function main() {
     files = { '/proc/net/tcp': T4 + '   0: 61DE10AC:1B58 62DE10AC:C001 01 00000000:00000000 00:00000000 00000000 13002 0 1 1\n' };
     run = supplicant(NXP);
     t = sampler(files, run);
-    traffic(files, ['p2p-wfd0-0', 'p2p-wfd0-1'], 'p2p-wfd0-1', 0, 0);
-    t.s.tick();
-    t.now += 5000;
-    traffic(files, ['p2p-wfd0-0', 'p2p-wfd0-1'], 'p2p-wfd0-1', 300 * 1024, 5);
-    await sampled(t);
+    await firstSample(files, t, ['p2p-wfd0-0', 'p2p-wfd0-1'], 'p2p-wfd0-1', 300 * 1024);
     assert.deepStrictEqual(t.s.current(), { band: '5', iface: 'p2p-wfd0-1', freq: 5180 });
     assert.deepStrictEqual(t.logs, ['CarPlay Wi-Fi: 5 GHz (p2p-wfd0-1, 5180 MHz, 301 KB/s)']);
     console.log('ok   NXP\'s p2p-wfd0-N: the band from its group\'s frequency');
@@ -289,22 +283,14 @@ async function main() {
         'p2p-wlan0-1': { group: ROOT + '/Interfaces/1/Groups/bb', freq: 5745 } };
     files = { '/proc/net/tcp6': CARPLAY };
     t = sampler(files, supplicant(SWAPPED));
-    traffic(files, ['p2p-wlan0-0', 'p2p-wlan0-1'], 'p2p-wlan0-0', 0, 0);
-    t.s.tick();
-    t.now += 5000;
-    traffic(files, ['p2p-wlan0-0', 'p2p-wlan0-1'], 'p2p-wlan0-0', 500 * 1024, 5);
-    await sampled(t);
+    await firstSample(files, t, ['p2p-wlan0-0', 'p2p-wlan0-1'], 'p2p-wlan0-0', 500 * 1024);
     assert.deepStrictEqual(t.s.current(), { band: '2.4', iface: 'p2p-wlan0-0', freq: 2412 });
     console.log('ok   p2p-wlan0-0 on 2.4 GHz: the band from the frequency, never the interface\'s order');
 
     /* The frequency unreadable: unknown, logged once. */
     files = { '/proc/net/tcp6': CARPLAY };
     t = sampler(files, supplicant(BRCM, { fail: true }));
-    traffic(files, ['p2p-wlan0-0', 'p2p-wlan0-1'], 'p2p-wlan0-1', 0, 0);
-    t.s.tick();
-    t.now += 5000;
-    traffic(files, ['p2p-wlan0-0', 'p2p-wlan0-1'], 'p2p-wlan0-1', 500 * 1024, 5);
-    await sampled(t);
+    await firstSample(files, t, ['p2p-wlan0-0', 'p2p-wlan0-1'], 'p2p-wlan0-1', 500 * 1024);
     t.now += 120000;
     traffic(files, ['p2p-wlan0-0', 'p2p-wlan0-1'], 'p2p-wlan0-1', 500 * 1024, 125);
     t.s.tick();
@@ -318,11 +304,7 @@ async function main() {
     /* A frequency in no band. */
     files = { '/proc/net/tcp6': CARPLAY };
     t = sampler(files, supplicant({ 'p2p-wlan0-0': { group: ROOT + '/Interfaces/0/Groups/aa', freq: 5955 } }));
-    traffic(files, ['p2p-wlan0-0'], 'p2p-wlan0-0', 0, 0);
-    t.s.tick();
-    t.now += 5000;
-    traffic(files, ['p2p-wlan0-0'], 'p2p-wlan0-0', 500 * 1024, 5);
-    await sampled(t);
+    await firstSample(files, t, ['p2p-wlan0-0'], 'p2p-wlan0-0', 500 * 1024);
     assert.strictEqual(t.s.current(), null);
     assert.deepStrictEqual(t.logs, ['CarPlay Wi-Fi: unknown (p2p-wlan0-0: frequency 5955 MHz in no band)']);
     console.log('ok   a frequency that cannot be read, or in no band: unknown, logged once');
@@ -342,19 +324,19 @@ async function main() {
     /* Cached D-Bus interface path: resample makes only Group + Frequency calls,
      * re-walks on error or interface change. */
     var cache = { iface: null, path: null }, runC = supplicant(BRCM);
-    assert.strictEqual(await new Promise(function (r) { w.readFreq('p2p-wlan0-1', runC, function (e, m) { r(e ? e.message : m); }, cache); }), 2462);
+    assert.strictEqual(await freq('p2p-wlan0-1', runC, cache), 2462);
     assert.strictEqual(runC.calls.length, 7, 'first read walks Interfaces');
     assert.strictEqual(cache.iface, 'p2p-wlan0-1');
     var beforeResample = runC.calls.length;
-    assert.strictEqual(await new Promise(function (r) { w.readFreq('p2p-wlan0-1', runC, function (e, m) { r(e ? e.message : m); }, cache); }), 2462);
+    assert.strictEqual(await freq('p2p-wlan0-1', runC, cache), 2462);
     assert.strictEqual(runC.calls.length - beforeResample, 2, 'cached resample queries only Group and Frequency');
     /* Stale cached path: fails once and re-walks Interfaces cleanly. */
     cache.path = ROOT + '/Interfaces/99';
     var beforeStale = runC.calls.length;
-    assert.strictEqual(await new Promise(function (r) { w.readFreq('p2p-wlan0-1', runC, function (e, m) { r(e ? e.message : m); }, cache); }), 2462);
+    assert.strictEqual(await freq('p2p-wlan0-1', runC, cache), 2462);
     assert(runC.calls.length - beforeStale > 2 && cache.path === ROOT + '/Interfaces/3', 'stale cached path re-walks and refreshes cache');
     /* Interface change: re-walks and caches the new interface. */
-    assert.strictEqual(await new Promise(function (r) { w.readFreq('p2p-wlan0-0', runC, function (e, m) { r(e ? e.message : m); }, cache); }), 5785);
+    assert.strictEqual(await freq('p2p-wlan0-0', runC, cache), 5785);
     assert.strictEqual(cache.iface, 'p2p-wlan0-0');
     console.log('ok   wpa_supplicant D-Bus interface path cached across resamples; re-walks on error or interface change');
 }

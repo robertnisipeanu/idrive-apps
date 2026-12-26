@@ -262,10 +262,6 @@ struct TraceRig {
         std::string err;
         comp->init(&err);
     }
-    ~TraceRig()
-    {
-        comp.reset();
-    }
     void step(int64_t ms)
     {
         now += ms;
@@ -294,6 +290,47 @@ inline void trace_frame(std::vector<uint8_t> &f, uint32_t w, uint32_t h, int pan
             }
             f[(size_t)y * w + x] = (uint8_t)v;
         }
+}
+
+inline VideoLayer *trace_map(TraceRig &r, std::string &err)
+{
+    LayerParams lp;
+    lp.contend = true;
+    lp.rect.w = 1088;
+    lp.rect.h = 480;
+    VideoParams vp;
+    return static_cast<VideoLayer *>(r.comp->layer(1, r.comp->add_video(1, 0, lp, vp, r.now, &err)));
+}
+
+inline void trace_phase(TraceRig &r, VideoLayer *v, int k, int &pan, std::vector<uint8_t> &f)
+{
+    const int phase = (k / 60) % 5;
+    if (phase == 1 && k % 2)
+        v->repeat(r.now);
+    else {
+        if (phase == 3)
+            pan += 24;
+        trace_frame(f, 1088, 480, pan, phase == 2 ? k : 0, phase == 0 || phase == 4 ? k : 0);
+        v->offer(f.data(), r.now);
+    }
+}
+
+inline void trace_faults(TraceRig &r, int target, int k, std::string &err)
+{
+    const TargetSpec &spec = r.slots.targets()[target];
+    FakeGraph *g = r.gpu.graph(spec.name.c_str());
+    if (g && k == 250)
+        g->write_budget = (long)g->written + 20000;   /* the next big write is refused part way */
+    if (g && k == 262)
+        g->write_budget = -1;
+    if (g && k == 190)
+        g->fail_flush = true;
+    if (g && k == 193)
+        g->fail_flush = false;
+    if (k == 470) {
+        r.comp->unpublish(spec);
+        r.comp->publish(spec, &err);
+    }
 }
 
 /* One video, as waze-on-cluster drives it: on the map at 0,0 (which 0) or on
@@ -327,34 +364,13 @@ inline Trace single_video_trace(int which)
     const uint32_t scene = which ? 0x01000400 : 0x010004f0;
     int pan = 0;
     for (int k = 0; k < 600; k++) {
-        const int phase = (k / 60) % 5;
-        if (phase == 1 && k % 2)
-            v->repeat(r.now);
-        else {
-            if (phase == 3)
-                pan += 24;
-            trace_frame(f, 1088, 480, pan, phase == 2 ? k : 0, phase == 0 || phase == 4 ? k : 0);
-            v->offer(f.data(), r.now);
-        }
+        trace_phase(r, v, k, pan, f);
         if (img && k % 15 == 0) {
             for (size_t i = 0; i < px.size(); i++)
                 px[i] = (uint8_t)(i + k);
             img->update({}, px.data(), px.size(), &err);
         }
-        FakeGraph *g = r.gpu.graph(which ? "panel" : "map");
-        if (g && k == 250)
-            g->write_budget = (long)g->written + 20000;   /* the next big write is refused part way */
-        if (g && k == 262)
-            g->write_budget = -1;
-        if (g && k == 190)
-            g->fail_flush = true;
-        if (g && k == 193)
-            g->fail_flush = false;
-        if (k == 470) {
-            const TargetSpec &spec = r.slots.targets()[target];
-            r.comp->unpublish(spec);
-            r.comp->publish(spec, &err);
-        }
+        trace_faults(r, target, k, err);
         for (int t = 0; t < 33; t += 11) {
             r.step(11);
             if (k == 0 && t == 0)
@@ -377,12 +393,7 @@ inline Trace two_video_trace(int which, float opacity = 1.0f, float rotate = 0)
 {
     TraceRig r;
     std::string err;
-    LayerParams lp;
-    lp.contend = true;
-    lp.rect.w = 1088;
-    lp.rect.h = 480;
-    VideoParams vp;
-    VideoLayer *v = static_cast<VideoLayer *>(r.comp->layer(1, r.comp->add_video(1, 0, lp, vp, r.now, &err)));
+    VideoLayer *v = trace_map(r, err);
     LayerParams cp;
     cp.contend = true;
     cp.z = 1;
@@ -400,31 +411,10 @@ inline Trace two_video_trace(int which, float opacity = 1.0f, float rotate = 0)
     std::vector<uint8_t> f, cf;
     int pan = 0;
     for (int k = 0; k < 600; k++) {
-        const int phase = (k / 60) % 5;
-        if (phase == 1 && k % 2)
-            v->repeat(r.now);
-        else {
-            if (phase == 3)
-                pan += 24;
-            trace_frame(f, 1088, 480, pan, phase == 2 ? k : 0, phase == 0 || phase == 4 ? k : 0);
-            v->offer(f.data(), r.now);
-        }
+        trace_phase(r, v, k, pan, f);
         trace_frame(cf, 320, 240, k * 8, k, k % 3 ? 0 : k);
         c->offer(cf.data(), r.now);
-        FakeGraph *g = r.gpu.graph("map");
-        if (g && k == 250)
-            g->write_budget = (long)g->written + 20000;
-        if (g && k == 262)
-            g->write_budget = -1;
-        if (g && k == 190)
-            g->fail_flush = true;
-        if (g && k == 193)
-            g->fail_flush = false;
-        if (k == 470) {
-            const TargetSpec &spec = r.slots.targets()[0];
-            r.comp->unpublish(spec);
-            r.comp->publish(spec, &err);
-        }
+        trace_faults(r, 0, k, err);
         for (int t = 0; t < 33; t += 11) {
             r.step(11);
             if (k == 0 && t == 0) {
@@ -449,12 +439,7 @@ inline Trace join_trace(int which)
 {
     TraceRig r;
     std::string err;
-    LayerParams lp;
-    lp.contend = true;
-    lp.rect.w = 1088;
-    lp.rect.h = 480;
-    VideoParams vp;
-    VideoLayer *v = static_cast<VideoLayer *>(r.comp->layer(1, r.comp->add_video(1, 0, lp, vp, r.now, &err)));
+    VideoLayer *v = trace_map(r, err);
     VideoLayer *c = nullptr;
     std::vector<uint8_t> f, cf;
     for (int k = 0; k < 450; k++) {
@@ -518,12 +503,7 @@ inline Trace hud_trace()
 {
     TraceRig r(5500 * 1024, true);
     std::string err;
-    LayerParams lp;
-    lp.contend = true;
-    lp.rect.w = 1088;
-    lp.rect.h = 480;
-    VideoParams vp;
-    VideoLayer *v = static_cast<VideoLayer *>(r.comp->layer(1, r.comp->add_video(1, 0, lp, vp, r.now, &err)));
+    VideoLayer *v = trace_map(r, err);
     LayerParams hp;
     hp.contend = true;
     hp.rect.x = 176;
@@ -584,15 +564,7 @@ inline Trace overlay_trace()
     std::vector<uint8_t> f, px((size_t)1088 * 480 * 4);
     int pan = 0;
     for (int k = 0; k < 600; k++) {
-        const int phase = (k / 60) % 5;
-        if (phase == 1 && k % 2)
-            v->repeat(r.now);
-        else {
-            if (phase == 3)
-                pan += 24;
-            trace_frame(f, 1088, 480, pan, phase == 2 ? k : 0, phase == 0 || phase == 4 ? k : 0);
-            v->offer(f.data(), r.now);
-        }
+        trace_phase(r, v, k, pan, f);
         if (k % 15 == 0) {
             for (size_t i = 0; i < px.size(); i += 4) {
                 const size_t x = (i / 4) % 1088, y = (i / 4) / 1088;
@@ -626,12 +598,7 @@ inline Trace camera_minute_trace(int kind)
 {
     TraceRig r;
     std::string err;
-    LayerParams lp;
-    lp.contend = true;
-    lp.rect.w = 1088;
-    lp.rect.h = 480;
-    VideoParams vp;
-    VideoLayer *v = static_cast<VideoLayer *>(r.comp->layer(1, r.comp->add_video(1, 0, lp, vp, r.now, &err)));
+    VideoLayer *v = trace_map(r, err);
     LayerParams cp;
     cp.contend = true;
     cp.z = 1;

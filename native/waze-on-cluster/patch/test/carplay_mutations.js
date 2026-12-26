@@ -26,14 +26,7 @@ function json(x) { return JSON.stringify(x); }
 
 /* ---- ELF helpers (program headers, .eh_frame_hdr, rel32) ---------------- */
 
-function phdrs(buf) {
-    var phoff = buf.readUInt32LE(0x20), n = buf.readUInt16LE(0x38), out = [];
-    for (var i = 0; i < n; i++) {
-        var o = phoff + i * 56;
-        out.push({ hdr: o, type: buf.readUInt32LE(o), off: buf.readUInt32LE(o + 8), va: buf.readUInt32LE(o + 16), size: buf.readUInt32LE(o + 32) });
-    }
-    return out;
-}
+var phdrs = require('./phdrs.js');
 function vaOf(buf, off) {
     var l = phdrs(buf).filter(function (p) { return p.type === 1 && off >= p.off && off < p.off + p.size; })[0];
     return l ? l.va + off - l.off : null;
@@ -118,36 +111,17 @@ var CHECK_MID = CTOR_CALLS.filter(function (c) { return checkKind(c.to) === 'mid
 
 /* A function far from every site, overwritten to plant code (the locator
  * reads code; nothing runs). */
-var VICTIM = (function () {
+function firstFunction(from, to, min, max) {
     for (var i = 0; i < STARTS.length - 1; i++) {
         var s = STARTS[i], e = STARTS[i + 1];
-        if (s >= 0x100000 && s < 0x170000 && e - s >= 0x400) return { off: s, end: e };
+        if (s >= from && s < to && e - s >= min && e - s <= max) return { off: s, end: e };
     }
     return null;
-})();
-var VICTIM2 = (function () {
-    for (var i = 0; i < STARTS.length - 1; i++) {
-        var s = STARTS[i], e = STARTS[i + 1];
-        if (s >= 0x170000 && s < 0x180000 && e - s >= 0x100) return { off: s, end: e };
-    }
-    return null;
-})();
-/* A short function, the size of a builder. */
-var SHORT = (function () {
-    for (var i = 0; i < STARTS.length - 1; i++) {
-        var s = STARTS[i], e = STARTS[i + 1];
-        if (s >= 0x100000 && s < 0x170000 && e - s >= 0x70 && e - s <= 0x80) return { off: s, end: e };
-    }
-    return null;
-})();
-/* A function the size of a getter. */
-var SMALL = (function () {
-    for (var i = 0; i < STARTS.length - 1; i++) {
-        var s = STARTS[i], e = STARTS[i + 1];
-        if (s >= 0x100000 && s < 0x170000 && e - s >= 0x20 && e - s <= 0x40) return { off: s, end: e };
-    }
-    return null;
-})();
+}
+var VICTIM = firstFunction(0x100000, 0x170000, 0x400, Infinity);
+var VICTIM2 = firstFunction(0x170000, 0x180000, 0x100, Infinity);
+var SHORT = firstFunction(0x100000, 0x170000, 0x70, 0x80);
+var SMALL = firstFunction(0x100000, 0x170000, 0x20, 0x40);
 if (!(SWITCH !== null && CONV && CTOR && MID_BUILDER && CHECK_HIGH && CHECK_MID && VICTIM && VICTIM2 && SHORT && SMALL)) throw new Error('mutation anchors not found in the reference');
 
 /* Copy [from, from+len) to `to`, fixing every call/rip-lea rel32 so it keeps
@@ -287,12 +261,7 @@ var CASES = [
     }, ['refused']],
 
     ['a dynamic relocation over the sink slot', function (b) {
-        var shoff = b.readUInt32LE(0x28), n = b.readUInt16LE(0x3c);
-        for (var i = 0; i < n; i++) {
-            var o = shoff + i * 64;
-            if (b.readUInt32LE(o + 4) === 4) { b.writeUInt32LE(vaOf(b, LOC.sink.offset), b.readUInt32LE(o + 24)); return; }
-        }
-        throw new Error('no .rela section');
+        b.writeUInt32LE(vaOf(b, LOC.sink.offset), firstRela(b));
     }, ['refused']],
 ];
 

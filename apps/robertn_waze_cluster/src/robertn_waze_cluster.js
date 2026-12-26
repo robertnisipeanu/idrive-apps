@@ -202,31 +202,31 @@ class WazeClusterApp extends OnlineApp {
         this._bind(AA_DISABLE_NAME, () => this._control.disableAa());
         this._bind(AA_CARD_NAME, () => {
             /* as for the turn box: patchd's answer decides the tick */
-            delete this._written[`selected:${AA_CARD_NAME}`];
+            delete this._written[`cell:${AA_CARD_NAME}:0:eParam_RowSelected`];
             this._control.toggleCard();
         });
         this._bind(CP_SAME_VIEW_NAME, () => {
             /* as for the turn box: patchd's answer decides the tick */
-            delete this._written[`selected:${CP_SAME_VIEW_NAME}`];
+            delete this._written[`cell:${CP_SAME_VIEW_NAME}:0:eParam_RowSelected`];
             this._control.toggleSameView();
         });
         this._bind(RESTART_NAME, () => this._control.requestRestart());
         this._bind(GUIDE_NAME, () => {
             /* the HMI ticks or unticks the box itself; the render's answer
              * decides what it shows */
-            delete this._written[`selected:${GUIDE_NAME}`];
+            delete this._written[`cell:${GUIDE_NAME}:0:eParam_RowSelected`];
             this._control.toggleGuidance();
         });
         this._bind(TURN_CARD_SHOW_NAME, () => this._control.showTurnCardExample());
         this._bind(HUD_KEEP_NAME, () => {
             /* as for the turn box: the render's answer decides the tick */
-            delete this._written[`selected:${HUD_KEEP_NAME}`];
+            delete this._written[`cell:${HUD_KEEP_NAME}:0:eParam_RowSelected`];
             this._control.toggleHudKeep();
             this._render();
         });
         this._bind(PROFILE_NAME, () => {
             /* as for the turn box: patchd's answer decides the tick */
-            delete this._written[`selected:${PROFILE_NAME}`];
+            delete this._written[`cell:${PROFILE_NAME}:0:eParam_RowSelected`];
             this._profiles.setOwn(!this._profiles.own);
             this._render();
         });
@@ -300,12 +300,9 @@ class WazeClusterApp extends OnlineApp {
         this._state.on('visible', (event) => this._pageVisible('main', isTrue(event && event.visible)));
         this._logsState.on('visible', (event) => this._pageVisible('logs', isTrue(event && event.visible)));
         this._removeStaleQr();
-        const waitLang = langReady ? Promise.race([langReady, new Promise((resolve) => {
-            const tm = setTimeout(resolve, LANG_INIT_WAIT_MS);
-            if (tm.unref) {
-                tm.unref();
-            }
-        })]) : Promise.resolve();
+        const waitLang = Promise.race([langReady, new Promise((resolve) => {
+            setTimeout(resolve, LANG_INIT_WAIT_MS).unref();
+        })]);
         return Promise.all([this._state.updateResources(), this._logsState.updateResources(), waitLang]).then(() => {
             logger.info(`page ready: ${names.length} components found`);
             this._rhmiReady = true;
@@ -431,7 +428,6 @@ class WazeClusterApp extends OnlineApp {
         if (page === 'logs') {
             if (visible) {
                 this._logs.open();
-                this._renderLogs();
             } else {
                 this._logs.close();
             }
@@ -471,7 +467,6 @@ class WazeClusterApp extends OnlineApp {
             if (this._shownPage === 'logs') {
                 this._pages.logs = true;
                 this._logs.open();
-                this._renderLogs();
             }
         } else {
             this._control.close();
@@ -490,13 +485,8 @@ class WazeClusterApp extends OnlineApp {
     }
 
     /* ---- rendering ---- */
-    /* Writes text into a component's row unless it already shows it. */
     _write(name, text) {
-        if (this._written[name] !== text) {
-            this._written[name] = text;
-            Promise.resolve(this._components[name].setValue(0, 'Text', text, 'Text'))
-                .catch((err) => logger.warn(`${name} render failed: ${err && err.message}`));
-        }
+        this._writeCell(name, 'Text', text, 'Text', 0);
     }
 
     /* Writes a cell unless it already holds that value: a cell of the
@@ -552,37 +542,28 @@ class WazeClusterApp extends OnlineApp {
         if (this._focus.name === hidden) this._focus = { name: active };
     }
 
-    /* Enables a component unless it already holds that state (the
-     * value list and the slider have no setEnabled, only the property). */
     _setEnabled(name, enabled) {
-        const key = `enabled:${name}`;
-        if (this._written[key] !== enabled) {
-            this._written[key] = enabled;
-            const comp = this._components[name];
-            Promise.resolve(comp.setEnabled ? comp.setEnabled(enabled) : comp.setProperty('Enabled', enabled ? 1 : 0, 'UInt'))
-                .catch((err) => logger.warn(`${name} enable failed: ${err && err.message}`));
-        }
+        this._setBoolean(name, 'Enabled', enabled, 'enable');
     }
 
-    /* Shows or hides a component unless it already holds that state. */
     _setVisibleComp(name, visible) {
-        const key = `visible:${name}`;
-        if (this._written[key] !== visible) {
-            this._written[key] = visible;
+        this._setBoolean(name, 'Visible', visible, 'visibility');
+    }
+
+    /* Sliders and value lists can lack the SDK setter. */
+    _setBoolean(name, property, value, action) {
+        const key = `${property.toLowerCase()}:${name}`;
+        if (this._written[key] !== value) {
+            this._written[key] = value;
             const comp = this._components[name];
-            Promise.resolve(comp.setVisible ? comp.setVisible(visible) : comp.setProperty('Visible', visible ? 1 : 0, 'UInt'))
-                .catch((err) => logger.warn(`${name} visibility failed: ${err && err.message}`));
+            const setter = `set${property}`;
+            Promise.resolve(comp[setter] ? comp[setter](value) : comp.setProperty(property, value ? 1 : 0, 'UInt'))
+                .catch((err) => logger.warn(`${name} ${action} failed: ${err && err.message}`));
         }
     }
 
-    /* Ticks or unticks a checkbox unless it already holds that state. */
     _setSelected(name, selected) {
-        const key = `selected:${name}`;
-        if (this._written[key] !== selected) {
-            this._written[key] = selected;
-            Promise.resolve(this._components[name].setValue(0, 'eParam_RowSelected', selected, 'Bool'))
-                .catch((err) => logger.warn(`${name} select failed: ${err && err.message}`));
-        }
+        this._writeCell(name, 'eParam_RowSelected', selected, 'Bool', 0);
     }
 
     _render() {

@@ -14,15 +14,9 @@
 #include <string>
 
 #include "../src/alt_screen.h"
+#include "check.h"
 
 using namespace woc;
-
-static int failures;
-static void ok(const char *name, bool cond)
-{
-    std::printf("%-4s %s\n", cond ? "ok" : "FAIL", name);
-    if (!cond) failures++;
-}
 
 static const char kHeader6[] =
     "  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when "

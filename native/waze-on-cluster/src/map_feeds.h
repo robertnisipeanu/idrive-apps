@@ -89,7 +89,6 @@ public:
     /* The card's size, 75-150 (%), around its top or bottom edge. */
     void set_turn_card_size(unsigned pct);
     void set_maneuver(const Maneuver &m);
-    const Maneuver &maneuver() const { return maneuver_; }
 
     /* For poll(): each feed's renderer socket and scale-worker wakeup fd, appended. */
     size_t poll_fds(std::vector<pollfd> *fds) const;

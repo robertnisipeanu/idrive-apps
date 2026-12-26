@@ -194,7 +194,7 @@ Maneuver carplay_maneuver(const CarPlayManeuver &c)
     return m;
 }
 
-bool PhoneGuidance::on_datagram(const uint8_t *p, size_t n, int pid, int64_t now)
+bool PhoneGuidance::on_datagram(const uint8_t *p, size_t n, int pid)
 {
     int kind = 0;
     CarPlayUpdate u;
@@ -209,7 +209,6 @@ bool PhoneGuidance::on_datagram(const uint8_t *p, size_t n, int pid, int64_t now
             update_ = CarPlayUpdate();
         }
         s.pid = pid;
-        s.at = now;
         if (kind == kHookCarPlayUpdate) {
             /* fields an update leaves out keep their last value */
             if (u.fields & kUpdateState)
@@ -232,7 +231,6 @@ bool PhoneGuidance::on_datagram(const uint8_t *p, size_t n, int pid, int64_t now
     }
     State &s = src_[AndroidAuto];
     s.pid = pid;
-    s.at = now;
     if (c.method == 9) {   /* setGuidanceState: u32 the state (0 inactive), u32 the provider */
         if (c.payload.size() >= 4 && be32(c.payload.data()) == 0) {
             s.guiding = false;

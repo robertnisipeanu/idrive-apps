@@ -135,15 +135,6 @@ function texts(buf, start, exact) {
     return out;
 }
 
-/* The functions loading one of `offs` with a rip-relative lea. */
-function funcsLoading(im, offs) {
-    var refs = E.leaRefs(im, offs), out = [];
-    Object.keys(refs).forEach(function (k) {
-        refs[k].forEach(function (p) { var f = im.func(p); if (f && !out.some(function (g) { return g.off === f.off; })) out.push(f); });
-    });
-    return out;
-}
-
 function fail(out, why) { out.reason = why; return out; }
 
 /* The implementation a public method calls: the one call target right
@@ -152,7 +143,7 @@ function fail(out, why) { out.reason = why; return out; }
 function implOf(im, name) {
     var t = texts(im.buf, '[0x%p]->' + name + '(');
     if (t.length !== 1) return { err: name + ': its log text found ' + t.length + ' times' };
-    var fs = funcsLoading(im, t);
+    var fs = E.funcsLoading(im, t);
     if (fs.length !== 1) return { err: name + ': ' + fs.length + ' functions load its log text' };
     var ins = linear(im.buf, fs[0]), to = [];
     if (!ins) return { err: name + ': its function does not decode' };

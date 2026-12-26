@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <cstring>
 
-#include "level_round.h"
+#include "yuv_atlas.h"
 
 namespace crs {
 using crk::PixelRect;

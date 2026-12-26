@@ -275,10 +275,7 @@ const CompositeVideo::Source *CompositeVideo::find(uint32_t id) const
 
 bool CompositeVideo::has(uint32_t id) const
 {
-    for (const Source &s : src_)
-        if (s.id == id)
-            return true;
-    return false;
+    return find(id) != nullptr;
 }
 
 PixelRect CompositeVideo::in_canvas(const Rect &r) const

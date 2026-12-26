@@ -256,11 +256,8 @@ struct FileWriter {
             {
                 std::unique_lock<std::mutex> lock(mu);
                 cv.wait(lock, [this] { return stopping || !queue.empty(); });
-                if (queue.empty()) {
-                    if (stopping)
-                        break;
-                    continue;
-                }
+                if (queue.empty())
+                    break;
                 if (!on) {
                     queue.clear();
                     idle_cv.notify_all();

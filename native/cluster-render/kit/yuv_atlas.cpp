@@ -1,15 +1,12 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 Robert Nisipeanu */
 #include "yuv_atlas.h"
-#include "level_round.h"
 
 #include <cmath>
 #include <cstring>
 
 #if defined(__SSSE3__)
 #include <tmmintrin.h>
-#elif defined(__SSE2__)
-#include <emmintrin.h>
 #endif
 
 namespace crk {
@@ -23,7 +20,7 @@ void pack_nv12_atlas(const uint8_t *y, size_t y_pitch, const uint8_t *uv, size_t
     const uint32_t cw = w / 2;
     uint8_t *cu = out + (size_t)h * w;
 #if defined(__SSE2__)
-    const LevelRound16 round(bits ? bits : 1);
+    const Round16 round(bits ? bits : 1);
 #if defined(__SSSE3__)
     const __m128i shuf_uv = _mm_setr_epi8(0, 2, 4, 6, 8, 10, 12, 14, 1, 3, 5, 7, 9, 11, 13, 15);
 #else
@@ -71,7 +68,7 @@ void round_levels(uint8_t *dst, const uint8_t *src, size_t n, unsigned bits)
     const LevelRound round1(bits);
     size_t i = 0;
 #if defined(__SSE2__)
-    const LevelRound16 round(bits);
+    const Round16 round(bits);
     for (; i + 16 <= n; i += 16)
         _mm_storeu_si128(reinterpret_cast<__m128i *>(dst + i),
                          round(_mm_loadu_si128(reinterpret_cast<const __m128i *>(src + i))));

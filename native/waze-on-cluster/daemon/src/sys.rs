@@ -135,10 +135,7 @@ pub fn join(a: &str, b: &str) -> String {
 }
 
 pub fn read_file(p: &str) -> io::Result<Vec<u8>> {
-    let mut f = fs::File::open(p)?;
-    let mut v = Vec::new();
-    f.read_to_end(&mut v)?;
-    Ok(v)
+    fs::read(p)
 }
 
 /// Buffer#toString('utf8'): each ill-formed sequence as U+FFFD
@@ -292,16 +289,14 @@ pub fn trim(s: &str) -> &str {
 /// s.slice(0, n) by UTF-16 code units
 pub fn slice_units(s: &str, n: usize) -> String {
     let mut units = 0;
-    let mut end = 0;
     for (i, c) in s.char_indices() {
         let u = c.len_utf16();
         if units + u > n {
             return s[..i].to_string();
         }
         units += u;
-        end = i + c.len_utf8();
     }
-    s[..end].to_string()
+    s.to_string()
 }
 
 /// parseInt(s, 10): the leading integer, None for NaN

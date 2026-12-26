@@ -14,16 +14,9 @@
 #include <vector>
 
 #include "../src/loss_guard.h"
+#include "test_ok.h"
 
 using namespace crs;
-
-static int failures;
-
-static void ok(const char *name, bool cond)
-{
-    std::printf("%-4s %s\n", cond ? "ok" : "FAIL", name);
-    if (!cond) failures++;
-}
 
 static LossGuard::Suspect sus(const std::string &app, int64_t after, const std::string &what = "the mapping of map")
 {

@@ -21,8 +21,8 @@
  * next head-unit start. On a car coded KI_KOMBI_VARIANT 7, or whose coding
  * cannot be read, an earlier release's patch is put back as it ships and
  * planned in memory; on any other coding it is put back and nothing is
- * planned (9 and 10 built in, 0 and the rest not supported). A stock build outside the proven list is left as
- * a conflict. Removal (deactivate) disarms the next start, deletes the plan
+ * planned (9 and 10 built in, 0 and the rest not supported).
+ * Removal (deactivate) disarms the next start, deletes the plan
  * and its record, reverts an earlier release's patch left on disk and drops
  * our backup: a revert is pending only while the running carplay's memory
  * holds the patch; changes another tool made elsewhere in the binary stay;
@@ -64,11 +64,7 @@ var PATCHER = path.join(__dirname, '..', 'carplay_patch.js');
 var SRC = process.env.CARPLAY_BIN || '';
 var SLOT = 0x2ba4f0, SINK = 0x2a20b0;
 
-var fails = 0;
-function ok(name, cond, detail) {
-    process.stdout.write((cond ? 'ok   ' : 'FAIL ') + name + (detail !== undefined && !cond ? '  — ' + detail : '') + '\n');
-    if (!cond) fails++;
-}
+var ok = require('./checks.js')();
 
 if (!fs.existsSync(SRC)) { process.stdout.write('SKIP: set CARPLAY_BIN to a copy of the unit\'s /usr/bin/carplay (carplay 22.28.3)\n'); process.exit(0); }
 var SRCBUF = fs.readFileSync(SRC);
@@ -197,15 +193,7 @@ function remounts() { var all = fs.readFileSync(MOUNT_CALLS, 'utf8').split('\n')
 function verify() {
     return require('./fast_cli.js').execute([PATCHER, 'verify', '--target', TGT]).stdout;
 }
-/* `apply`: an earlier release's patch of the file (this version has none). */
-function patcher(args) {
-    var argv = [earlier.scriptFor(args, PATCHER)].concat(args);
-    if (!process.env.WOC_SCANS) return cp.execFileSync(process.execPath, argv, { encoding: 'utf8' });
-    var r = require('./fast_cli.js').run(argv);
-    process.stderr.write(r.stderr);
-    if (r.code) throw new Error('Command failed: ' + argv.join(' ') + '\n' + r.stderr);
-    return r.stdout;
-}
+var patcher = earlier.patcher.bind(null, PATCHER, true);
 /* The patch in memory: its record (null without one), the plan, and
  * whether carplay's next start this boot is armed. */
 function rec() { return inmem.readRecord('carplay'); }
@@ -794,34 +782,19 @@ async function conflicts() {
     ok('another build patched, no backup: deactivate refused, exit 1, the reason named, nothing written', r.code === 1 && disk() === stillPatched &&
         /^CarPlay not undone \([\s\S]*cannot revert/.test(r.result.status || '') && /the tool stays to guard it$/.test(r.result.status), JSON.stringify(r.result));
 
-    /* carplay 22.28.3 with another tool's in-place code edit away from the
-     * sites, or other bytes no segment loads (another firmware image's
-     * .gnu_debuglink), and no backup of ours: every site verifies, so the
-     * install arms the patch in memory, on trial, the file untouched. */
+    /* Every site verifies despite changes to code, unloaded bytes or
+     * stock geometry. The safe area case covers the restore in #245. */
     [['a code edit away from the sites', function (b) { Buffer.from('e900000000', 'hex').copy(b, 0x9f9a0); }],
-     ['another .gnu_debuglink CRC', function (b) { b[0x352448] ^= 0x5a; }]].forEach(function (m) {
-        var elsewhere = Buffer.from(SRCBUF);
-        m[1](elsewhere);
-        fresh(elsewhere);
-        r = hook('activate');
-        ok(m[0] + ': armed in memory on trial, the file untouched, exit 0', r.code === 0 && disk() === sha(elsewhere) && !!rec() &&
-            rec().sha256 === sha(elsewhere) && rec().trial === true && !r.result.conflict, JSON.stringify(r.result));
-    });
-
-    /* Geometry immediates the classifier reads as stock holding other bytes
-     * than the shipped file: this tool's safe area over a stock geometry (the
-     * file reported in #245, another tool's restore of its own backup), and
-     * another physical size. The locator's checks decide: armed in memory on
-     * trial, the file untouched, no conflict. */
-    [['this tool\'s safe area over a stock geometry', function (b) {
+     ['another .gnu_debuglink CRC', function (b) { b[0x352448] ^= 0x5a; }],
+     ['this tool\'s safe area over a stock geometry', function (b) {
         Buffer.from('00000000f8010000', 'hex').copy(b, 0x20ca66); Buffer.from('700100001e014800', 'hex').copy(b, 0x20ca74); }],
      ['another physical size', function (b) { b[0x20ca36] ^= 0x01; }]].forEach(function (m) {
-        var atSite = Buffer.from(SRCBUF);
-        m[1](atSite);
-        fresh(atSite);
+        var image = Buffer.from(SRCBUF);
+        m[1](image);
+        fresh(image);
         r = hook('activate');
-        ok(m[0] + ': armed in memory on trial, the file untouched, no conflict, exit 0', r.code === 0 && disk() === sha(atSite) && !!rec() &&
-            rec().sha256 === sha(atSite) && rec().trial === true && !r.result.conflict, JSON.stringify(r.result));
+        ok(m[0] + ': armed in memory on trial, the file untouched, exit 0', r.code === 0 && disk() === sha(image) && !!rec() &&
+            rec().sha256 === sha(image) && rec().trial === true && !r.result.conflict, JSON.stringify(r.result));
     });
 
     /* carplay.service started through another program (another tool's
@@ -976,13 +949,15 @@ async function coding() {
         JSON.stringify(trial()) === JSON.stringify({ enabled: true, proven: true, trial: false }), JSON.stringify([r.result, trial()]));
     var current = fullPatch();
     /* An earlier release's patch recorded proven, its file as given. */
-    function earlierRelease(buf) {
+    function startEarlierRelease(buf) {
         fresh(SRCBUF);
         earlierPatch();
-        fs.writeFileSync(TGT + '.older', buf, { mode: 0o755 });
-        fs.renameSync(TGT + '.older', TGT);
+        putTarget(buf);
         record.write(TGT, { patched: true, proven: true });
         headUnitStart();
+    }
+    function earlierRelease(buf) {
+        startEarlierRelease(buf);
         return hook('activate');
     }
     function olderRelease(edits) {
@@ -1010,14 +985,8 @@ async function coding() {
      * plan on trial, and boot recovery's count of the patch it replaces
      * (a failure counted) starts again at nothing, so the plan is armed. */
     (function () {
-        var st = require('../recovery.js').TARGETS.carplay.state, b = Buffer.from(current);
-        Buffer.from('00000000dc010000', 'hex').copy(b, 0x20ca66); Buffer.from('3201000032014800', 'hex').copy(b, 0x20ca74);
-        fresh(SRCBUF);
-        earlierPatch();
-        fs.writeFileSync(TGT + '.older', b, { mode: 0o755 });
-        fs.renameSync(TGT + '.older', TGT);
-        record.write(TGT, { patched: true, proven: true });
-        headUnitStart();
+        var st = require('../recovery.js').TARGETS.carplay.state;
+        startEarlierRelease(safe0106(Buffer.from(current)));
         fs.writeFileSync(st, JSON.stringify({ fails: 1, unknown: 0, arm: null, prev: null, starts: null, ended: null }) + '\n');
         r = hook('activate');
         var counted = null; try { counted = JSON.parse(fs.readFileSync(st, 'utf8')); } catch (e) {}
@@ -1124,14 +1093,14 @@ async function coding() {
     /* A coding that cannot be read: the install plans it by itself as on a
      * car coded 7, pending, on trial, no conflict; the removal turns it off;
      * HIGH F restored by 0.8.2 is applied again as on a car coded 7. */
-    var CODINGS = [['invalid coding flags', 7, 0x0b, null], ['no coding', null, undefined, null]];
+    var CODINGS = [['invalid coding flags', 7, 0x0b], ['no coding', null, undefined]];
     for (var k = 0; k < CODINGS.length; k++) {
         var c = CODINGS[k];
         fresh(SRCBUF);
         headUnit.coding(c[1], c[2]);
         r = hook('activate');
         var cm = rec();
-        ok(c[0] + ': the install plans it, pending, on trial, no conflict' + (c[3] ? ', with ' + c[3] : ''), r.code === 0 && stockBytes() && !fs.existsSync(BAK) &&
+        ok(c[0] + ': the install plans it, pending, on trial, no conflict', r.code === 0 && stockBytes() && !fs.existsSync(BAK) &&
             marker() && marker().action === 'apply' && !r.result.conflict && /map patch armed in memory/.test(r.result.status || '') && JSON.stringify(trial()) === TRIAL &&
             armed() && ro() && cm.coding === 'unreadable', JSON.stringify([r.result, trial(), cm && cm.coding]));
         st = await daemonStatus();
@@ -1258,8 +1227,7 @@ async function coding() {
     function updated(buf) {
         fresh(SRCBUF);
         earlierPatch();
-        fs.writeFileSync(TGT + '.fw', buf, { mode: 0o755 });
-        fs.renameSync(TGT + '.fw', TGT);
+        putTarget(buf);
         headUnitStart();   /* the update is in place when carplay starts */
     }
     updated(NEWER);
@@ -1294,6 +1262,6 @@ async function main() {
 }
 
 main().catch(function (e) { ok('no exception', false, e.stack); }).then(function () {
-    process.stdout.write(fails ? fails + ' FAILED\n' : 'all passed\n');
-    process.exit(fails ? 1 : 0);
+    process.stdout.write(ok.fails ? ok.fails + ' FAILED\n' : 'all passed\n');
+    process.exit(ok.fails ? 1 : 0);
 });

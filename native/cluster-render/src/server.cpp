@@ -1122,6 +1122,17 @@ bool Server::apply(Layer *l, const cr::Json &j, std::string *err)
     return true;
 }
 
+int Server::draw_target(Client &c, const char *op, uint32_t ref, const cr::Json &j)
+{
+    const std::string name = str(j, "target");
+    const int target = slots_->index(name);
+    if (target < 0 || !slots_->targets()[target].follows.empty()) {
+        error(c, op, ref, "unknown target " + name);
+        return -1;
+    }
+    return target;
+}
+
 void Server::op_layer(Client &c, const cr::Json &j, int64_t now_ms)
 {
     double ref_d = 0;
@@ -1135,11 +1146,9 @@ void Server::op_layer(Client &c, const cr::Json &j, int64_t now_ms)
         error(c, "layer", ref, "ref in use");
         return;
     }
-    const int target = slots_->index(str(j, "target"));
-    if (target < 0 || !slots_->targets()[target].follows.empty()) {
-        error(c, "layer", ref, "unknown target " + str(j, "target"));
+    const int target = draw_target(c, "layer", ref, j);
+    if (target < 0)
         return;
-    }
     const TargetSpec &spec = slots_->targets()[target];
     LayerParams lp;
     lp.rect.w = spec.width;
@@ -1610,11 +1619,9 @@ void Server::op_canvas(Client &c, const cr::Json &j)
         error(c, "canvas", ref, "ref in use");
         return;
     }
-    const int target = slots_->index(str(j, "target"));
-    if (target < 0 || !slots_->targets()[target].follows.empty()) {
-        error(c, "canvas", ref, "unknown target " + str(j, "target"));
+    const int target = draw_target(c, "canvas", ref, j);
+    if (target < 0)
         return;
-    }
     CanvasSpec cs;
     if (!num(j, "w", 1, Canvas::kMaxSide, &w, &err) || !num(j, "h", 1, Canvas::kMaxSide, &h, &err) ||
         !num(j, "depth", 0, 1, &depth, &err) || !num(j, "once", 0, 1, &once, &err) ||
@@ -1685,11 +1692,9 @@ void Server::op_value(Client &c, const cr::Json &j)
             error(c, "value", ref, err);
         return;
     }
-    const int target = slots_->index(str(j, "target"));
-    if (target < 0 || !slots_->targets()[target].follows.empty()) {
-        error(c, "value", ref, "unknown target " + str(j, "target"));
+    const int target = draw_target(c, "value", ref, j);
+    if (target < 0)
         return;
-    }
     const uint32_t id = comp_->add_value(c.id, target, width, v.data(), &err);
     if (!id) {
         error(c, "value", ref, err);
@@ -1742,11 +1747,9 @@ void Server::op_font(Client &c, const cr::Json &j)
  * (PROTOCOL.md "Cut-outs"). */
 void Server::op_cutout(Client &c, const cr::Json &j)
 {
-    const int target = slots_->index(str(j, "target"));
-    if (target < 0 || !slots_->targets()[target].follows.empty()) {
-        error(c, "cutout", 0, "unknown target " + str(j, "target"));
+    const int target = draw_target(c, "cutout", 0, j);
+    if (target < 0)
         return;
-    }
     const TargetSpec &spec = slots_->targets()[target];
     double id = 0, x = 0, y = 0, w = 0, h = 0;
     std::string err;
@@ -1790,11 +1793,9 @@ void Server::op_asset(Client &c, const cr::Json &j)
         error(c, "asset", ref, "ref in use");
         return;
     }
-    const int target = slots_->index(str(j, "target"));
-    if (target < 0 || !slots_->targets()[target].follows.empty()) {
-        error(c, "asset", ref, "unknown target " + str(j, "target"));
+    const int target = draw_target(c, "asset", ref, j);
+    if (target < 0)
         return;
-    }
     AssetParams ap;
     int format = 0;
     if (!num(j, "w", 1, 2048, &w, &err) || !num(j, "h", 1, 2048, &h, &err) ||
@@ -1843,11 +1844,9 @@ void Server::op_scene(Client &c, const cr::Json &j)
         error(c, "scene", ref, "ref in use");
         return;
     }
-    const int target = slots_->index(str(j, "target"));
-    if (target < 0 || !slots_->targets()[target].follows.empty()) {
-        error(c, "scene", ref, "unknown target " + str(j, "target"));
+    const int target = draw_target(c, "scene", ref, j);
+    if (target < 0)
         return;
-    }
     const TargetSpec &spec = slots_->targets()[target];
     if (!spec.scene_files) {
         error(c, "scene", ref, "target " + spec.name + " takes no scene files (" + spec.name + "_scene_files)");
@@ -2117,7 +2116,7 @@ void Server::op_on_layer(Client &c, const std::string &op, uint32_t ref, Layer *
         if (!apply(l, j, &err))
             error(c, op, ref, err);
     } else if (op == "uniform") {
-        op_uniform(c, ref, l, j);
+        op_uniform(c, ref, l, part, j);
     } else if (op == "link") {
         double value_d = 0;
         const bool given = j.count("value") && num(j, "value", 0, 4294967295.0, &value_d, &err) &&
@@ -2202,14 +2201,11 @@ void Server::op_on_layer(Client &c, const std::string &op, uint32_t ref, Layer *
     }
 }
 
-void Server::op_uniform(Client &c, uint32_t ref, Layer *l, const cr::Json &j)
+void Server::op_uniform(Client &c, uint32_t ref, Layer *l, uint32_t part, const cr::Json &j)
 {
     const std::string op = "uniform";
     const LayerKind kind = l->layer_kind();
-    double part_d = 0;
     std::string err;
-    num(j, "part", 0, 4294967295.0, &part_d, &err);
-    const uint32_t part = (uint32_t)part_d;
     if (kind != LayerKind::Effect && kind != LayerKind::Mesh) {
         error(c, op, ref, "uniforms are for effect layers and mesh parts");
         return;
@@ -2323,8 +2319,7 @@ void floats_le(const uint8_t *src, size_t n, std::vector<float> *out)
 {
     out->resize(n);
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
-    if (n)
-        std::memcpy(out->data(), src, n * sizeof(float));
+    std::memcpy(out->data(), src, n * sizeof(float));
 #else
     for (size_t i = 0; i < n; i++) {
         const uint8_t *b = src + i * 4;
@@ -2363,8 +2358,7 @@ void Server::on_mesh(Client &c, const char *body, size_t n, int64_t now_ms)
         floats_le(h.color, (size_t)h.vertices * 4, &d.color);
     d.index.resize(h.indices);
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
-    if (h.indices)
-        std::memcpy(d.index.data(), h.index, (size_t)h.indices * sizeof(uint16_t));
+    std::memcpy(d.index.data(), h.index, (size_t)h.indices * sizeof(uint16_t));
 #else
     for (uint32_t i = 0; i < h.indices; i++)
         d.index[i] = (uint16_t)(h.index[i * 2] | h.index[i * 2 + 1] << 8);
@@ -2626,21 +2620,18 @@ std::string Server::format_status(int64_t now_ms, bool live) const
     s += live ? slots_->renderer_text(now_ms) : slots_->renderer_state(now_ms);
     s += live ? slots_->port().status_text(now_ms) : slots_->port().status_state();
     s += slots_->table_text();
-    const std::vector<const Asset *> assets = comp_->assets();
-    const std::vector<const Layer *> layers = comp_->layers();
     for (const Client &c : clients_)
         for (const auto &kv : c.assets)
-            for (const Asset *a : assets)
-                if (a->id() == kv.second) {
-                    const std::string levels = a->params().cube              ? " (cube map)"
-                                               : a->params().levels() > 1 ? " (" + std::to_string(a->params().levels()) +
-                                                                                " mip levels)"
-                                                                          : "";
-                    std::snprintf(line, sizeof line, "asset %u %s %ux%u%s of %s on %s: %s\n", a->id(),
-                                  tex_format_name(a->params().format), a->params().w, a->params().h, levels.c_str(),
-                                  c.app.c_str(), slots_->targets()[a->target()].name.c_str(), a->stats().c_str());
-                    s += line;
-                }
+            if (const Asset *a = comp_->asset(c.id, kv.second)) {
+                const std::string levels = a->params().cube              ? " (cube map)"
+                                           : a->params().levels() > 1 ? " (" + std::to_string(a->params().levels()) +
+                                                                            " mip levels)"
+                                                                      : "";
+                std::snprintf(line, sizeof line, "asset %u %s %ux%u%s of %s on %s: %s\n", a->id(),
+                              tex_format_name(a->params().format), a->params().w, a->params().h, levels.c_str(),
+                              c.app.c_str(), slots_->targets()[a->target()].name.c_str(), a->stats().c_str());
+                s += line;
+            }
     for (const Client &c : clients_)
         for (const auto &kv : c.assets)
             if (const Canvas *cv = comp_->canvas(kv.second)) {
@@ -2662,10 +2653,7 @@ std::string Server::format_status(int64_t now_ms, bool live) const
                      layer_state_name(st) + (reason.empty() ? "" : " - " + reason) + "\n";
                 continue;
             }
-            const Layer *l = nullptr;
-            for (const Layer *x : layers)
-                if (x->id() == kv.second)
-                    l = x;
+            const Layer *l = comp_->layer(c.id, kv.second);
             if (!l)
                 continue;
             std::snprintf(line, sizeof line, "layer %u %s of %s on %s, %s z %d%s%s: %s%s%s\n", l->id(), l->kind(),

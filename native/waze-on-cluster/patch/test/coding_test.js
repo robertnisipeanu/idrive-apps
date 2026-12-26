@@ -21,11 +21,7 @@ var tmp = require('./tmp.js');
 var synthetic = require('./synthetic_carplay.js');
 var coding = require('../coding.js');
 
-var fails = 0;
-function ok(name, cond, detail) {
-    process.stdout.write((cond ? 'ok   ' : 'FAIL ') + name + (detail !== undefined && !cond ? '  — ' + detail : '') + '\n');
-    if (!cond) fails++;
-}
+var ok = require('./checks.js')();
 
 var dir = tmp.dir();
 function folder(names) {
@@ -77,14 +73,16 @@ PROVIDER.forEach(function (n) {
 
 /* The CarPlay patcher's plan on a synthetic build: planned on high_4_1
  * and on a folder not published yet, refused on any other. */
+var tgt = path.join(dir, 'carplay'), out = path.join(dir, 'carplay.plan');
+fs.writeFileSync(tgt, synthetic.build({}).buf, { mode: 0o755 });
+function plan(d, ms) {
+    try { fs.unlinkSync(out); } catch (e) {}
+    var env = ms === undefined ? process.env : Object.assign({}, process.env, { WOC_CODING_SETTLE_MS: String(ms) });
+    var r = cp.spawnSync(process.execPath, [path.join(__dirname, '..', 'carplay_patch.js'), 'plan', '--panel', 'high', '--target', tgt, '--out', out, '--kombi', d],
+        { encoding: 'utf8', env: env });
+    return { code: r.status, out: (r.stdout || '') + (r.stderr || ''), planned: fs.existsSync(out) };
+}
 (function () {
-    var tgt = path.join(dir, 'carplay'), out = path.join(dir, 'carplay.plan');
-    fs.writeFileSync(tgt, synthetic.build({}).buf, { mode: 0o755 });
-    function plan(kombi) {
-        try { fs.unlinkSync(out); } catch (e) {}
-        var r = cp.spawnSync(process.execPath, [path.join(__dirname, '..', 'carplay_patch.js'), 'plan', '--panel', 'high', '--target', tgt, '--out', out, '--kombi', kombi], { encoding: 'utf8' });
-        return { code: r.status, out: (r.stdout || '') + (r.stderr || ''), planned: fs.existsSync(out) };
-    }
     var r = plan(folder(['high_4_1']));
     ok('plan: high_4_1 planned', r.code === 0 && r.planned, r.out);
     r = plan(folder([]));
@@ -131,37 +129,21 @@ function rewriteHere(d, steps) {
     }));
 }
 function exited(c) { return new Promise(function (r) { if (c.exitCode !== null) r(); else c.on('exit', function () { r(); }); }); }
-var pending = [];
-pending.push(new Promise(function (done) {
-    var d = folder(['high_4_1', 'high_35up']), w = rewriteHere(d, [[20, ['high_4_1']]]);
-    coding.settled(d, function (cd) {
-        ok('settled: two names for a moment, then high_4_1: high_4_1', cd.kombi === 'high_4_1', JSON.stringify(cd));
-        w.then(done);
-    });
-}));
-pending.push(new Promise(function (done) {
-    var d = folder(['high_4_1.tmp']), w = rewriteHere(d, [[20, ['high_35up']]]);
-    coding.settled(d, function (cd) {
-        ok('settled: a temporary name, then high_35up: high_35up (read twice)', cd.kombi === 'high_35up', JSON.stringify(cd));
-        w.then(done);
-    });
-}));
-pending.push(new Promise(function (done) {
-    var d = folder(['a.tmp']), w = rewriteHere(d, [[25, ['b.tmp']], [75, ['c.tmp']], [125, ['d.tmp']], [175, ['e.tmp']]]);
-    coding.settled(d, function (cd) {
-        ok('settled: a folder that keeps changing: unreadable', !!cd.err && /kept changing/.test(cd.err), JSON.stringify(cd));
-        w.then(done);
-    });
-}));
-Promise.all(pending).then(function () {
-    var tgt = path.join(dir, 'carplay-settle'), out = path.join(dir, 'settle.plan');
-    fs.writeFileSync(tgt, synthetic.build({}).buf, { mode: 0o755 });
-    function plan(d, ms) {
-        try { fs.unlinkSync(out); } catch (e) {}
-        var r = cp.spawnSync(process.execPath, [path.join(__dirname, '..', 'carplay_patch.js'), 'plan', '--panel', 'high', '--target', tgt, '--out', out, '--kombi', d],
-            { encoding: 'utf8', env: Object.assign({}, process.env, { WOC_CODING_SETTLE_MS: String(ms) }) });
-        return { code: r.status, out: (r.stdout || '') + (r.stderr || ''), planned: fs.existsSync(out) };
-    }
+async function checkSettled(name, names, steps, matches) {
+    var d = folder(names), writes = rewriteHere(d, steps);
+    var cd = await new Promise(function (resolve) { coding.settled(d, resolve); });
+    ok('settled: ' + name, matches(cd), JSON.stringify(cd));
+    await writes;
+}
+Promise.all([
+    checkSettled('two names for a moment, then high_4_1: high_4_1', ['high_4_1', 'high_35up'],
+        [[20, ['high_4_1']]], function (cd) { return cd.kombi === 'high_4_1'; }),
+    checkSettled('a temporary name, then high_35up: high_35up (read twice)', ['high_4_1.tmp'],
+        [[20, ['high_35up']]], function (cd) { return cd.kombi === 'high_35up'; }),
+    checkSettled('a folder that keeps changing: unreadable', ['a.tmp'],
+        [[25, ['b.tmp']], [75, ['c.tmp']], [125, ['d.tmp']], [175, ['e.tmp']]],
+        function (cd) { return !!cd.err && /kept changing/.test(cd.err); }),
+]).then(function () {
     var d = folder(['high_4_1', 'high_4_1.tmp']), w = rewrite(d, [[100, ['high_4_1']]]);
     var r = plan(d, 400);
     ok('plan: the folder mid-rewrite, then high_4_1: planned, the coding read as high_4_1', r.code === 0 && r.planned && /"coding":"ok"/.test(r.out), r.out);
@@ -175,6 +157,6 @@ Promise.all(pending).then(function () {
 }).then(function () {
     cp.execFileSync('rm', ['-rf', dir]);
     car.coding(7);
-    process.stdout.write(fails ? fails + ' FAILED\n' : 'all passed\n');
-    process.exit(fails ? 1 : 0);
+    process.stdout.write(ok.fails ? ok.fails + ' FAILED\n' : 'all passed\n');
+    process.exit(ok.fails ? 1 : 0);
 });

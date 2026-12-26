@@ -449,7 +449,7 @@ var RESTART_MAX_MS = Number(process.env.WOC_CAPTURE_RESTART_MAX_MS) || 60000;
 var STOP_MS = 15000;
 function host(log) {
     var holder = 'patchd-' + process.pid + '-' + Date.now();
-    var part = null, timer = null, quit = false, settling = null, failures = 0, upAt = null;
+    var part = null, timer = null, quit = false, failures = 0, upAt = null;
     function start() {
         timer = null;
         upAt = null;
@@ -458,10 +458,8 @@ function host(log) {
             var wait = Math.min(RESTART_MS * Math.pow(2, Math.min(failures, 20)), RESTART_MAX_MS);
             failures++;
             log('dlt-capture: ' + err.message + '; it starts again in ' + wait / 1000 + ' s');
-            settling = me;
             me.stop(function (e) {
                 if (e) log('dlt-capture: ' + e.message);
-                settling = null;
                 if (part === me) part = null;
                 if (!quit) timer = setTimeout(start, wait);
             });
@@ -475,8 +473,7 @@ function host(log) {
             function finish(err) { if (done) return; done = true; clearTimeout(bound); cb(err || null); }
             quit = true;
             clearTimeout(timer);
-            var p = part || settling;
-            if (p) p.stop(finish); else finish(null);
+            if (part) part.stop(finish); else finish(null);
         }
     };
 }

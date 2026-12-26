@@ -120,15 +120,15 @@ ok('compile: identical geometry shares an area; areas by their first id, each ar
    c.keys.length === 2 && c.ids.join(',') === 'alpha/round,alpha/wide2,alpha/same,zeta/wide', c.ids.join(','));
 var r2 = L.compile({ a: { declared: [WIDE], runtime: [WIDE] } });
 ok('compile: a runtime layout of a declared name refused', r2.ids.length === 1 && r2.refusals[0].id === 'a/wide');
-function many(prefix, n, from) {
+function many(prefix, n) {
     var out = [];
-    for (var i = 0; i < n; i++) out.push({ name: prefix + i, w: 64 + 2 * (from + i), h: 32, safe: { w: 8, h: 16, x: 0, y: 0 } });
+    for (var i = 0; i < n; i++) out.push({ name: prefix + i, w: 64 + 2 * (i % 929), h: 32 + 2 * Math.floor(i / 929), safe: { w: 8, h: 16, x: 0, y: 0 } });
     return out;
 }
-var full = L.compile({ b: { declared: many('l', 5, 0), runtime: [] } }, 3);
+var full = L.compile({ b: { declared: many('l', 5), runtime: [] } }, 3);
 ok('compile: past the limit the rest refused, with the reason', full.keys.length === 3 && full.refusals.length === 2 &&
    /at most 5 layouts/.test(full.refusals[0].reason), JSON.stringify(full.refusals));
-var real = L.compile({ b: { declared: many('l', 2000, 0).map(function (l, i) { l.w = 64 + 2 * (i % 929); l.h = 32 + 2 * Math.floor(i / 929); return l; }), runtime: [] } });
+var real = L.compile({ b: { declared: many('l', 2000), runtime: [] } });
 ok('compile: 2000 distinct layouts: 1998 kept beside the two built-ins', real.keys.length === 1998 && real.refusals.length === 2);
 
 /* ---- the lifecycle ---- */
@@ -318,32 +318,29 @@ var PANEL = { name: 'full', w: 1920, h: 720, safe: { w: 1920, h: 720, x: 0, y: 0
 var pa = L.compile({ a: { declared: [PANEL, ROUND, WIDE], runtime: [] } }, 1);
 ok('compile: a layout of woc/panel\'s geometry takes no area of its own', pa.ids.join(',') === 'a/full,a/round' && pa.refusals.length === 1 &&
    pa.refusals[0].id === 'a/wide', pa.ids.join(','));
-function aliases(owner, n, len) {
+function aliases(n, len) {
     var out = [];
     for (var i = 0; i < n; i++) out.push({ name: ('n' + i + 'x'.repeat(32)).slice(0, len), w: 800, h: 600, safe: { w: 600, h: 500, x: 100, y: 50 } });
     return out;
 }
-var lines = L.compile({ a: { declared: aliases('a', 8193, 8), runtime: [] } });
+var lines = L.compile({ a: { declared: aliases(8193, 8), runtime: [] } });
 ok('compile: at most 8192 layouts in the file, the rest refused each with its reason', lines.ids.length === 8192 && lines.refusals.length === 1 &&
    /at most 8192 layouts/.test(lines.refusals[0].reason), lines.ids.length + ' ' + lines.refusals.length);
 var longOwner = 'o'.repeat(64);
-var big = L.compile(JSON.parse('{"' + longOwner + '":' + JSON.stringify({ declared: aliases(longOwner, 8192, 32), runtime: [] }) + '}'));
+var big = L.compile({ [longOwner]: { declared: aliases(8192, 32), runtime: [] } });
 var bigText = L.catalogueText(big.lines).text;
 ok('compile: the file never past 1 MiB, the rest refused each with its reason', Buffer.byteLength(bigText) <= 1024 * 1024 &&
    big.refusals.length > 0 && big.ids.length + big.refusals.length === 8192, Buffer.byteLength(bigText) + ' ' + big.refusals.length);
 
 var w = new Unit();
 w.app('com.ex.w', 20101, [WIDE]);
-var flip = false;
-var lw = w.layouts({ alive: function (pid) { return flip || !!w.alivePids[pid]; } });
+var lw = w.layouts();
 lw.check();
 ok('a check: the app\'s layout', w.ids().join(',') === 'com.ex.w/wide');
 w.app('com.ex.w', 20101, [ROUND]);
-write(path.join(w.deploy, 'lock'), '5151 boot-1\n');
-flip = true;
+w.lock(5151);
 ok('the Store\'s lock live: nothing decided', lw.check() === false && w.ids().join(',') === 'com.ex.w/wide', w.ids());
-rmrf(path.join(w.deploy, 'lock'));
-flip = false;
+w.lock(null);
 lw.check();
 ok('the next check: decided', w.ids().join(',') === 'com.ex.w/round', w.ids());
 rmrf(path.join(w.pub, 'oap', 'oap_20101', 'source', L.FILE_NAME));

@@ -36,11 +36,7 @@ BUILDS.a7971d64fc0feb4e48942441dc76a67d6df282b56cb5d64e92248ff83f18d62e = { name
     refused: { gate: 'gate: variant check not found', call: 'self-start: onNewNavigationStatus string not found',
                guard: 'self-start: onNewNavigationStatus string not found' } };
 
-var fails = 0;
-function ok(name, cond, detail) {
-    process.stdout.write((cond ? 'ok   ' : 'FAIL ') + name + (detail !== undefined && !cond ? '  — ' + detail : '') + '\n');
-    if (!cond) fails++;
-}
+var ok = require('./checks.js')();
 function json(x) { return JSON.stringify(x); }
 function sha(b) { return crypto.createHash('sha256').update(b).digest('hex'); }
 
@@ -49,9 +45,11 @@ if (!paths.some(function (p) { return fs.existsSync(p); })) { process.stdout.wri
 
 /* ---- every build ---------------------------------------------------- */
 
+var REF, LOC;
 paths.forEach(function (p) {
     if (!fs.existsSync(p)) { ok(p + ': readable', false); return; }
     var b = fs.readFileSync(p), h = sha(b), want = BUILDS[h], loc = locator.locate(b);
+    if (!REF && h === REF_SHA) { REF = b; LOC = loc; }
     if (!want) {
         process.stdout.write('note ' + p + ' (sha256 ' + h + ', build-id ' + loc.buildId + ', ' + loc.version + '): ' +
             (loc.ok ? 'located' : 'refused: ' + loc.reason) + '\n');
@@ -68,13 +66,11 @@ paths.forEach(function (p) {
 
 /* ---- the reference ------------------------------------------------------ */
 
-var REF = paths.map(function (p) { return fs.existsSync(p) ? fs.readFileSync(p) : null; }).filter(function (b) { return b && sha(b) === REF_SHA; })[0];
 if (!REF) {
     process.stdout.write('skip the patched build and the mutations: none of the builds is aapd 22.39.3\n');
-    process.stdout.write(fails ? ('\n' + fails + ' check(s) failed\n') : '\nall checks passed\n');
-    process.exit(fails ? 1 : 0);
+    process.stdout.write(ok.fails ? ('\n' + ok.fails + ' check(s) failed\n') : '\nall checks passed\n');
+    process.exit(ok.fails ? 1 : 0);
 }
-var LOC = locator.locate(REF);
 ok('reference: the stock and patched bytes of every edit', LOC.ok && json(locator.EDITS.map(function (e) { return [LOC[e].stock, LOC[e].patched]; })) === json([
     ['83bb1c02000001', '83bb1c02000002'], ['e800f8ffff', 'e840fbffff'], ['837b3802740a837b44020f848d000000', '807b4100740a837b38020f858d000000'],
     ['660fefc0ebe1662e0f1f840000000000', '83f802740b660fefc0ebdc0f1f440000']]), json(LOC));
@@ -109,14 +105,7 @@ function patchAll(b, loc) { locator.SITES.forEach(function (e) { Buffer.from(loc
 
 /* ---- mutation helpers (ELF program headers, .eh_frame_hdr, rel32) ------- */
 
-function phdrs(buf) {
-    var phoff = buf.readUInt32LE(0x20), n = buf.readUInt16LE(0x38), out = [];
-    for (var i = 0; i < n; i++) {
-        var o = phoff + i * 56;
-        out.push({ hdr: o, type: buf.readUInt32LE(o), off: buf.readUInt32LE(o + 8), va: buf.readUInt32LE(o + 16), size: buf.readUInt32LE(o + 32) });
-    }
-    return out;
-}
+var phdrs = require('./phdrs.js');
 var LOADS = phdrs(REF).filter(function (p) { return p.type === 1; });
 function vaOf(off) { var l = LOADS.filter(function (p) { return off >= p.off && off < p.off + p.size; })[0]; return l ? l.va + off - l.off : null; }
 function offOf(va) { var l = LOADS.filter(function (p) { return va >= p.va && va < p.va + p.size; })[0]; return l ? l.off + va - l.va : null; }
@@ -522,5 +511,5 @@ var unproved = locator.CHECKS.filter(function (c) { return !proved[c]; });
 ok('every check alone decides a mutation (' + locator.CHECKS.length + ' checks)', !unproved.length, 'unproved: ' + unproved.join(', '));
 ok('the reference with every check off: the same sites', json(sites(locator.locate(REF, { off: locator.CHECKS }))) === json(EXPECT));
 process.stdout.write('\n' + CASES.length + ' mutations: ' + tally.correct + ' located correctly, ' + tally['without ready start'] + ' without the ready start, ' + tally.refused + ' refused, ' + tally.WRONG + ' located wrongly\n');
-process.stdout.write(fails ? ('\n' + fails + ' check(s) failed\n') : '\nall checks passed\n');
-process.exit(fails ? 1 : 0);
+process.stdout.write(ok.fails ? ('\n' + ok.fails + ' check(s) failed\n') : '\nall checks passed\n');
+process.exit(ok.fails ? 1 : 0);

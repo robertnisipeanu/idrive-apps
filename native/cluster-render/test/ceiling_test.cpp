@@ -1,20 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * Copyright (C) 2026 Robert Nisipeanu */
-/* Host test for the remembered upload ceiling (ceiling_memory.h) and the
- * upload trace (link_trace.h): runs with no removal leave nothing behind;
- * a removal lowers the remembered ceiling one step below its level, kept
- * across runs with the governor starting there; three clean runs, then a
- * probe one step up, remembered when clean, barred again with the count
- * started over when removed, tried again when too short; never above
- * upload_kb_per_s, never below the floor; reaching upload_kb_per_s removes
- * the file; another firmware or KOMBI variant drops it, an unknown one
- * does not; a malformed or missing file is no ceiling, lines it does not
- * know are skipped; a ceiling set in local_conf leaves the file alone; a
- * read-only or full file system loses the write silently, every
- * descriptor opened is closed, nothing is written when nothing changes;
- * the firmware and coding readers. The send queue read from /proc/net/tcp
- * and tcp6 tables, loopback and other states left out; the 30 s before a
- * removal and the minute's summary. */
+/* Remembered upload ceilings across drives (ceiling_memory.h) and
+ * link diagnostics from synthetic TCP tables and upload traces (link_trace.h). */
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -33,16 +20,9 @@
 #include "../src/link_trace.h"
 
 #include <vector>
+#include "test_ok.h"
 
 using namespace crs;
-
-static int failures;
-
-static void ok(const char *name, bool cond)
-{
-    std::printf("%-4s %s\n", cond ? "ok" : "FAIL", name);
-    if (!cond) failures++;
-}
 
 static std::string dir;
 

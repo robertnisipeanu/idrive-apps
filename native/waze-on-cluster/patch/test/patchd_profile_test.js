@@ -40,24 +40,11 @@ var LOCAL = 'upload_kb_per_s = 3000\n';
 fs.writeFileSync(CONF, LOCAL);
 fs.writeFileSync(STATE, 'hud = 1\nhud_width_pct = 70\n');
 
-var ENV = Object.assign({}, process.env, {
+var ENV = require('./patchd_env.js')(dir, {
     WOC_PATCH_SOCK: SOCK,
     WOC_PATCH_GROUP: '',
     WOC_LOCAL_CONF: CONF,
     WOC_STATE_DIR: dir,
-    WOC_CARPLAY: path.join(dir, 'no-carplay'),
-    WOC_STREAM_STATE: path.join(dir, 'no-stream.json'),
-    WOC_RESYNC_FILE: path.join(dir, 'resync.json'),
-    WOC_RECMGR_CONF: path.join(dir, 'no-recmgr'),
-    WOC_RECMGR_AT_BOOT: path.join(dir, 'no-recmgr-at-boot.json'),
-    WOC_PROC_STAT: path.join(dir, 'no-stat'),
-    WOC_BOOT_ID: path.join(dir, 'no-boot-id'),
-    WOC_MOUNT: path.join(dir, 'no-mount'),
-    WOC_PROC_MOUNTS: path.join(dir, 'no-mounts'),
-    WOC_CAPTURE_SOCK: path.join(dir, 'no-capture.sock'),
-    WOC_DLT_RECEIVE: path.join(dir, 'no-dlt-receive'),
-    WOC_DLT_RETRY_MS: '600000',
-    WOC_REMOUNT_LOCK: path.join(dir, 'remount.lock'),
     WOC_MAP_SAVE_MS: String(SAVE_MS),
     WOC_SAVE_RETRY_MS: '300',
 });
@@ -488,7 +475,6 @@ async function later() {
     ok('no error: ' + e.message, false);
 }).then(async function () {
     if (p) p.kill();
-    try { fs.rmSync ? fs.rmSync(dir, { recursive: true, force: true }) : null; } catch (e) {}
     process.stdout.write(passed + '/' + total + ' passed\n');
     if (passed !== total) { process.stdout.write(out); process.exitCode = 1; }
     if (!await part.others) process.exitCode = 1;

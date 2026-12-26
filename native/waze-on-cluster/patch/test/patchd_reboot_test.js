@@ -25,11 +25,7 @@ var tmp = require('./tmp.js');
 var cp = require('child_process');
 
 var PATCHD = path.join(__dirname, '..', 'patchd.js');
-var fails = 0;
-function ok(name, cond, detail) {
-    process.stdout.write((cond ? 'ok   ' : 'FAIL ') + name + (detail !== undefined && !cond ? '  — ' + detail : '') + '\n');
-    if (!cond) fails++;
-}
+var ok = require('./checks.js')();
 
 /* A unit with a pending change (CarPlay's, or the marker `marker` names);
  * nsm_control answers as `mode` says; systemctl gives carplay's main PID
@@ -235,8 +231,8 @@ async function main() {
         !fs.existsSync(path.join(w.d, 'var', 'inmem-carplay.json')),
         JSON.stringify(written) + ' ' + hr.stdout + hr.stderr);
 
-    process.stdout.write(fails ? fails + ' failed\n' : 'all passed\n');
-    process.exit(fails ? 1 : 0);
+    process.stdout.write(ok.fails ? ok.fails + ' failed\n' : 'all passed\n');
+    process.exit(ok.fails ? 1 : 0);
 }
 
 main().catch(function (e) { process.stdout.write('FAIL ' + (e && e.stack) + '\n'); process.exit(1); });

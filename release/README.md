@@ -55,7 +55,8 @@ for byte.
 **Gated components.** `waze-on-cluster` publishes a new version to GitHub
 only when the component's source commit has a successful commit status
 `release-check/<id>`. `publish` reads it through the GitHub API and refuses
-the version without it. The source commit is the last commit that changed
+the version without it. While the check has no result yet, `publish` waits
+for it, up to an hour. The source commit is the last commit that changed
 what the component ships, its packer or what its build compiles in from
 another folder (`release.js` `sourceCommit`; for `waze-on-cluster`, the
 cluster renderer's folder but its `component.json`, notes and tests); the

@@ -28,7 +28,6 @@ struct Owner : Control::Handler {
     bool due = false;
     void on_command(const std::map<std::string, std::string> &) override {}
     void on_owner_connected() override { due = true; }
-    void on_owner_gone() override {}
 };
 
 }  // namespace

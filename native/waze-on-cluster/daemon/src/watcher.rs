@@ -26,7 +26,7 @@ use std::os::unix::fs::OpenOptionsExt;
 
 use crate::evloop::{ExecOpts, ExecResult, Lp};
 use crate::files::*;
-use crate::json::Json;
+use crate::json::{js_number as num, Json};
 use crate::sys::*;
 
 /* recovery.js's constants */
@@ -56,10 +56,6 @@ pub(crate) fn log(line: &str) {
     let mut o = std::io::stdout();
     let _ = o.write_all(s.as_bytes());
     let _ = o.flush();
-}
-
-pub(crate) fn num(v: f64) -> String {
-    crate::json::js_number(v)
 }
 
 #[derive(Clone)]
@@ -247,6 +243,16 @@ fn exec_file(lp: &mut Lp<W>, file: &str, args: Vec<String>, timeout: f64, cb: im
     lp.exec(file, &args, o, cb);
 }
 
+fn exit_reason(r: &ExecResult) -> String {
+    if let Some(e) = &r.spawn_err {
+        e.message.clone()
+    } else if let Some(s) = r.signal {
+        signal_name(s).to_string()
+    } else {
+        format!("status {}", r.code.unwrap_or(-1))
+    }
+}
+
 fn probe_targets(w: &W, lp: &mut Lp<W>, units: Vec<String>, cb: impl FnOnce(&mut W, &mut Lp<W>, Vec<Info>) + 'static) {
     let n = units.len();
     let mut args = vec!["show".to_string()];
@@ -258,26 +264,8 @@ fn probe_targets(w: &W, lp: &mut Lp<W>, units: Vec<String>, cb: impl FnOnce(&mut
             return cb(w, lp, vec![parse_show(&text)]);
         }
         /* blocks separated by a blank line, in the units' order */
-        let all = trim(&text).to_string();
-        let mut blocks: Vec<String> = Vec::new();
-        let mut cur = String::new();
-        let mut blank = false;
-        for l in all.split('\n') {
-            if l.is_empty() {
-                blank = true;
-                continue;
-            }
-            if blank {
-                blocks.push(std::mem::take(&mut cur));
-                blank = false;
-            }
-            if !cur.is_empty() {
-                cur.push('\n');
-            }
-            cur.push_str(l);
-        }
-        blocks.push(cur);
-        cb(w, lp, (0..n).map(|k| parse_show(blocks.get(k).map(|s| s.as_str()).unwrap_or(""))).collect());
+        let mut blocks = trim(&text).split("\n\n").map(|b| b.trim_start_matches('\n')).filter(|b| !b.is_empty());
+        cb(w, lp, (0..n).map(|_| parse_show(blocks.next().unwrap_or(""))).collect());
     });
 }
 
@@ -466,6 +454,7 @@ type Then = Box<dyn FnOnce(&mut W, &mut Lp<W>)>;
 pub struct Rec {
     t: Target,
     pub(crate) boot_id: String,
+    booting: bool,
     watching: bool,
     restoring: bool,
     busy: bool,
@@ -494,6 +483,7 @@ impl Rec {
         Rec {
             t,
             boot_id: boot_id(),
+            booting: false,
             watching: false,
             restoring: false,
             busy: false,
@@ -641,10 +631,6 @@ impl Rec {
         let path = self.t.state.clone();
         let dir = dirname(&path);
         let tmp = format!("{}.tmp.{}", path, std::process::id());
-        let mut logv = st.log.clone();
-        if logv.len() > LOG_MAX {
-            logv.drain(..logv.len() - LOG_MAX);
-        }
         let write = |entries: &[String]| -> Result<(), Err> {
             mkdir_one(&dir, 0o755)?;
             let mut o = Json::obj();
@@ -661,8 +647,8 @@ impl Rec {
             drop(f);
             fs::rename(&tmp, &path).map_err(|e| sys_err(&e, "rename", &tmp, Some(&path)))
         };
-        if let Err(e) = write(&logv) {
-            let fin = if logv.is_empty() {
+        if let Err(e) = write(&st.log) {
+            let fin = if st.log.is_empty() {
                 Some(e.clone())
             } else {
                 let _ = fs::remove_file(&tmp);
@@ -807,7 +793,6 @@ impl Rec {
 pub struct W {
     cfg: Cfg,
     recs: Vec<Rec>,
-    starts: Vec<(bool, bool)>, /* (booting, started) */
     starter: Option<u32>,
     starter_exited: bool,
     stopping: bool,
@@ -1166,13 +1151,7 @@ fn restore_with(w: &mut W, lp: &mut Lp<W>, i: usize, fails: f64, saved: bool, wh
                 None => Ok(j.get("outcome").as_str().unwrap_or("").to_string()),
             });
         }
-        let why = if let Some(e) = &r.spawn_err {
-            e.message.clone()
-        } else if let Some(s) = r.signal {
-            signal_name(s).to_string()
-        } else {
-            format!("status {}", r.code.unwrap_or(-1))
-        };
+        let why = exit_reason(&r);
         after(w, lp, Err(format!("the restore did not finish ({})", why)));
     });
 }
@@ -1285,13 +1264,7 @@ fn on_shutdown(w: &mut W, lp: &mut Lp<W>, i: usize, cb: Then) {
 /// every decision made or ended: a stop goes ahead only then, so a restore
 /// one of them runs is never cut short
 fn all_settled(w: &W) -> bool {
-    w.starter_exited || w.starts.iter().all(|s| s.1)
-}
-
-/// the service's boot decision made: it is followed from now on
-fn mark_started(w: &mut W, i: usize) {
-    w.starts[i].1 = true;
-    w.recs[i].watching = true;
+    w.starter_exited || w.recs.iter().all(|r| r.watching)
 }
 
 fn start_index(w: &W, j: &Json) -> Option<usize> {
@@ -1315,10 +1288,10 @@ fn start_services(w: &mut W, lp: &mut Lp<W>) {
                 None => return,
             };
             if j.get("booting").is_true() {
-                w.starts[i].0 = true;
+                w.recs[i].booting = true;
             }
-            if j.get("started").is_true() && !w.starts[i].1 {
-                mark_started(w, i);
+            if j.get("started").is_true() && !w.recs[i].watching {
+                w.recs[i].watching = true;
                 if w.stopping && all_settled(w) {
                     finish(w, lp);
                 }
@@ -1334,21 +1307,15 @@ fn start_services(w: &mut W, lp: &mut Lp<W>) {
     w.starter = lp.exec(&node, &args, o, |w, lp, r| {
         w.starter_exited = true;
         for i in 0..w.recs.len() {
-            if w.starts[i].1 {
+            if w.recs[i].watching {
                 continue;
             }
             if !w.stopping {
-                let why = if let Some(e) = &r.spawn_err {
-                    e.message.clone()
-                } else if let Some(s) = r.signal {
-                    signal_name(s).into()
-                } else {
-                    format!("status {}", r.code.unwrap_or(-1))
-                };
+                let why = exit_reason(&r);
                 log(&format!("{}: its boot decision ended before it was made ({}); watching it", w.recs[i].t.name, why));
             }
-            if !w.stopping || w.starts[i].0 {
-                mark_started(w, i);
+            if !w.stopping || w.recs[i].booting {
+                w.recs[i].watching = true;
             }
         }
         if w.stopping {
@@ -1360,15 +1327,19 @@ fn start_services(w: &mut W, lp: &mut Lp<W>) {
     }
 }
 
-fn exit_all(w: &mut W, lp: &mut Lp<W>) {
-    for r in &mut w.recs {
-        r.state_unlock();
-    }
+fn stop_starter(w: &W, lp: &Lp<W>) {
     if let Some(p) = w.starter {
         if lp.running(p) {
             unsafe { libc::kill(p as libc::pid_t, libc::SIGTERM) };
         }
     }
+}
+
+fn exit_all(w: &mut W, lp: &mut Lp<W>) {
+    for r in &mut w.recs {
+        r.state_unlock();
+    }
+    stop_starter(w, lp);
     lp.exit(0);
 }
 
@@ -1404,11 +1375,7 @@ fn stop(w: &mut W, lp: &mut Lp<W>) {
     }
     w.stopping = true;
     /* a decision not begun is not made; one under way finishes first */
-    if let Some(p) = w.starter {
-        if lp.running(p) {
-            unsafe { libc::kill(p as libc::pid_t, libc::SIGTERM) };
-        }
-    }
+    stop_starter(w, lp);
     if all_settled(w) {
         finish(w, lp);
     }
@@ -1425,22 +1392,15 @@ fn poll(w: &mut W, lp: &mut Lp<W>) {
         for &i in &due {
             w.recs[i].busy = true;
         }
-        let d2 = due.clone();
         probe_targets(w, lp, units, move |w, lp, infos| {
-            for (k, &i) in d2.iter().enumerate() {
-                on_probe(w, lp, i, infos[k].clone(), now);
+            for (i, info) in due.into_iter().zip(infos) {
+                on_probe(w, lp, i, info, now);
             }
         });
-        for i in 0..w.recs.len() {
-            if w.recs[i].watching && !due.contains(&i) {
-                tick(w, lp, i);
-            }
-        }
-    } else {
-        for i in 0..w.recs.len() {
-            if w.recs[i].watching {
-                tick(w, lp, i);
-            }
+    }
+    for i in 0..w.recs.len() {
+        if w.recs[i].watching {
+            tick(w, lp, i);
         }
     }
 }
@@ -1481,8 +1441,7 @@ pub fn main() -> ! {
     if exists(&aa.target) {
         targets.push(aa);
     }
-    let n = targets.len();
-    let mut w = W { cfg, recs: targets.into_iter().map(Rec::new).collect(), starts: vec![(false, false); n], starter: None, starter_exited: false, stopping: false, finished: false, timer: None };
+    let mut w = W { cfg, recs: targets.into_iter().map(Rec::new).collect(), starter: None, starter_exited: false, stopping: false, finished: false, timer: None };
     let mut lp: Lp<W> = Lp::new();
     lp.on_turn_end(|w| {
         for r in &mut w.recs {

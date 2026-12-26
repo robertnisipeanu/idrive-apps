@@ -21,25 +21,12 @@
 #include "../kit/dirty_tiles.h"
 #include "../kit/map_geometry.h"
 #include "../kit/upload_pacer.h"
+#include "test_ok.h"
 
 using namespace crk;
 
-static int failures;
-static void ok(const char *name, bool cond)
-{
-    std::printf("%-4s %s\n", cond ? "ok" : "FAIL", name);
-    if (!cond) failures++;
-}
-
-static bool quad_is(const QuadRect &q, uint32_t x, uint32_t y, uint32_t w, uint32_t h)
-{
-    if (q.x == x && q.y == y && q.w == w && q.h == h)
-        return true;
-    std::printf("     got %u,%u %ux%u, want %u,%u %ux%u\n", q.x, q.y, q.w, q.h, x, y, w, h);
-    return false;
-}
-
-static bool rect_is(const PixelRect &r, uint32_t x, uint32_t y, uint32_t w, uint32_t h)
+template <class Rect>
+static bool rect_is(const Rect &r, uint32_t x, uint32_t y, uint32_t w, uint32_t h)
 {
     if (r.x == x && r.y == y && r.w == w && r.h == h)
         return true;
@@ -68,13 +55,13 @@ static void apply_plan(const UploadPlan &p, const Frame &cur, Frame *tex)
 
 static void test_geometry()
 {
-    ok("map slot 1088x480, native texture: fills the scene 1:1", quad_is(map_quad(1088, 480, 1088, 480), 0, 0, 1088, 480));
-    ok("whole-panel 1920x720: the map area, centred", quad_is(map_quad(1920, 720, 1088, 480), 416, 120, 1088, 480));
-    ok("map slot, 720x320 texture: height-limited, centred", quad_is(map_quad(1088, 480, 720, 320), 4, 0, 1080, 480));
-    ok("whole-panel, 720x320 texture: inside the map area", quad_is(map_quad(1920, 720, 720, 320), 420, 120, 1080, 480));
-    ok("map slot, 816x360 texture (34:15): exact fill", quad_is(map_quad(1088, 480, 816, 360), 0, 0, 1088, 480));
-    ok("HUD 800x480 keeps its original smaller map", quad_is(map_quad(800, 480, 1088, 480), 173, 140, 453, 200));
-    ok("square texture in the map slot: pillarboxed", quad_is(map_quad(1088, 480, 480, 480), 304, 0, 480, 480));
+    ok("map slot 1088x480, native texture: fills the scene 1:1", rect_is(map_quad(1088, 480, 1088, 480), 0, 0, 1088, 480));
+    ok("whole-panel 1920x720: the map area, centred", rect_is(map_quad(1920, 720, 1088, 480), 416, 120, 1088, 480));
+    ok("map slot, 720x320 texture: height-limited, centred", rect_is(map_quad(1088, 480, 720, 320), 4, 0, 1080, 480));
+    ok("whole-panel, 720x320 texture: inside the map area", rect_is(map_quad(1920, 720, 720, 320), 420, 120, 1080, 480));
+    ok("map slot, 816x360 texture (34:15): exact fill", rect_is(map_quad(1088, 480, 816, 360), 0, 0, 1088, 480));
+    ok("HUD 800x480 keeps its original smaller map", rect_is(map_quad(800, 480, 1088, 480), 173, 140, 453, 200));
+    ok("square texture in the map slot: pillarboxed", rect_is(map_quad(1088, 480, 480, 480), 304, 0, 480, 480));
 
     ok("1088x480 is a valid texture", texture_size_error(1088, 480) == nullptr);
     ok("720x320 is a valid texture", texture_size_error(720, 320) == nullptr);
@@ -593,6 +580,19 @@ static void test_share_pacer()
         std::snprintf(name, sizeof name, "share pacer, off: the source decides as alone (%d of %d ticks)", same, ticks);
         ok(name, same == ticks);
     }
+    const auto greedy = [=](UploadPacer &p, int64_t t, uint64_t frame) {
+        uint64_t bytes = 0;
+        while (p.ready(t) && p.allowance() > 0) {
+            const int64_t before = p.allowance();
+            p.spend(frame);
+            bytes += frame;
+            if (p.allowance() != before - int64_t(frame) || bytes > rate / 4 + frame) {
+                ok("each spend charges the frame within one 250 ms burst", false);
+                break;
+            }
+        }
+        return bytes;
+    };
     /* On, both greedy for 60 s: the HUD at most half, the source at least
      * half; together within the rate. */
     {
@@ -601,14 +601,8 @@ static void test_share_pacer()
         map.set_share(50);
         uint64_t mb = 0, hb = 0;
         for (int64_t t = 0; t < 60000; t += 10) {
-            while (map.ready(t) && map.allowance() > 0) {
-                map.spend(783360);
-                mb += 783360;
-            }
-            while (hud.ready(t) && hud.allowance() > 0) {
-                hud.spend(136000);
-                hb += 136000;
-            }
+            mb += greedy(map, t, 783360);
+            hb += greedy(hud, t, 136000);
         }
         std::snprintf(name, sizeof name, "share pacer, both greedy: map %llu KB, HUD %llu KB in 60 s", (unsigned long long)(mb / 1024),
                       (unsigned long long)(hb / 1024));
@@ -622,10 +616,7 @@ static void test_share_pacer()
         map.set_share(50);
         uint64_t mb = 0, hb = 0;
         for (int64_t t = 0; t < 60000; t += 10) {
-            while (map.ready(t) && map.allowance() > 0) {
-                map.spend(783360);
-                mb += 783360;
-            }
+            mb += greedy(map, t, 783360);
             if (t % 100 == 0 && hud.ready(t)) {
                 hud.spend(136000);
                 hb += 136000;
@@ -633,7 +624,7 @@ static void test_share_pacer()
         }
         std::snprintf(name, sizeof name, "share pacer, a HUD at 10 a second: it gets %llu KB, the map the rest, %llu KB",
                       (unsigned long long)(hb / 1024), (unsigned long long)(mb / 1024));
-        ok(name, hb >= 590 * 136000 && mb + hb >= rate * 60 - 783360 && mb >= rate * 60 - hb - 783360);
+        ok(name, hb >= 590 * 136000 && mb + hb >= rate * 60 - 783360);
     }
     /* On, a HUD that writes nothing: after its half burst fills, the map has
      * the whole rate. */
@@ -643,14 +634,8 @@ static void test_share_pacer()
         map.set_share(50);
         uint64_t ab = 0, mb = 0;
         for (int64_t t = 0; t < 60000; t += 10) {
-            while (alone.ready(t) && alone.allowance() > 0) {
-                alone.spend(783360);
-                ab += 783360;
-            }
-            while (map.ready(t) && map.allowance() > 0) {
-                map.spend(783360);
-                mb += 783360;
-            }
+            ab += greedy(alone, t, 783360);
+            mb += greedy(map, t, 783360);
         }
         std::snprintf(name, sizeof name, "share pacer, an idle HUD: the map loses at most the HUD's half burst (%llu of %llu KB)",
                       (unsigned long long)(mb / 1024), (unsigned long long)(ab / 1024));

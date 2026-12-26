@@ -119,13 +119,6 @@ function cfStrings(buf, head, text) {
 
 /* ---- tracing a function ------------------------------------------------- */
 
-/* The instructions of [start, end) in a row, or null when one does not decode. */
-function linear(buf, start, end) {
-    var out = [];
-    for (var p = start; p < end;) { var i = X86.decode(buf, p, end); if (!i) return null; out.push({ at: p, i: i }); p += i.len; }
-    return out;
-}
-
 /* The ModRM operands of the instruction at p (after prefixes, REX and the
  * opcode of `oplen` bytes): { rex, op, reg, rm, mod, base, disp, rip } or
  * null for an index or a form without ModRM. */
@@ -159,10 +152,10 @@ function operands(buf, p, oplen) {
  * instruction's registers on entry, by offset) } for the instructions some
  * path reaches, or null when the function does not decode. */
 function trace(im, fn) {
-    var buf = im.buf, end = Math.min(fn.end, fn.off + FN_MAX), ins = linear(buf, fn.off, end);
+    var buf = im.buf, end = Math.min(fn.end, fn.off + FN_MAX), ins = E.linear(buf, fn.off, end);
     if (!ins) return null;
-    var byAt = {}, idx = {};
-    ins.forEach(function (x, k) { byAt[x.at] = x; idx[x.at] = k; });
+    var byAt = {};
+    ins.forEach(function (x) { byAt[x.at] = x; });
     function va(next, disp) { var a = im.va(next); return a === null ? null : (a + disp) >>> 0; }
     function slotKey(o) { return o && !o.rip && (o.base === 4 || o.base === 5) ? 's' + o.base + ':' + o.disp : null; }
     /* the state after x, given the state before it */
@@ -251,16 +244,8 @@ function trace(im, fn) {
 }
 
 function leaOf(e) { var m = /^lea:(\d+)$/.exec(e || ''); return m ? +m[1] : null; }
+function isCf(im, e, list) { var a = leaOf(e); return a !== null && list.some(function (o) { return im.va(o) === a; }); }
 function retOf(e) { var m = /^ret:(\d+)@(\d+)$/.exec(e || ''); return m ? { to: +m[1], at: +m[2] } : null; }
-
-/* The functions holding a rip-relative lea of one of `offs`: [{ off, end }]. */
-function funcsLoading(im, offs) {
-    var refs = E.leaRefs(im, offs), out = [];
-    Object.keys(refs).forEach(function (k) {
-        refs[k].forEach(function (p) { var f = im.func(p); if (f && !out.some(function (g) { return g.off === f.off; })) out.push(f); });
-    });
-    return out;
-}
 
 /* ---- the PLT: which stub calls which imported function ------------------- */
 
@@ -304,7 +289,7 @@ function fail(out, why) { out.reason = why; return out; }
  * true, false, started, queue, run, sync } or { err }. */
 function sendOf(im, cf) {
     var hits = [];
-    funcsLoading(im, cf.setNightMode).forEach(function (f) {
+    E.funcsLoading(im, cf.setNightMode).forEach(function (f) {
         var t = trace(im, f);
         if (!t) return;
         var made = t.calls.filter(function (c) {
@@ -313,11 +298,10 @@ function sendOf(im, cf) {
         if (made.length !== 2 && on('send-dicts')) return;
         if (!made.length || made[0].to !== made[made.length - 1].to) return;
         var dict = made[0].to, top = 'ret:' + dict + '@' + made[0].at, params = made.length > 1 ? 'ret:' + dict + '@' + made[1].at : null;
-        function isCf(e, list) { var a = leaOf(e); return a !== null && list.some(function (o) { return im.va(o) === a; }); }
-        var typed = t.calls.filter(function (c) { return c.args[0] === top && isCf(c.args[1], cf.type) && isCf(c.args[2], cf.setNightMode); });
+        var typed = t.calls.filter(function (c) { return c.args[0] === top && isCf(im, c.args[1], cf.type) && isCf(im, c.args[2], cf.setNightMode); });
         if (typed.length !== 1 && (on('send-type') || !typed.length)) return;
         var set = typed[0].to;
-        var nested = t.calls.filter(function (c) { return c.to === set && c.args[0] === top && isCf(c.args[1], cf.params) && (!params || c.args[2] === params); });
+        var nested = t.calls.filter(function (c) { return c.to === set && c.args[0] === top && isCf(im, c.args[1], cf.params) && (!params || c.args[2] === params); });
         if (nested.length !== 1 && on('send-params')) return;
         /* The mode's two boolean slots: the lea + load pairs before the set.
          * Which is true: the one a jcc's taken branch after `test` reaches
@@ -464,14 +448,13 @@ function findText(buf, text) {
  * site, get } or { err }. */
 function infoOf(im, cf, send) {
     var hits = [];
-    funcsLoading(im, cf.displays).forEach(function (f) {
+    E.funcsLoading(im, cf.displays).forEach(function (f) {
         var t = trace(im, f);
         if (!t) return;
         var made = t.calls.filter(function (c) { return c.to === send.dict && c.args[0] === 'imm:0' && c.args[1] === 'imm:0'; });
         if (!made.length) return;
         var top = 'ret:' + send.dict + '@' + made[0].at;
-        function isCf(e, list) { var a = leaOf(e); return a !== null && list.some(function (o) { return im.va(o) === a; }); }
-        var shown = t.calls.filter(function (c) { return c.to === send.set && c.args[0] === top && isCf(c.args[1], cf.displays) && retOf(c.args[2]); });
+        var shown = t.calls.filter(function (c) { return c.to === send.set && c.args[0] === top && isCf(im, c.args[1], cf.displays) && retOf(c.args[2]); });
         if (!shown.length) return;
         /* its server's own values: get(<a field>, key), then set under that
          * key (the value, where paths meet, is the one got or a default) */
@@ -534,7 +517,7 @@ function cstrOf(im) {
 function cptrOf(im) {
     var ts = callsNear(im, UTF8, function (c) { return c.args[1] === 'imm:' + UTF8 && c.args[0] !== 'imm:0' && c.to !== null; });
     var buf = im.buf, cand = ts.map(function (c) { return c.to; }).filter(function (v, i, a) { return a.indexOf(v) === i; }).filter(function (to) {
-        var f = im.func(to), l = f && f.off === to ? linear(buf, to, Math.min(f.end, to + 0x40)) || [] : [];
+        var f = im.func(to), l = f && f.off === to ? E.linear(buf, to, Math.min(f.end, to + 0x40)) || [] : [];
         return l.some(function (x) { return x.at < to + 0x20 && buf[x.at] === 0x81 && buf[x.at + 1] === 0xfe && buf.readUInt32LE(x.at + 2) === UTF8; });
     });
     if (cand.length !== 1 && (on('cptr') || !cand.length)) return { err: 'CFStringGetCStringPtr: ' + cand.length + ' functions' };
@@ -546,7 +529,7 @@ function cptrOf(im) {
  * arraycb } or { err }. */
 function setintOf(im, cf) {
     var buf = im.buf, hits = [];
-    funcsLoading(im, cf.nightMode).forEach(function (f) {
+    E.funcsLoading(im, cf.nightMode).forEach(function (f) {
         var t = trace(im, f);
         if (!t) return;
         t.ins.forEach(function (x, k) {
@@ -597,19 +580,18 @@ function appendOf(im, send, arr) {
  * typedat, getint, arraytype, dicttype } or { err }. */
 function typedOf(im, cf) {
     var hits = [];
-    function isCf(e, list) { var a = leaOf(e); return a !== null && list.some(function (o) { return im.va(o) === a; }); }
-    funcsLoading(im, cf.streams).forEach(function (f) {
+    E.funcsLoading(im, cf.streams).forEach(function (f) {
         var t = trace(im, f);
         if (!t) return;
         t.calls.forEach(function (c) {
             var tid = retOf(c.args[2]);
-            if (!isCf(c.args[1], cf.streams) || !tid) return;
+            if (!isCf(im, c.args[1], cf.streams) || !tid) return;
             var arr = 'ret:' + c.to + '@' + c.at;
             var count = t.calls.filter(function (z) { return z.at > c.at && z.args[0] === arr && z.args[1] === undefined; });
             var at = t.calls.filter(function (z) { return z.at > c.at && z.args[0] === arr && retOf(z.args[2]) && z.to !== c.to; });
             if (!count.length || !at.length) return;
             var entry = 'ret:' + at[0].to + '@' + at[0].at;
-            var gi = t.calls.filter(function (z) { return z.args[0] === entry && isCf(z.args[1], cf.type) && z.args[2] === 'imm:0'; });
+            var gi = t.calls.filter(function (z) { return z.args[0] === entry && isCf(im, z.args[1], cf.type) && z.args[2] === 'imm:0'; });
             if (!gi.length) return;
             hits.push({ typed: c.to, count: count[0].to, typedat: at[0].to, getint: gi[0].to, arraytype: tid.to, dicttype: retOf(at[0].args[2]).to });
         });

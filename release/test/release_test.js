@@ -2,39 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Robert Nisipeanu
 'use strict';
-/**
- * The release tooling's tool fields: a tool's component.json `requires`,
- * `mguHmi` and `uninstallable` reach its catalog entry, which the catalog
- * check accepts; its
- * artifact's component.json keeps what the deploy tool reads (`activate`,
- * `deactivate`, `mguHmi`, `keepRunning`, ...) and leaves `requires` and
- * `uninstallable` to the catalog, as mgu-store's `deploy/hu artifact`, and
- * ships every local module its scripts require; a malformed
- * `requires` or `mguHmi` is refused; the build tree takes each submodule at
- * the commit HEAD records, and refuses one its checkout lacks; a unit's
- * `runsInSafeMode` reaches the artifact; and this
- * repository's Waze chain is
- * declared: the app (for iDrive 7) requires waze-on-cluster, which requires
- * cluster-render and a deploy tool that runs install hooks, and has both
- * hooks; the app, the tool and the renderer are removable. Titles and
- * descriptions in other languages: release/texts/<code>.json by id into
- * each entry's `texts`, as mgu-store's updater reads them, in any key
- * order; a file naming an id that is not a component, or anything but a
- * title and a description, is refused; a
- * published entry carried over takes its component's texts. Versions: the
- * release gives each component changed since its <id>@<version> tag the next
- * version (a patch; minor or major by its pull requests' labels), once for
- * any number of changes, keeps a version not released yet, resolves
- * "requires" of "next" and turns the CHANGELOG's Unreleased section into the
- * version's; an app's staged tree has no version in its folder name.
- * Icons: an app's catalog entry names <id>.png with the sha256 of the PNG
- * its entry point shows; a tool's names none. The gate: waze-on-cluster
- * publishes only with a successful release-check/waze-on-cluster status on
- * its source commit, the last commit that changed what it ships or its
- * packer, which the release commit that stamped it leaves as it was.
- *
- *   node release/test/release_test.js
- */
+// node release/test/release_test.js
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
@@ -43,7 +11,7 @@ const zlib = require('zlib');
 const cp = require('child_process');
 const { buildArtifact, writeCatalog } = require('../tool_artifact.js');
 const { components, catalogEntry, catalogTexts, retext, unmetRequires, exportHead, bumpVersion, releaseChangelog, plan, writePlan,
-    prLabels, highWater, regression, setHighest, sourceCommit, gateProblem } = require('../release.js');
+    prLabels, highWater, regression, setHighest, sourceCommit, gateProblem, awaitCheck } = require('../release.js');
 const catalog = require('../catalog.js');
 
 /* The members of a tgz the packer wrote (ustar), by name. */
@@ -153,13 +121,25 @@ test('a tool catalog entry carries requires, mguHmi and uninstallable; the catal
 });
 
 test('a malformed requires, mguHmi or uninstallable is refused', () => {
-    [{ requires: { 'cluster-render': '0.1' } }, { requires: ['cluster-render'] }, { mguHmi: ['ID9'] }, { mguHmi: [] }, { uninstallable: 'yes' }]
+    [{ requires: { 'other.bad': '0.1.0' } }, { requires: { 'other-tool': ['0.1.0'] } },
+        { requires: { 'cluster-render': '0.1' } }, { requires: ['cluster-render'] }, { mguHmi: ['ID9'] }, { mguHmi: [] }, { uninstallable: 'yes' }]
         .forEach((bad) => {
             const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mgu-rel-test-'));
             fs.mkdirSync(path.join(root, 'apps'));
             fixtureTool(root, Object.assign({}, FIXTURE, bad));
             assert.throws(() => components(root), /requires|mguHmi|uninstallable/, JSON.stringify(bad));
         });
+});
+
+test('catalog ids must be lowercase and at most 64 characters, even with an app prefix', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mgu-rel-test-'));
+    const dir = path.join(root, 'apps', 'robertn_Example');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'release.json'), '{}');
+    assert.throws(() => components(root), /invalid catalog id/);
+    const r = versionRepo();
+    fixtureTool(r.root, Object.assign({}, FIXTURE, { id: 'a'.repeat(65) }));
+    assert.throws(() => components(r.root), /invalid catalog id/);
 });
 
 test('the build tree holds a submodule at its recorded commit; one its checkout lacks is an error', () => {
@@ -339,7 +319,7 @@ function versionRepo() {
         const steps = plan(components(root), ids || [], root);
         writePlan(root, steps);
         if (steps.length) {
-            g(['commit', '-q', '-am', 'release']);
+            g(['commit', '-q', '-am', `release: ${steps.map((p) => `${p.c.id}@${p.version}`).join(', ')}`]);
         }
         steps.forEach((p) => g(['tag', `${p.c.id}@${p.version}`]));
         return steps.map((p) => `${p.c.id}@${p.version}`);
@@ -348,11 +328,12 @@ function versionRepo() {
     return { root, g, change, stamp, json, log: () => fs.readFileSync(path.join(root, 'native', 'a', 'CHANGELOG.md'), 'utf8') };
 }
 
+process.env.MGU_RELEASE_LABELS = 'off';
+
 test('versions: the next version, a patch or what a label asks for', () => {
     assert.strictEqual(bumpVersion('0.6.2', 'patch'), '0.6.3');
     assert.strictEqual(bumpVersion('0.6.2', 'minor'), '0.7.0');
     assert.strictEqual(bumpVersion('0.6.2', 'major'), '1.0.0');
-    process.env.MGU_RELEASE_LABELS = 'off';
     const r = versionRepo();
     assert.deepStrictEqual(plan(components(r.root), [], r.root), [], 'nothing changed since the tags');
     r.change('native/a/hook.js', 'console.log(1);\n', 'Fix one.');
@@ -496,26 +477,15 @@ test('unmetRequires: same-repo requirements must be met; external catalog compon
 });
 
 test('writePlan: regex metacharacters in a required component id match literally', () => {
-    const r = versionRepo();
-    const dot = fixtureTool(r.root, Object.assign({}, FIXTURE, { id: 'a.x', version: '1.0.0', requires: undefined }));
-    fs.writeFileSync(path.join(dot, 'CHANGELOG.md'), '# Changelog\n\n## 1.0.0\n\nFirst.\n');
-    const { g } = r;
-    g(['add', '.']);
-    g(['commit', '-q', '-m', 'add a.x']);
-    g(['tag', 'a.x@1.0.0']);
-    r.change('native/a.x/hook.js', 'console.log(1);\n');
-    fs.writeFileSync(path.join(dot, 'CHANGELOG.md'), '# Changelog\n\n## Unreleased\n\nFix.\n\n## 1.0.0\n\nFirst.\n');
-    g(['add', '.']);
-    g(['commit', '-q', '-m', 'change a.x']);
-    r.change('native/b/component.json', JSON.stringify(Object.assign(r.json('b'),
-        { requires: { 'a.x': 'next' }, description: '"aZx": "next"' }), null, 2));
-    assert.deepStrictEqual(r.stamp(['b']), ['a.x@1.0.1', 'b@2.0.1']);
-    assert.strictEqual(r.json('b').requires['a.x'], '1.0.1');
-    assert.strictEqual(r.json('b').description, '"aZx": "next"', 'literal dot did not match aZx');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mgu-rel-test-'));
+    const dir = fixtureTool(root, Object.assign({}, FIXTURE, { requires: { aZx: 'next', 'a.x': 'next' } }));
+    const c = { dir: path.relative(root, dir), kind: 'tool', version: FIXTURE.version, changelog: 'CHANGELOG.md' };
+    writePlan(root, [{ c, version: c.version, resolved: { 'a.x': '1.0.1' } }]);
+    const written = JSON.parse(fs.readFileSync(path.join(dir, 'component.json'), 'utf8'));
+    assert.deepStrictEqual(written.requires, { aZx: 'next', 'a.x': '1.0.1' });
 });
 
 test('versions: nothing goes below the highest version of a component ever published', () => {
-    process.env.MGU_RELEASE_LABELS = 'off';
     const high = highWater({ components: [{ id: 'a', version: '1.0.2', highest: '1.0.4' }, { id: 'b', version: '2.0.0' }] },
         ['a@1.0.3', 'b@2.0.1', 'catalog', 'b@x']);
     assert.deepStrictEqual(high, { a: '1.0.4', b: '2.0.1' }, 'the catalog\'s highest, its versions and the tags');
@@ -556,27 +526,49 @@ test('the gate: waze-on-cluster needs a successful release-check/waze-on-cluster
     const status = (o) => Object.assign({ context: 'release-check/waze-on-cluster', state: 'success', description: 'c'.repeat(64) }, o);
     assert.strictEqual(gateProblem(c, status({}), src), null, 'a successful status');
     assert.strictEqual(gateProblem(c, null, src), 'waze-on-cluster@0.17.2: release-check/waze-on-cluster on aaaaaaaaaaaa is missing');
-    assert.match(gateProblem(c, status({ state: 'failure' }), src), /is failure$/);
-    assert.match(gateProblem(c, status({ state: 'pending' }), src), /is pending$/);
+    assert.match(gateProblem(c, status({ state: 'failure', description: 'CarPlay runs the patch' }), src), /is failure: CarPlay runs the patch$/);
+    assert.match(gateProblem(c, status({ state: 'pending', description: null }), src), /is pending$/);
     ['cluster-render', 'robertn_waze_cluster'].forEach((id) => assert.strictEqual(gateProblem({ id, version: '1.0.0' }, null, src), null, id));
+});
+
+test('the gate: a check with no result yet is waited for, a result or the end of the wait ends it', () => {
+    const src = 'a'.repeat(40);
+    const wait = (answers, until) => {
+        let pauses = 0;
+        const status = awaitCheck('waze-on-cluster', src, until, (sha, context) => {
+            assert.deepStrictEqual([sha, context], [src, 'release-check/waze-on-cluster']);
+            const state = answers.shift();
+            if (state instanceof Error) {
+                throw state;
+            }
+            return state ? { state } : null;
+        }, () => { pauses++; });
+        return [status && status.state, pauses];
+    };
+    const later = Date.now() + 3600e3;
+    assert.deepStrictEqual(wait(['success'], later), ['success', 0]);
+    assert.deepStrictEqual(wait([null, 'pending', 'success'], later), ['success', 2]);
+    assert.deepStrictEqual(wait([null, 'failure'], later), ['failure', 1]);
+    assert.deepStrictEqual(wait([null, new Error('HTTP 502'), 'success'], later), ['success', 2], 'a failed read during the wait');
+    assert.throws(() => wait([new Error('HTTP 403')], later), /HTTP 403/, 'the first read fails');
+    assert.deepStrictEqual(wait([null], 0), [null, 0]);
+    assert.deepStrictEqual(wait(['pending'], 0), ['pending', 0]);
 });
 
 test('the gate: the source is the last commit that changed what a tool ships or its packer, not the release commit that stamped it', () => {
     const r = versionRepo();
     const tool = (id) => components(r.root).find((c) => c.id === id);
-    const release = () => {
-        const steps = plan(components(r.root), [], r.root);
-        writePlan(r.root, steps);
-        r.g(['commit', '-q', '-am', `release: ${steps.map((p) => `${p.c.id}@${p.version}`).join(', ')}`]);
-        steps.forEach((p) => r.g(['tag', `${p.c.id}@${p.version}`]));
-        return r.g(['rev-parse', 'HEAD']);
-    };
     const content = r.change('native/a/hook.js', 'console.log(1);\n', 'Fix.');
-    r.change('native/b/component.json', JSON.stringify(Object.assign(r.json('b'), { requires: { a: 'next' } }), null, 2));
-    const stamped = release();
+    const compact = (version, a, fixed) => `{ "id": "b", "kind": "tool", "version": "${version}", ` +
+        `"requires": { "a": "${a}", "external": "${fixed}" } }\n`;
+    const requirement = r.change('native/b/component.json', compact('2.0.0', 'next', '1.0.0'));
+    r.stamp();
     assert.strictEqual(r.json('b').requires.a, '1.0.1');
     assert.strictEqual(sourceCommit(tool('a'), r.root), content, 'the version and the CHANGELOG\'s move');
-    assert.notStrictEqual(sourceCommit(tool('b'), r.root), stamped, 'b\'s "next" resolved');
+    assert.strictEqual(sourceCommit(tool('b'), r.root), requirement, 'b\'s "next" resolved');
+    fs.writeFileSync(path.join(r.root, 'native', 'b', 'component.json'), compact('2.0.2', '1.0.1', '1.1.0'));
+    r.g(['commit', '-q', '-am', 'release: b@2.0.2']);
+    assert.strictEqual(sourceCommit(tool('b'), r.root), r.g(['rev-parse', 'HEAD']), 'a fixed requirement changed on the version line');
     fs.writeFileSync(path.join(r.root, 'native', 'a', 'hook.js'), 'console.log(2);\n');
     fs.writeFileSync(path.join(r.root, 'native', 'a', 'component.json'),
         JSON.stringify(Object.assign(r.json('a'), { version: '1.0.2' }), null, 2));

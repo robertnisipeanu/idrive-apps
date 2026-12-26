@@ -47,7 +47,6 @@ public:
         virtual ~Handler() {}
         virtual void on_command(const std::map<std::string, std::string> &msg) = 0;
         virtual void on_owner_connected() = 0;
-        virtual void on_owner_gone() = 0;
     };
 
     explicit Control(Handler *h) : handler_(h) {}

@@ -210,7 +210,6 @@ console.log('ok   no band file, no P2P interface, no kernel line: each "(none)"'
  * the list of kept core dumps, and none of the secrets. */
 var SECRETS = ['ghp_FAKEtoken0123456789abcdefghijklmnop', 'hunter2-wifi-passphrase', 'BEGIN PRIVATE KEY', 'WBA8E9C50GK123456',
     'GK12345', '48.137154', '11.576124', 'CORE-DUMP-BYTES'];
-var VINS = ['WBA8E9C50GK123456', 'GK12345'];
 mk('usr/bin/carplay.woc-patch.json', '{"patched":true,"proven":true,"trial":false,"ino":5,"size":3484912,"mtime":1794170822000}\n');
 mk('usr/bin/aapd.woc-patch.json', '{"patched":false,"proven":true,"ino":6,"size":7367952,"mtime":1794170823000}\n');
 /* boot recovery's state with its log, and the services' last shutdown marks */
@@ -735,5 +734,3 @@ function kombiNet() {
     assert(fs.existsSync(path.join(to, 'samples.log.5')) && !fs.existsSync(path.join(to, 'left-out.txt')), 'all scrubbed');
     console.log('ok   the scrub: the samples last, newest first; 3 MiB of samples scrubbed in ' + ms + ' ms on this host');
 })();
-
-try { fs.rmSync ? fs.rmSync(dir, { recursive: true, force: true }) : null; } catch (e) { /* left in tmp */ }

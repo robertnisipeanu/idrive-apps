@@ -342,7 +342,7 @@ void GuidanceLink::read_hook(int64_t now)
         std::memcpy(&cr, CMSG_DATA(h), sizeof cr);
         if (!hook_uids_.count((uint32_t)cr.uid))
             continue;
-        phone_.on_datagram(hook_buf_.data(), (size_t)n, (int)cr.pid, now);
+        phone_.on_datagram(hook_buf_.data(), (size_t)n, (int)cr.pid);
     }
     /* a hook whose process ended says nothing more */
     if (now - alive_checked_ >= 1000) {

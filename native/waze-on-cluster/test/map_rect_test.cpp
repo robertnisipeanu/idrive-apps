@@ -33,7 +33,6 @@ int main()
     e = parse_map_rect("1,2,3", &r);
     expect(e && !r.set(), "three numbers");
     expect(parse_map_rect("0,0,1088,480x", &r) != nullptr, "trailing text");
-    expect(parse_map_rect("0,0,8,8", &r) != nullptr, "too small");
     expect(parse_map_rect("0,0,5000,480", &r) != nullptr, "too large");
 
     e = parse_map_rect("0,0,8,8", &r);

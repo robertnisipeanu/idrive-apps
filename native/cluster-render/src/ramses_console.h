@@ -139,7 +139,6 @@ private:
     void run();
     bool restore_stdout();
 
-    std::vector<uint64_t> scenes_;
     std::vector<std::string> scene_tokens_;
     int in_ = -1;    /* the pipe's read end */
     int out_ = -1;   /* the original stdout; -1 in tests: other lines are dropped */

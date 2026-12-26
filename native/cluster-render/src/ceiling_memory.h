@@ -6,8 +6,7 @@
  *
  * A run is one start of the service: on the unit, one drive. The file
  * (/var/opt/cluster-render/state/upload-ceiling) holds the remembered
- * ceiling, the clean runs at it, and the head unit's firmware and KOMBI
- * variant when it was written:
+ * ceiling, the clean runs at it and the head unit's firmware:
  *
  *   - A removal the governor counts at cap C lowers the remembered ceiling
  *     to C less one step (the floor at the least), when that is lower, and

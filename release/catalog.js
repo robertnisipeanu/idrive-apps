@@ -88,4 +88,4 @@ function parse(text) {
     return catalog;
 }
 
-module.exports = { parse, compareVersions, textsOf, SEMVER };
+module.exports = { parse, compareVersions, textsOf, SEMVER, ID };

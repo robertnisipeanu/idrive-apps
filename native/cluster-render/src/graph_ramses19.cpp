@@ -12,6 +12,7 @@
 #include <set>
 #include <unordered_map>
 
+#include "graph_ramses_common.h"
 #include "log.h"
 #include "ramses19/ramses.h"
 #include "scene_edit.h"
@@ -205,23 +206,6 @@ bool look_of(const ramses::Appearance &app, PartLook *out)
     *out = l;
     return true;
 }
-
-/* name appears in src as a whole identifier. */
-bool mentions(const char *src, const char *name)
-{
-    const size_t n = std::strlen(name);
-    auto ident = [](char c) { return c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
-    for (const char *p = std::strstr(src, name); p; p = std::strstr(p + 1, name))
-        if ((p == src || !ident(p[-1])) && !ident(p[n]))
-            return true;
-    return false;
-}
-
-const struct {
-    const char *name;
-    unsigned bit;
-} kAttributes[] = {{"a_position", kAttrPosition}, {"a_normal", kAttrNormal}, {"a_texcoord", kAttrTexcoord},
-                   {"a_color", kAttrColor}};
 
 /* The sampler types name is declared with in src (sampler2D, samplerCube),
  * comments skipped: RAMSES 19 reflects both kinds as one data type, so a
@@ -727,12 +711,9 @@ public:
         q.glyph_pos = scene_->createVertexDataBuffer(capacity * 32, ramses::EDataType_Vector2F);
         q.glyph_uv = scene_->createVertexDataBuffer(capacity * 32, ramses::EDataType_Vector2F);
         ramses::IndexDataBuffer *idx_buf = nullptr;
-        if (!glyph_idx_ && capacity <= 256) {
-            glyph_idx_ = make_glyph_idx(256);
-            if (glyph_idx_)
-                glyph_idx_cap_ = 256;
-        }
-        if (glyph_idx_ && capacity <= glyph_idx_cap_) {
+        if (!glyph_idx_ && capacity <= kSharedGlyphCapacity)
+            glyph_idx_ = make_glyph_idx(kSharedGlyphCapacity);
+        if (glyph_idx_ && capacity <= kSharedGlyphCapacity) {
             idx_buf = glyph_idx_;
         } else {
             q.glyph_idx = make_glyph_idx(capacity);
@@ -1461,9 +1442,6 @@ private:
         if (q.glyph_pos) scene_->destroy(*q.glyph_pos);
         if (q.glyph_uv) scene_->destroy(*q.glyph_uv);
         if (q.glyph_idx) scene_->destroy(*q.glyph_idx);
-        q.glyph_pos = q.glyph_uv = nullptr;
-        q.glyph_idx = nullptr;
-        q.glyph_cap = 0;
     }
     /* A 2D pass: the quads between two views. */
     struct Segment {
@@ -1825,20 +1803,18 @@ private:
     }
 
     /* The appearance and effect of a quad or a part. */
-    const ramses::Effect *look(int handle, ramses::Appearance **app, int *fx_id = nullptr)
+    const ramses::Effect *look(int handle, ramses::Appearance **app, int *fx_id)
     {
         auto q = quads_.find(handle);
         if (q != quads_.end()) {
             *app = q->second.app;
-            if (fx_id)
-                *fx_id = q->second.effect_id;
+            *fx_id = q->second.effect_id;
             return q->second.effect;
         }
         auto p = parts_.find(handle);
         if (p != parts_.end()) {
             *app = p->second.app;
-            if (fx_id)
-                *fx_id = p->second.effect_id;
+            *fx_id = p->second.effect_id;
             return p->second.effect;
         }
         return nullptr;
@@ -1846,7 +1822,6 @@ private:
 
     struct CachedUniform {
         std::string name;
-        bool found = false;
         std::unique_ptr<ramses::UniformInput> input;
     };
     struct EffectCache {
@@ -1861,16 +1836,16 @@ private:
         EffectCache &ec = effect_cache_[fx_id];
         for (const CachedUniform &u : ec.uniforms)
             if (u.name == name)
-                return u.found ? u.input.get() : nullptr;
+                return u.input.get();
         std::unique_ptr<ramses::UniformInput> in(new ramses::UniformInput());
         const bool found = ok(fx->findUniformInput(name, *in));
         if (found) {
-            ec.uniforms.push_back(CachedUniform{name, true, std::move(in)});
+            ec.uniforms.push_back(CachedUniform{name, std::move(in)});
             return ec.uniforms.back().input.get();
         }
         if (ec.misses < 64) {
             ec.misses++;
-            ec.uniforms.push_back(CachedUniform{name, false, nullptr});
+            ec.uniforms.push_back(CachedUniform{name, nullptr});
         }
         return nullptr;
     }
@@ -2215,13 +2190,6 @@ private:
         }
     }
 
-    /* The canvases' copy: the unit quad, v turned over. */
-    static constexpr const char *kCopyVs = "#version 100\nattribute vec2 a_position;\nuniform mat4 u_mvp;\n"
-                                           "varying vec2 v_p;\nvoid main() {\n    v_p = a_position;\n"
-                                           "    gl_Position = u_mvp * vec4(a_position, 0.0, 1.0);\n}\n";
-    static constexpr const char *kCopyFs = "#version 100\nprecision mediump float;\nuniform sampler2D u_src;\n"
-                                           "varying vec2 v_p;\nvoid main() {\n"
-                                           "    gl_FragColor = texture2D(u_src, vec2(v_p.x, 1.0 - v_p.y));\n}\n";
     ramses::Effect *copy_fx_ = nullptr;
 
     ramses::RamsesClient &client_;
@@ -2267,7 +2235,6 @@ private:
     std::map<int, Anim> anims_;
     std::unordered_map<int, EffectCache> effect_cache_;
     ramses::IndexDataBuffer *glyph_idx_ = nullptr;
-    uint32_t glyph_idx_cap_ = 0;
     std::vector<float> glyph_pos_scratch_, glyph_uv_scratch_;
     int next_ = 1;
     /* The cut-outs (cutout()): their group and quads, made at the first,

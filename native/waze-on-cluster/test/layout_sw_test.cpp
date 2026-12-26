@@ -67,16 +67,7 @@ std::vector<uint8_t> crop_atlas(const Picture &p, uint32_t x, uint32_t y, uint32
 
 LayoutCrop layout(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t ow, uint32_t oh)
 {
-    LayoutCrop l;
-    l.crop.seq_w = 1920;
-    l.crop.seq_h = 720;
-    l.crop.x = x;
-    l.crop.y = y;
-    l.crop.w = w;
-    l.crop.h = h;
-    l.out_w = ow;
-    l.out_h = oh;
-    return l;
+    return LayoutCrop{woc::SourceCrop{1920, 720, x, y, w, h}, ow, oh, {}};
 }
 
 std::vector<Picture> decode(const std::vector<uint8_t> &stream, uint32_t out_w, uint32_t out_h,

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 Robert Nisipeanu */
 #include "dirty_tiles.h"
-#include "level_round.h"
+#include "yuv_atlas.h"
 
 #include <algorithm>
 #include <cstring>
@@ -24,7 +24,7 @@ uint8_t rounded_delta(const uint8_t *a, const uint8_t *b, size_t stride, size_t 
     const LevelRound round1(bits);
     uint8_t m = 0;
 #if defined(__SSE2__)
-    const LevelRound16 round(bits ? bits : 1);
+    const Round16 round(bits ? bits : 1);
     __m128i vm = _mm_setzero_si128();
     const __m128i vlimit = _mm_set1_epi8((char)limit);
 #if !defined(__SSE4_1__)
@@ -136,7 +136,7 @@ uint8_t max_abs_diff(const uint8_t *a, const uint8_t *b, size_t n, unsigned bits
     uint8_t m = 0;
 #if defined(__SSE2__)
     __m128i vm = _mm_setzero_si128();
-    const LevelRound16 round(bits ? bits : 1);
+    const Round16 round(bits ? bits : 1);
     for (; i + 16 <= n; i += 16) {
         __m128i x = _mm_loadu_si128(reinterpret_cast<const __m128i *>(a + i));
         __m128i y = _mm_loadu_si128(reinterpret_cast<const __m128i *>(b + i));

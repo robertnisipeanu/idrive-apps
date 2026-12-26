@@ -97,7 +97,6 @@ private:
     struct Strike {
         int64_t at_ms = 0;      /* when the display service went away */
         int64_t after_ms = 0;   /* that long after what */
-        int64_t away_ms = 0;    /* and came back after this long */
         std::string what;
     };
     struct App {

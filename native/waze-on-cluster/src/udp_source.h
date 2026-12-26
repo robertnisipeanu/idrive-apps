@@ -36,7 +36,6 @@ public:
 
     uint64_t bytes() const { return bytes_.load(); }
     uint64_t packets() const { return packets_.load(); }
-    bool receiving() const { return packets_.load() > 0; }
 
 private:
     void loop();

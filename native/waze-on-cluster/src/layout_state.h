@@ -181,7 +181,6 @@ public:
      * at its first area, or at the area of a notice taken since it was
      * written (the notice came before the table was read). */
     void set_session(const LayoutSession &s, int64_t written_ms);
-    const LayoutSession &session() const { return session_; }
     bool has_phone_layout() const { return phone_layout_; }
     void set_catalogue(const std::vector<CatalogueLayout> &c);
     void set_desired(const std::string &id);

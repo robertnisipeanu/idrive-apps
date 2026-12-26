@@ -221,8 +221,7 @@ void Client::poll(int64_t now_ms)
         return;
     }
     read_events();
-    if (fd_ >= 0)
-        write_out();
+    send_now();
     if (fd_ < 0)
         retry_ms_ = now_ms + kBackoff[backoff_ < 3 ? backoff_ : 3];
 }
@@ -713,8 +712,7 @@ uint32_t Client::add(const Layer &l)
     queue_for(ref, layer_json(ref, l));
     if (shm_frames_ && l.kind == "video" && !held(ref))
         shm_due_.insert(ref);
-    if (fd_ >= 0)
-        write_out();
+    send_now();
     return ref;
 }
 
@@ -1128,16 +1126,9 @@ void Client::camera(uint32_t ref, const MeshOptions &mo)
     auto it = layers_.find(ref);
     if (it == layers_.end() || it->second.kind != "mesh")
         return;
-    it->second.mo.fov = mo.fov;
-    it->second.mo.ortho_h = mo.ortho_h;
-    it->second.mo.near = mo.near;
-    it->second.mo.far = mo.far;
-    it->second.mo.cx = mo.cx;
-    it->second.mo.cy = mo.cy;
-    it->second.mo.cz = mo.cz;
-    it->second.mo.crx = mo.crx;
-    it->second.mo.cry = mo.cry;
-    it->second.mo.crz = mo.crz;
+    const bool ortho = it->second.mo.ortho;
+    it->second.mo = mo;
+    it->second.mo.ortho = ortho;
     std::vector<std::pair<std::string, std::string>> kv = {{"op", json_quote("set")}, {"ref", num(ref)}};
     mesh_fields(&kv, it->second.mo);
     queue_for(ref, json_object(kv));
@@ -1354,11 +1345,7 @@ uint32_t Client::value(const std::string &target, UniformType type, const std::v
     l.lo.target = target;
     l.w = (unsigned)v.size();
     l.value = m;
-    const uint32_t ref = next_ref_++;
-    layers_[ref] = l;
-    queue(l.value);
-    send_now();
-    return ref;
+    return add(l);
 }
 
 bool Client::set_value(uint32_t value, const std::vector<float> &v)
@@ -1399,8 +1386,7 @@ bool Client::link(uint32_t ref, const std::string &uniform, uint32_t value, uint
 void Client::request_status()
 {
     queue(json_object({{"op", json_quote("status")}}));
-    if (fd_ >= 0)
-        write_out();
+    send_now();
 }
 
 void Client::drop(uint32_t ref)
@@ -1694,8 +1680,7 @@ bool Client::pixels(uint32_t ref, const std::vector<FrameRect> &rects, const uin
         }
     }
     l.have = true;
-    if (fd_ >= 0)
-        write_out();
+    send_now();
     return true;
 }
 
@@ -1708,13 +1693,7 @@ bool Client::next_image(std::string *msg)
         if ((l.kind != "image" && l.kind != "asset") || (!l.whole && l.dirty.empty()) || held(kv.first))
             continue;
         std::vector<FrameRect> rects = l.whole ? std::vector<FrameRect>() : l.dirty;
-        size_t n = 0;
-        if (l.whole) {
-            n = l.image.size();
-        } else {
-            for (const FrameRect &r : rects)
-                n += (size_t)r.w * r.h * l.bpp;
-        }
+        const size_t n = l.whole ? l.image.size() : l.dirty_bytes;
         *msg = frame_head(kv.first, 0, rects, n);
         if (l.whole) {
             msg->append(reinterpret_cast<const char *>(l.image.data()), n);

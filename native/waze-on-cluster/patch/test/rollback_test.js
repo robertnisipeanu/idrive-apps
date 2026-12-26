@@ -115,11 +115,9 @@ function take() { return units++ % PARTS === PART; }
 function unit(fn) { if (!take()) return; inUnit++; try { fn(); } finally { inUnit--; } }
 async function unitAsync(fn) { if (!take()) return; inUnit++; try { await fn(); } finally { inUnit--; } }
 
-var fails = 0, workerErrors = 0;
+var check = require('./checks.js')(), workerErrors = 0;
 function ok(name, cond, detail) {
-    if (PART !== 0 && !inUnit) return;   /* part 0 reports what every part works out alike */
-    process.stdout.write((cond ? 'ok   ' : 'FAIL ') + name + (detail !== undefined && !cond ? '  — ' + detail : '') + '\n');
-    if (!cond) fails++;
+    if (PART === 0 || inUnit) check(name, cond, detail);
 }
 
 /* ---- the releases ------------------------------------------------------- */
@@ -351,7 +349,6 @@ function activateIn(d) {
     if (mp !== 'OK') return 'plan: ' + mp;
     return holds() === 'stock' && !fs.existsSync(TGT + '.woc-orig') && inmemKind(d) !== 'null' ? 'planned' : 'not stock: ' + holds();
 }
-function activateNew() { return activateIn(NEW); }
 /* Stock carplay with the plan of the version in folder d, its record
  * describing that very file (a record describes the file by its inode, so
  * each case plans afresh): 'planned' or what failed. */
@@ -455,7 +452,7 @@ RELEASES.forEach(function (v) { unit(function () {
     var newRec = holds() === 'stock';
     put(relPatch); r = removePatch(NEW); var newRm = r.code === 0 && holds() === 'stock';
     put(relPatch); r = uninstall(NEW); var newUn = r.code === 0 && holds() === 'stock';
-    put(relPatch); clearInmem(); var newUp = activateNew();
+    put(relPatch); clearInmem(); var newUp = activateIn(NEW);
     ok(v + ' (' + g + ')\'s patch under this version: a crash loop ends stock, Remove patch and removal stock, its activate puts carplay back to stock and plans in memory',
         newRec && newRm && newUn && newUp === 'planned', [rec, newRec, newRm, newUn, newUp].join(' '));
     if (g === 'H') {
@@ -533,7 +530,7 @@ function inMemRelease(v, d) {
     clearInmem(); var ours = makePlan(), backKind = inmemKind(d);
     live = again() === 'planned'; rec = recover(NEW, 'N'); var nRecH = holds(), nRecKind = inmemKind();
     live = again() === 'planned' && live; r = removePatch(NEW); var nRmH = r.code ? 'refused-' + holds() : holds(), nRmKind = inmemKind();
-    live = again() === 'planned' && live; var nUp = activateNew();
+    live = again() === 'planned' && live; var nUp = activateIn(NEW);
     ok(v + ' (I)\'s patch in memory under this version: each reads the other\'s record; this version\'s file restore and revert leave carplay stock and the plan in place, its activate plans again over stock',
         live && ours === 'OK' && newKind !== 'null' && backKind !== 'null' &&
         nRecH === 'stock' && nRecKind !== 'null' && /stock$/.test(nRmH) && nRmKind !== 'null' && nUp === 'planned',
@@ -599,6 +596,27 @@ REPS.forEach(function (p) { unit(function () {
     });
 }); });
 
+function interruptions(cases, outcome) {
+    cases.forEach(function (c) { unit(function () {
+        put(APP_PATCH);
+        var b = fs.readFileSync(TGT);
+        c[1](b);
+        fs.writeFileSync(TGT, b);
+        var cut = snapshot(), name = c[0], want = outcome(b);
+        var rec = recover(NEW, 'N'), recH = holds();
+        put(cut); var r = removePatch(NEW); var rmH = r.code ? 'refused' : holds();
+        put(cut); r = uninstall(NEW); var unH = r.code ? 'refused' : holds();
+        put(cut); clearInmem(); var up = activateIn(NEW);
+        var upOk = want === 'patch' ? up === 'planned' : up === 'left' && fs.readFileSync(TGT).equals(cut['']) && inmemKind() === 'null';
+        ok(name + ', this version: a crash loop, Remove patch and removal end stock, its activate ' + (want === 'patch' ? 'puts carplay back to stock and plans in memory' : 'leaves it'),
+            recH === 'stock' && rmH === 'stock' && unH === 'stock' && upOk, [rec, recH, rmH, unH, up].join(' '));
+        RELEASES.filter(function (v) { return history.all && wholeBackup(v); }).forEach(function (v) {
+            put(cut); var rr = recover(history.dirs[v], group(v));
+            ok(name + ', ' + v + ' (' + group(v) + '): a crash loop ends stock', holds() === 'stock', rr + ' ' + holds());
+        });
+    }); });
+}
+
 /* 4. An earlier release's write of the URL edits cut short: a file left
  * with one map URL site of a patched form and the other stock, or the two
  * of different forms, the ShowUI URL edit written; and with the map URL
@@ -625,23 +643,7 @@ REPS.forEach(function (p) { unit(function () {
             STOCK.copy(b, SHOW.str, SHOW.str, SHOW.str + SHOW.len); str.copy(b, SHOW.str, 0, 40); callStock.copy(b, SHOW.call); }],
         ['ShowUI URL cut short (the log text\'s first 40 bytes stock, call site written)', function (b) { STOCK.copy(b, SHOW.str, SHOW.str, SHOW.str + 40); }],
     ]);
-    CUT.forEach(function (c) { unit(function () {
-        put(APP_PATCH);
-        var b = fs.readFileSync(TGT);
-        c[1](b);
-        fs.writeFileSync(TGT, b);
-        var cut = snapshot(), name = c[0];
-        var rec = recover(NEW, 'N'), recH = holds();
-        put(cut); r = removePatch(NEW); var rmH = r.code ? 'refused' : holds();
-        put(cut); r = uninstall(NEW); var unH = r.code ? 'refused' : holds();
-        put(cut); clearInmem(); var up = activateNew(), upLeft = up === 'left' && fs.readFileSync(TGT).equals(cut['']) && inmemKind() === 'null';
-        ok(name + ', this version: a crash loop, Remove patch and removal end stock, its activate leaves it',
-            recH === 'stock' && rmH === 'stock' && unH === 'stock' && upLeft, [rec, recH, rmH, unH, up].join(' '));
-        RELEASES.filter(function (v) { return history.all && wholeBackup(v); }).forEach(function (v) {
-            put(cut); var rr = recover(history.dirs[v], group(v));
-            ok(name + ', ' + v + ' (' + group(v) + '): a crash loop ends stock', holds() === 'stock', rr + ' ' + holds());
-        });
-    }); });
+    interruptions(CUT, function () { return 'left'; });
 })();
 
 /* 5. An earlier release's write of the geometry edit cut short, or one it
@@ -680,24 +682,7 @@ REPS.forEach(function (p) { unit(function () {
             imm(STOCK, R.safe2).copy(b, R.safe2); imm(APPB, R.safe2).copy(b, R.safe2, 0, 2); }],
         ['geometry cut short (the safe x,y written, the safe height stock)', function (b) { imm(STOCK, R.safe2).copy(b, R.safe2, 0, 4); }],
     ];
-    CUT.forEach(function (c) { unit(function () {
-        put(APP_PATCH);
-        var b = fs.readFileSync(TGT);
-        c[1](b);
-        fs.writeFileSync(TGT, b);
-        var cut = snapshot(), name = c[0], want = outcome(b);
-        var rec = recover(NEW, 'N'), recH = holds();
-        put(cut); r = removePatch(NEW); var rmH = r.code ? 'refused' : holds();
-        put(cut); r = uninstall(NEW); var unH = r.code ? 'refused' : holds();
-        put(cut); clearInmem(); var up = activateNew();
-        var upOk = want === 'patch' ? up === 'planned' : up === 'left' && fs.readFileSync(TGT).equals(cut['']);
-        ok(name + ', this version: a crash loop, Remove patch and removal end stock, its activate ' + (want === 'patch' ? 'puts carplay back to stock and plans in memory' : 'leaves it'),
-            recH === 'stock' && rmH === 'stock' && unH === 'stock' && upOk, [rec, recH, rmH, unH, up].join(' '));
-        RELEASES.filter(function (v) { return history.all && wholeBackup(v); }).forEach(function (v) {
-            put(cut); var rr = recover(history.dirs[v], group(v));
-            ok(name + ', ' + v + ' (' + group(v) + '): a crash loop ends stock', holds() === 'stock', rr + ' ' + holds());
-        });
-    }); });
+    interruptions(CUT, outcome);
 })();
 
 /* 6. The patch in memory (PATCH.md "In memory"): this version leaves
@@ -745,7 +730,7 @@ REPS.forEach(function (p) { unit(function () {
     unit(function () {
         var live = fresh(), rec = recover(NEW, 'N'), recH = holds(), recKind = inmemKind();
         live = fresh() && live; r = removePatch(NEW); var rmH = r.code ? 'refused-' + holds() : holds(), rmKind = inmemKind();
-        live = fresh() && live; var up = activateNew();
+        live = fresh() && live; var up = activateIn(NEW);
         ok('this version over the patch in memory: a crash loop and Remove patch leave carplay stock and the plan armable, its activate plans again over stock',
             live && recH === 'stock' && recKind !== 'null' && (rmH === 'stock' || rmH === 'refused-stock') && rmKind !== 'null' && up === 'planned',
             [live, rec, recH, recKind, rmH, rmKind, up].join(' '));
@@ -818,10 +803,9 @@ var AAPD_BIN = process.env.AAPD_BIN || '', AAPD_CONF = process.env.AAPD_CONF || 
     var A = path.join(W, 'aapd'), AC = path.join(W, 'aapd.conf'), DF = path.join(W, 'df');
     fs.writeFileSync(DF, '#!/bin/sh\necho "Filesystem 1024-blocks Used Available Capacity Mounted"\necho "/dev/root 999999 1 1048576 1% /"\n', { mode: 0o755 });
     var AENV = Object.assign({}, IENV, { WOC_AAPD: A, WOC_AAPD_CONF: AC, WOC_DF: DF, WOC_AAPD_RUN_CONF: path.join(W, 'run-aapd.conf') });
-    var AFILES = ['', '.woc-orig', '.woc-orig.json', '.woc-patch.json', '.woc-running'];
-    function aClear() { [A, AC].forEach(function (f) { AFILES.forEach(function (x) { try { fs.unlinkSync(f + x); } catch (e) {} }); }); }
+    function aClear() { [A, AC].forEach(function (f) { FILES.forEach(function (x) { try { fs.unlinkSync(f + x); } catch (e) {} }); }); }
     function aStock() { aClear(); fs.writeFileSync(A, AA_STOCK, { mode: 0o755 }); fs.writeFileSync(AC, AA_CONF, { mode: 0o644 }); }
-    function aSnap() { var o = {}; [A, AC].forEach(function (f) { AFILES.forEach(function (x) { try { o[f + x] = fs.readFileSync(f + x); } catch (e) {} }); }); return o; }
+    function aSnap() { var o = {}; [A, AC].forEach(function (f) { FILES.forEach(function (x) { try { o[f + x] = fs.readFileSync(f + x); } catch (e) {} }); }); return o; }
     function aPut(snap) { aClear(); Object.keys(snap).forEach(function (f) { fs.writeFileSync(f, snap[f], { mode: /\.woc-/.test(f) ? 0o600 : f === A ? 0o755 : 0o644 }); }); }
     /* 'stock' (both files as they ship, no backup of ours), else what differs */
     function aHolds() {
@@ -886,7 +870,7 @@ var AAPD_BIN = process.env.AAPD_BIN || '', AAPD_CONF = process.env.AAPD_CONF || 
         aClearInmem();
     });
     function cleanAa() {
-        return aHolds() === 'stock' && AFILES.slice(1).every(function (x) { return !fs.existsSync(A + x) && !fs.existsSync(AC + x); });
+        return aHolds() === 'stock' && FILES.slice(1).every(function (x) { return !fs.existsSync(A + x) && !fs.existsSync(AC + x); });
     }
     var fresh = stockPlan(function () { aClearInmem(); aStock(); return aPlan(); }, aKind, [A, AC], cleanAa, 'aapd');
     AA_RELEASES.forEach(function (v) { unit(function () {
@@ -1085,22 +1069,21 @@ ok('this version runs the capture in patchd, with no capture unit and its recmgr
     function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
     async function until(fn) { for (var t = 0; t < 5000; t += 20) { if (await fn()) return true; await sleep(20); } return false; }
     function run(args) {
-        var c = cp.spawn(process.execPath, args, { env: CENV, stdio: ['ignore', 'pipe', 'pipe'] });
-        c.out = '';
-        c.stdout.on('data', function (d) { c.out += d; });
-        c.stderr.on('data', function (d) { c.out += d; });
+        var c = cp.spawn(process.execPath, args, { env: CENV, stdio: 'ignore' });
         c.done = new Promise(function (r) { c.on('exit', function (code) { r(code); }); });
         return c;
     }
     async function leaveOpen(args) {
         var c = run(args);
-        await until(async function () { return !!(await dlt.command('status')); });
-        dlt.trace(2);
-        await dlt.command('start');
-        var open = await until(function () { return dlt.state().state === 'open' && dlt.open(); });
-        c.kill('SIGKILL');
-        await c.done;
-        return open;
+        try {
+            await until(async function () { return !!(await dlt.command('status')); });
+            dlt.trace(2);
+            await dlt.command('start');
+            return await until(function () { return dlt.state().state === 'open' && dlt.open(); });
+        } finally {
+            c.kill('SIGKILL');
+            await c.done;
+        }
     }
     async function restoredBy(file) {
         var code = await run([file, 'restore']).done;
@@ -1108,7 +1091,7 @@ ok('this version runs the capture in patchd, with no capture unit and its recmgr
     }
     var HOST = ['-e', 'require(' + JSON.stringify(path.join(NEW, 'dlt_capture.js')) + ').host(function () {});'];
     var blobs = Object.keys(byBlob);
-    for (var i = 0; i < blobs.length; i++) await unitAsync(async function () {
+    async function checkCapture(i) {
         var vs = byBlob[blobs[i]], f = path.join(dir, 'dlt_capture-' + vs[0] + '.js');
         fs.writeFileSync(f, blobs[i]);
         var name = vs[0] + (vs.length > 1 ? '-' + vs[vs.length - 1] : '');
@@ -1118,12 +1101,17 @@ ok('this version runs the capture in patchd, with no capture unit and its recmgr
         open = await leaveOpen(HOST);
         ok('this version\'s capture service in patchd left a capture open: ' + name + '\'s restore puts DLT back', open && await restoredBy(f),
             JSON.stringify(dlt.state()) + ' ' + dlt.modes.join());
-    });
-    await dlt.close();
-})().catch(function (e) { ok('part 8 ran', false, e.stack || e); }).then(function () {
+    }
+    try {
+        for (let i = 0; i < blobs.length; i++) await unitAsync(function () { return checkCapture(i); });
+    } finally { await dlt.close(); }
+})().catch(function (e) {
+    /* unitAsync has unwound by here. Every part must report its own exceptions. */
+    check('part 8 ran', false, e && e.stack || e);
+}).then(function () {
     if (!BIN && history.all) process.stdout.write('\n(group A needs CARPLAY_BIN)\n');
-    process.exitCode = fails || workerErrors ? 1 : 0;
+    process.exitCode = check.fails || workerErrors ? 1 : 0;
     if (workerErrors) process.stdout.write('\n' + workerErrors + ' plan worker error(s)\n');
-    if (fails) process.stdout.write('\n' + fails + ' check(s) failed\n');
+    if (check.fails) process.stdout.write('\n' + check.fails + ' check(s) failed\n');
     if (!process.exitCode) process.stdout.write('\nall checks passed\n');
 });

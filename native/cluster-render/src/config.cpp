@@ -148,7 +148,7 @@ bool Config::has(const char *key) const
 
 bool Config::size(const char *key, unsigned *w, unsigned *h) const
 {
-    return std::sscanf(str(key).c_str(), "%u x %u", w, h) == 2 || std::sscanf(str(key).c_str(), "%ux%u", w, h) == 2;
+    return std::sscanf(str(key).c_str(), "%u x %u", w, h) == 2;
 }
 
 }  // namespace cld

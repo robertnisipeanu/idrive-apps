@@ -34,12 +34,6 @@ const BOOT = 'boot-1';
 const PREV = 'boot-0';
 const PLAN = 'wocplan 1\nbuild-id 00112233\nedit variant 10 0011 2233\nend 1\n';
 
-function synthetic(seed) {
-    const h = crypto.createHash('sha512').update(seed).digest(), out = Buffer.alloc(65536);
-    for (let i = 0; i < out.length; i++) out[i] = h[i % h.length] ^ (i & 0xff);
-    return out;
-}
-
 const SYSTEMCTL = `#!/bin/sh
 D=\${0%/*}
 echo "$*" >> "$D/calls"
@@ -66,9 +60,9 @@ function world(impl) {
     fs.writeFileSync(p('mount'), '#!/bin/sh\necho "$*" >> "' + p('mount.log') + '"\n', { mode: 0o755 });
     fs.writeFileSync(p('proc-stat'), 'cpu 1 2 3\nbtime ' + Math.floor(Date.now() / 1000 - 10) + '\n');
     const w = { dir, p, impl, carplay: p('bin', 'carplay'), aapd: p('bin', 'aapd'), aapdConf: p('bin', 'aapd.conf') };
-    fs.writeFileSync(w.carplay, synthetic('carplay'), { mode: 0o755 });
+    fs.writeFileSync(w.carplay, watcher.synthetic('carplay').original, { mode: 0o755 });
     fs.chmodSync(w.carplay, 0o755);
-    fs.writeFileSync(w.aapd, synthetic('aapd'), { mode: 0o755 });
+    fs.writeFileSync(w.aapd, watcher.synthetic('aapd').original, { mode: 0o755 });
     fs.chmodSync(w.aapd, 0o755);
     fs.writeFileSync(w.aapdConf, '{}\n');
     fs.chmodSync(w.aapdConf, 0o644);
@@ -427,7 +421,7 @@ test('aapd.conf not readable by its user', 'js', async (w) => {
 });
 
 test('our backup beside carplay', 'js', async (w) => {
-    fs.writeFileSync(w.carplay + '.woc-orig', synthetic('carplay'), { mode: 0o600 });
+    fs.writeFileSync(w.carplay + '.woc-orig', watcher.synthetic('carplay').original, { mode: 0o600 });
     await w.run('carplay');
 });
 

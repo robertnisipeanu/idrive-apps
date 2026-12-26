@@ -75,6 +75,13 @@ int main()
     std::snprintf(raddr.sun_path, sizeof raddr.sun_path, "%s", render.c_str());
     const bool listening = bind(rfd, (struct sockaddr *)&raddr, sizeof raddr) == 0 && listen(rfd, 4) == 0;
     const pid_t pid = fork();
+    if (pid < 0) {
+        std::perror("fork");
+        close(rfd);
+        unlink(render.c_str());
+        rmdir(dir.c_str());
+        return 1;
+    }
     if (pid == 0) {
         cld::Config cfg;
         cfg.define("fifo_path", "");
@@ -89,6 +96,7 @@ int main()
         _exit(serve_refused(cfg, why));
     }
 
+    signal(SIGPIPE, SIG_IGN);
     const int owner = connect_to();
     const std::string first = hear(owner);
     std::map<std::string, std::string> st;
@@ -116,13 +124,22 @@ int main()
        listening && accept(rfd, nullptr, nullptr) < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
     close(rfd);
     int code = -1;
-    ok("still up", waitpid(pid, &code, WNOHANG) == 0);
-    kill(pid, SIGTERM);
-    ok("a SIGTERM ends it with 0", waitpid(pid, &code, 0) == pid && WIFEXITED(code) && WEXITSTATUS(code) == 0);
+    pid_t waited;
+    do {
+        waited = waitpid(pid, &code, WNOHANG);
+    } while (waited < 0 && errno == EINTR);
+    ok("still up", waited == 0);
+    if (waited == 0) {
+        ok("a SIGTERM ends it with 0", kill(pid, SIGTERM) == 0 && waitpid(pid, &code, 0) == pid &&
+           WIFEXITED(code) && WEXITSTATUS(code) == 0);
+    }
 
     ok("the generation: 8 with MainApp-21's folder, 7 without it or with a file there",
        head_unit_generation(dir) == 8 && head_unit_generation(dir + "/none") == 7 && head_unit_generation(dir + "/status.json") == 7);
-    if (std::system(("rm -rf '" + dir + "'").c_str()) != 0)
+    unlink(render.c_str());
+    unlink(sock.c_str());
+    unlink((dir + "/status.json").c_str());
+    if (rmdir(dir.c_str()) != 0)
         std::printf("     could not remove %s\n", dir.c_str());
     std::printf("%s\n", failures ? "FAILED" : "all passed");
     return failures ? 1 : 0;

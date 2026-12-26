@@ -44,11 +44,7 @@ var SRC = process.env.CARPLAY_BIN || '';
 var SLOT = 0x2ba4f0, SINK = 0x2a20b0, SINK_LEN = 59;
 var UDP_SINK = 'udp://127.0.0.1:20557?mime_type=video/H264';
 
-var fails = 0;
-function ok(name, cond, detail) {
-    process.stdout.write((cond ? 'ok   ' : 'FAIL ') + name + (detail !== undefined && !cond ? '  — ' + detail : '') + '\n');
-    if (!cond) fails++;
-}
+var ok = require('./checks.js')();
 
 if (!fs.existsSync(SRC)) { process.stdout.write('SKIP: set CARPLAY_BIN to a copy of the unit\'s /usr/bin/carplay (carplay 22.28.3)\n'); process.exit(0); }
 var SRCBUF = fs.readFileSync(SRC);
@@ -125,7 +121,6 @@ fs.writeFileSync(path.join(BIN, 'systemctl'), [
     'exec "' + process.execPath + '" "' + control + '" "$@"',
 ].join('\n') + '\n');
 fs.writeFileSync(control, [
-    "var cp = require('child_process'), path = require('path');",
     "var P = " + JSON.stringify(PROC) + ", T = " + JSON.stringify(TGT) + ", RUN = " + JSON.stringify(RUN) + ";",
     "var proc = require(" + JSON.stringify(HELPER) + ");",
     "var fs = require('fs');",
@@ -213,14 +208,7 @@ function noInmem() {
     [path.join(STATE, 'inmem-carplay.json'), path.join(STATE, 'inmem-carplay.plan')].forEach(function (f) { try { fs.unlinkSync(f); } catch (e) {} });
     fs.rmSync(RUN, { recursive: true, force: true });
 }
-/* `apply`: an earlier release's patch of the file (this version has none). */
-function patcher(args) {
-    var argv = [earlier.scriptFor(args, PATCHER)].concat(args);
-    if (!process.env.WOC_SCANS) return cp.execFileSync(process.execPath, argv, { encoding: 'utf8' });
-    var r = require('./fast_cli.js').run(argv);
-    if (r.code) throw new Error('Command failed: ' + argv.join(' ') + '\n' + r.stderr);
-    return r.stdout;
-}
+var patcher = earlier.patcher.bind(null, PATCHER, false);
 
 function edit12Only() {
     var b = Buffer.from(SRCBUF);
@@ -287,9 +275,8 @@ patchd.stdout.on('data', function (d) { patchdLog += d; });
 
 function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
-/* Connect, wait for the status patchd sends on connect, optionally send cmd,
- * and resolve to the first status message done(msg) accepts. */
-function session(cmd, done) {
+function session(cmd, done, accepts) {
+    if (!accepts) accepts = function (m) { return m.ev === 'status' || m.ev === 'refused'; };
     return new Promise(function (resolve, reject) {
         var c = net.connect(SOCK), buf = '', sent = !cmd;
         var timer = setTimeout(function () { c.destroy(); reject(new Error('timed out waiting on ' + JSON.stringify(cmd))); }, 30000);
@@ -301,9 +288,11 @@ function session(cmd, done) {
             while ((i = buf.indexOf('\n')) >= 0) {
                 var m = JSON.parse(buf.slice(0, i));
                 buf = buf.slice(i + 1);
-                if (m.ev !== 'status' && m.ev !== 'refused') continue;
-                if (!sent) { sent = true; c.write(JSON.stringify(cmd) + '\n'); continue; }
-                if (done(m)) { clearTimeout(timer); c.destroy(); resolve(m); return; }
+                if (!sent) {
+                    if (m.ev === 'status') { sent = true; c.write(JSON.stringify(cmd) + '\n'); }
+                    continue;
+                }
+                if (accepts(m) && (!done || done(m))) { clearTimeout(timer); c.destroy(); resolve(m); return; }
             }
         });
     });
@@ -314,22 +303,7 @@ function op(cmd) { return session(cmd, function (m) { return m.state === 'error'
 function settled(cmd) { return session(cmd, function (m) { return m.state !== 'busy'; }); }
 /* Send a command and resolve to the first reboot-reply it gets. */
 function rebootCmd(cmd) {
-    return new Promise(function (resolve, reject) {
-        var c = net.connect(SOCK), buf = '', sent = false;
-        var timer = setTimeout(function () { c.destroy(); reject(new Error('timed out on ' + JSON.stringify(cmd))); }, 30000);
-        c.setEncoding('utf8');
-        c.on('error', reject);
-        c.on('data', function (d) {
-            buf += d;
-            var i;
-            while ((i = buf.indexOf('\n')) >= 0) {
-                var m = JSON.parse(buf.slice(0, i));
-                buf = buf.slice(i + 1);
-                if (!sent && m.ev === 'status') { sent = true; c.write(JSON.stringify(cmd) + '\n'); continue; }
-                if (m.ev === 'reboot-reply') { clearTimeout(timer); c.destroy(); resolve(m); return; }
-            }
-        });
-    });
+    return session(cmd, null, function (m) { return m.ev === 'reboot-reply'; });
 }
 function rebootCount() { return fs.readFileSync(REBOOTS, 'utf8').split('\n').filter(Boolean).length; }
 
@@ -607,6 +581,6 @@ main().catch(function (e) { ok('no exception', false, e.stack); }).then(async fu
             patchd.kill('SIGKILL');
         });
     }
-    process.stdout.write(fails ? fails + ' FAILED\n' : 'all passed\n');
-    process.exit(fails ? 1 : 0);
+    process.stdout.write(ok.fails ? ok.fails + ' FAILED\n' : 'all passed\n');
+    process.exit(ok.fails ? 1 : 0);
 });

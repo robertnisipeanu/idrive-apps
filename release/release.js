@@ -30,7 +30,8 @@
  * step from a patch.
  *
  * A component in GATED publishes a new version to GitHub only when its
- * source commit has a successful commit status release-check/<id>.
+ * source commit has a successful commit status release-check/<id>, and
+ * waits for a check that has no result yet.
  */
 const fs = require('fs');
 const os = require('os');
@@ -43,13 +44,20 @@ const OUT = path.join(__dirname, 'out');
 const PACKER = path.join('release', 'tool_artifact.js');
 // published to GitHub only with a passing release-check/<id> status on its source (release/README.md)
 const GATED = ['waze-on-cluster'];
+// how long a publish waits for the release checks that have no result yet, and how often it looks
+const CHECK_WAIT_MINUTES = 60;
+const CHECK_POLL_MS = 20000;
 // what a tool's build takes from another folder (sources, headers, its build image and stub
 // tools): part of what it ships (sourceCommit). The cluster renderer's own component.json, notes
 // and tests are not.
 const BUILT_IN = { 'waze-on-cluster': ['native/cluster-render', ':(exclude)native/cluster-render/component.json',
     ':(exclude,glob)native/cluster-render/*.md', ':(exclude,glob)native/cluster-render/**/test/**'] };
 const publishTarget = require('./publish');
-const { compareVersions, textsOf, SEMVER } = require('./catalog.js');
+const { compareVersions, textsOf, SEMVER, ID } = require('./catalog.js');
+
+function sleep(ms) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
 
 function readJson(file) {
     return JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -68,8 +76,7 @@ function git(args, opts = {}) {
 }
 
 /* The release title of an app is the en_GB text of its first entry point. */
-function appTitle(stagedDir) {
-    const app = readJson(path.join(stagedDir, 'rhmiData', 'application.json')).application;
+function appTitle(stagedDir, app) {
     const textId = app.entryPoints && app.entryPoints[0] && app.entryPoints[0].textId;
     const strings = path.join(stagedDir, 'rhmiData', 'variantGroups', 'Common', 'texts', 'en_GB.json');
     if (textId && fs.existsSync(strings)) {
@@ -100,7 +107,8 @@ function requiresOf(release, where) {
         return undefined;
     }
     const r = release.requires;
-    if (!r || typeof r !== 'object' || Array.isArray(r) || !Object.keys(r).every((id) => SEMVER.test(r[id]) || r[id] === NEXT)) {
+    if (!r || typeof r !== 'object' || Array.isArray(r) ||
+        !Object.keys(r).every((id) => ID.test(id) && typeof r[id] === 'string' && (SEMVER.test(r[id]) || r[id] === NEXT))) {
         throw new Error(`${where}: "requires" maps component ids to x.y.z versions or "${NEXT}"`);
     }
     return r;
@@ -135,9 +143,8 @@ function hmiOf(c, where) {
  * entryIcons); { file, sha256 }, or undefined without a PNG of at most
  * 128 KiB, the most the Store draws. */
 const ICON_BYTES = 128 << 10;
-function appIcon(stagedDir) {
+function appIcon(stagedDir, app) {
     const rhmi = path.join(stagedDir, 'rhmiData');
-    const app = readJson(path.join(rhmi, 'application.json')).application;
     const name = app && Array.isArray(app.entryPoints) && app.entryPoints[0] && app.entryPoints[0].icon;
     if (typeof name !== 'string' || !/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$/.test(name)) {
         return undefined;
@@ -164,13 +171,16 @@ function components(root = REPO) {
         if (!fs.existsSync(releaseFile)) {
             return;
         }
+        if (!ID.test(id)) {
+            throw new Error(`apps/${id}: invalid catalog id`);
+        }
         // with mgu-app.json the artifact is the source package, built on the unit
         const manifestFile = path.join(dir, 'mgu-app.json');
         const manifest = fs.existsSync(manifestFile) ? readJson(manifestFile) : null;
         // the staged tree: the folder mgu-app.json names, else package/; the
         // build names it <id>@<version> (stageTree)
         const tree = manifest ? manifest.tree : APP_TREE;
-        if (typeof tree !== 'string' || !/^[A-Za-z0-9._-]+$/.test(tree) || tree.indexOf('@') >= 0 || !isDir(path.join(dir, tree))) {
+        if (typeof tree !== 'string' || !/^[A-Za-z0-9._-]+$/.test(tree) || !isDir(path.join(dir, tree))) {
             throw new Error(`apps/${id}: the staged tree is a folder without a version in its name (mgu-app.json "tree", or ${APP_TREE}/)`);
         }
         const stagedDir = path.join(dir, tree);
@@ -196,14 +206,15 @@ function components(root = REPO) {
         if (manifest && (manifest.id !== id || manifest.version !== version)) {
             throw new Error(`apps/${id}/mgu-app.json names ${manifest.id}@${manifest.version}, not ${id}@${version} as ${tree}/package.json`);
         }
+        const app = readJson(path.join(stagedDir, 'rhmiData', 'application.json')).application;
         out.push({
             id,
             kind: 'app',
             version,
             dir: `apps/${id}`,
-            title: appTitle(stagedDir),
+            title: appTitle(stagedDir, app),
             description: pkg.description || '',
-            icon: appIcon(stagedDir),
+            icon: appIcon(stagedDir, app),
             release,
             build: manifest ? 'unit' : null,
             requires: requiresOf(release, `apps/${id}/release.json`),
@@ -225,6 +236,9 @@ function components(root = REPO) {
             return;
         }
         const c = readJson(file);
+        if (!ID.test(id)) {
+            throw new Error(`${dir}: invalid catalog id`);
+        }
         if (c.id !== id || c.kind !== 'tool' || !SEMVER.test(c.version || '')) {
             throw new Error(`${dir}/component.json: needs id "${id}", kind "tool" and a x.y.z version`);
         }
@@ -332,8 +346,7 @@ function sourceCommit(c, repo = REPO) {
 
 /* Whether a commit is a release commit that changes nothing of what c ships
  * but its version (versionFilesOf: "version", VERSION) and a "requires" of
- * "next" turned into a version, each changed line the line before with only
- * those values replaced, and a shipped CHANGELOG's Unreleased lines put under
+ * "next" turned into a version, and a shipped CHANGELOG's Unreleased lines put under
  * that version (releaseChangelog). */
 function stampOnly(c, sha, paths, repo) {
     const [subject, parents] = git(['show', '-s', '--format=%s%n%P', sha], { cwd: repo }).split('\n');
@@ -357,37 +370,44 @@ function stampOnly(c, sha, paths, repo) {
         }
         paths = paths.concat([`:(exclude)${log}`]);
     }
-    const VALUE = /("(?:next|\d+\.\d+\.\d+)"|'\d+\.\d+\.\d+')/;
-    const same = (was, now) => {
-        const a = was.split(VALUE);
-        const b = now.split(VALUE);
-        const version = /"version"\s*:|\bVERSION = /.test(was);
-        return a.length === b.length && a.every((part, i) => part === b[i] ||
-            (i % 2 === 1 && (version || (part === `"${NEXT}"` && /^"\d/.test(b[i])))));
-    };
-    let removed = [];
-    let added = [];
-    const hunkOk = () => removed.length === added.length && removed.every((l, i) => same(l, added[i]));
-    const lines = git(['diff', '-U0', '--no-renames', `${sha}^`, sha, '--'].concat(paths), { cwd: repo }).split('\n');
-    for (const l of lines) {
-        if (/^(diff --git |index |--- a\/|\\ )/.test(l) || l === '') {
-            continue;
-        }
-        if (l.startsWith('+++ ') || l.startsWith('@@ ')) {
-            if (!hunkOk() || (l.startsWith('+++ ') && !files.includes(l.slice('+++ b/'.length)))) {
-                return false;
-            }
-            removed = [];
-            added = [];
-        } else if (l[0] === '-') {
-            removed.push(l.slice(1));
-        } else if (l[0] === '+') {
-            added.push(l.slice(1));
-        } else {
+    const changes = git(['diff', '--raw', '--no-renames', `${sha}^`, sha, '--'].concat(paths), { cwd: repo });
+    return !changes || changes.split('\n').every((line) => {
+        const [change, rel] = line.split('\t');
+        if (!/^:(100[0-7]{3}) \1 \S+ \S+ M$/.test(change) || !files.includes(rel)) {
             return false;
         }
-    }
-    return hunkOk();
+        const was = at(`${sha}^`, rel);
+        const now = at(sha, rel);
+        if (was === null || now === null) {
+            return false;
+        }
+        if (c.kind === 'tool' && rel !== `${c.dir}/component.json`) {
+            const field = /\bVERSION = '\d+\.\d+\.\d+'/;
+            const replacement = field.exec(now);
+            return replacement && was.replace(field, replacement[0]) === now;
+        }
+        // A compact manifest can put fixed dependencies on the version line.
+        const before = JSON.parse(was);
+        const after = JSON.parse(now);
+        const app = rel.endsWith('/rhmiData/application.json');
+        const target = app ? before.application : before;
+        const version = (app ? after.application : after).version;
+        if (typeof version !== 'string' || !SEMVER.test(target.version) || !SEMVER.test(version)) {
+            return false;
+        }
+        let stamped = target.version !== version;
+        target.version = version;
+        if (c.kind === 'tool') {
+            Object.keys(before.requires || {}).forEach((id) => {
+                const resolved = after.requires && after.requires[id];
+                if (before.requires[id] === NEXT && typeof resolved === 'string' && SEMVER.test(resolved)) {
+                    before.requires[id] = resolved;
+                    stamped = true;
+                }
+            });
+        }
+        return stamped && JSON.stringify(before) === JSON.stringify(after);
+    });
 }
 
 /* Why a gated component's version may not be published: its source commit
@@ -403,9 +423,35 @@ function gateProblem(c, status, source) {
         return `${where} is missing`;
     }
     if (status.state !== 'success') {
-        return `${where} is ${status.state}`;
+        return `${where} is ${status.state}${status.description ? `: ${status.description}` : ''}`;
     }
     return null;
+}
+
+/* The newest release-check/<id> status of a component's source commit,
+ * waited for until the time `until` (ms) while there is none or it is
+ * pending: the check takes minutes, and a release may start before it ends.
+ * A read that fails during the wait is tried again. */
+function awaitCheck(id, source, until, read = publishTarget.commitStatus, pause = sleep) {
+    const context = `release-check/${id}`;
+    for (let waiting = false; ; waiting = true) {
+        let status = null;
+        try {
+            status = read(source, context);
+        } catch (e) {
+            if (!waiting || Date.now() >= until) {
+                throw e;
+            }
+            console.log(`${e.message}; trying again`);
+        }
+        if ((status && status.state !== 'pending') || Date.now() >= until) {
+            return status;
+        }
+        if (!waiting) {
+            console.log(`waiting up to ${CHECK_WAIT_MINUTES} minutes for ${context} on ${source.slice(0, 12)}`);
+        }
+        pause(CHECK_POLL_MS);
+    }
 }
 
 /* A commit's tree (HEAD's), with each submodule's tree at the commit it
@@ -455,9 +501,6 @@ function copyLocalInputs(c, exportDir) {
  * package carries it (mgu-app.json "tree" too). */
 function stageTree(c, exportDir) {
     const staged = `${c.id}@${c.version}`;
-    if (c.tree === staged) {
-        return;
-    }
     fs.renameSync(path.join(exportDir, c.dir, c.tree), path.join(exportDir, c.dir, staged));
     if (c.manifest) {
         const file = path.join(exportDir, c.dir, 'mgu-app.json');
@@ -563,21 +606,11 @@ function catalogEntry(c, file) {
         version: c.version,
         artifact: { name: path.basename(file), size: fs.statSync(file).size, sha256: sha256(file) }
     };
-    if (c.build) {
-        entry.build = c.build;
-    }
-    if (c.requires) {
-        entry.requires = c.requires;
-    }
-    if (c.mguHmi) {
-        entry.mguHmi = c.mguHmi;
-    }
-    if (c.uninstallable) {
-        entry.uninstallable = true;
-    }
-    if (c.texts) {
-        entry.texts = c.texts;
-    }
+    ['build', 'requires', 'mguHmi', 'uninstallable', 'texts'].forEach((k) => {
+        if (c[k]) {
+            entry[k] = k === 'uninstallable' ? true : c[k];
+        }
+    });
     // an app's icon, published beside the catalog as <id>.png
     if (c.icon) {
         entry.icon = `${c.id}.png`;
@@ -843,9 +876,8 @@ function localTags(repo) {
 
 /* Whether component c is as its tag <id>@<version> left it. */
 function atTag(c, repo) {
-    const tag = `${c.id}@${c.version}`;
-    return tagExists(tag, repo) &&
-        cp.spawnSync('git', ['diff', '--quiet', tag, 'HEAD', '--'].concat(c.shipped, c.listed || []), { cwd: repo }).status === 0;
+    const tag = `refs/tags/${c.id}@${c.version}`;
+    return cp.spawnSync('git', ['diff', '--quiet', tag, 'HEAD', '--'].concat(c.shipped, c.listed || []), { cwd: repo }).status === 0;
 }
 
 /* Why e may not be published: its version is not above high, the highest
@@ -938,7 +970,7 @@ function plan(all, ids, repo = REPO, published = null, releases = []) {
         if (!tagExists(tag, repo)) {
             // a version published without its tag here, and not there to complete, gets the patch after the highest
             out.set(c.id, cmp > 0 || (cmp === 0 && completable.includes(tag)) ? { c, version: c.version, level: 'new', from: c.version }
-                : { c, version: bumpVersion(h, 'patch'), level: 'patch', same: true, untagged: true, from: h });
+                : { c, version: bumpVersion(h, 'patch'), level: 'patch', same: true, from: h });
             return;
         }
         if (cp.spawnSync('git', ['diff', '--quiet', tag, 'HEAD', '--'].concat(paths), { cwd: repo }).status === 0) {
@@ -950,18 +982,13 @@ function plan(all, ids, repo = REPO, published = null, releases = []) {
         out.set(c.id, { c, version: bumpVersion(from, level), level, from });
     };
     all.filter((c) => chosen.has(c.id)).forEach(consider);
-    // what a chosen component requires "next" is released with it
-    let grew = true;
-    while (grew) {
-        grew = false;
-        [...out.values()].forEach((p) => Object.keys(p.c.requires || {}).forEach((id) => {
-            if (p.c.requires[id] === NEXT && !chosen.has(id)) {
-                chosen.add(id);
-                consider(byId.get(id));
-                grew = true;
-            }
-        }));
-    }
+    // Map.forEach also visits the steps added for transitive "next" requirements.
+    out.forEach((p) => Object.keys(p.c.requires || {}).forEach((id) => {
+        if (p.c.requires[id] === NEXT && !chosen.has(id)) {
+            chosen.add(id);
+            consider(byId.get(id));
+        }
+    }));
     out.forEach((p) => {
         p.resolved = {};
         Object.keys(p.c.requires || {}).forEach((id) => {
@@ -979,7 +1006,6 @@ function writePlan(root, steps) {
         const changelog = path.join(root, p.c.changelog);
         if (fs.existsSync(changelog)) {
             const text = fs.readFileSync(changelog, 'utf8');
-            const u = unreleasedOf(text);
             // a release of the same content (a version published without its tag): "No changes." where nothing is new
             const released = releaseChangelog(text, p.version) || (p.same ? sameContentChangelog(text, p.version) : null);
             if (released === null && !text.includes(`\n## ${p.version}\n`)) {
@@ -1010,7 +1036,7 @@ function cmdStamp(ids, dryRun) {
     const steps = plan(components(), ids, REPO, target[0], target[1]);
     steps.forEach((p) => {
         const req = Object.keys(p.resolved).map((id) => `, requires ${id} ${p.resolved[id]}`).join('');
-        const how = p.level === 'new' ? 'not released yet' : `${p.level} from ${p.from}${p.untagged ? ', published without its tag here' : ''}`;
+        const how = p.level === 'new' ? 'not released yet' : `${p.level} from ${p.from}${p.same ? ', published without its tag here' : ''}`;
         console.log(`${dryRun ? 'would release' : 'releasing'} ${p.c.id}@${p.version} (${how}${req})`);
     });
     if (!steps.length) {
@@ -1114,8 +1140,6 @@ function cmdPublish(ids, dryRun, stamped) {
     if (git(['status', '--porcelain', '--untracked-files=no'])) {
         throw new Error('commit first: publish builds HEAD and records its commit in the catalog');
     }
-    // before anything is built or uploaded: the target is private, and
-    // publishing to it runs in GitHub Actions
     publishTarget.preflight(dryRun);
     const published = publishTarget.published() || { components: [] };
     // a run from a commit older than the published catalog's (a re-run of an
@@ -1132,13 +1156,14 @@ function cmdPublish(ids, dryRun, stamped) {
     const current = new Map(published.components.map((e) => [e.id, e]));
     // the catalog lists what the repository has: a component removed from it
     // (or renamed) leaves the catalog too
-    const inRepo = new Set(components().map((c) => c.id));
+    const all = components();
+    const inRepo = new Set(all.map((c) => c.id));
     const removed = [...current.keys()].filter((id) => !inRepo.has(id));
     removed.forEach((id) => current.delete(id));
     if (stamped) {
         // what the last stamp chose, and any component whose version is
         // tagged but not in the catalog (a publish that stopped part-way)
-        const lagging = components().filter((c) => tagExists(`${c.id}@${c.version}`, REPO) &&
+        const lagging = all.filter((c) => tagExists(`${c.id}@${c.version}`, REPO) &&
             (!current.has(c.id) || current.get(c.id).version !== c.version));
         ids = [...new Set(fs.readFileSync(STAMPED, 'utf8').split(/\s+/).filter(Boolean).concat(lagging.map((c) => c.id)))];
     }
@@ -1152,7 +1177,7 @@ function cmdPublish(ids, dryRun, stamped) {
         const built = none ? [] : build(ids, staging, skipped);
         const again = built.length ? build(built.map((e) => e.id), (stagingB = fs.mkdtempSync(path.join(os.tmpdir(), 'mgu-publish-b-'))), skipped) : [];
         const uploads = [];
-        const all = components();
+        const checkUntil = Date.now() + CHECK_WAIT_MINUTES * 60000;
         built.forEach((e) => {
             const p = current.get(e.id);
             const c = all.find((x) => x.id === e.id);
@@ -1161,7 +1186,7 @@ function cmdPublish(ids, dryRun, stamped) {
             // the gate binds what reaches cars; a folder (a test stick) takes any build
             const checked = GATED.includes(c.id) && publishTarget.describe().startsWith('github:') && (!p || p.version !== e.version);
             const source = checked ? sourceCommit(c) : '';
-            const gate = checked && gateProblem(c, source ? publishTarget.commitStatus(source, `release-check/${c.id}`) : null, source);
+            const gate = checked && gateProblem(c, source ? awaitCheck(c.id, source, checkUntil) : null, source);
             if (!b || b.artifact.sha256 !== e.artifact.sha256) {
                 skipped.push(`${e.id}@${e.version} builds differently each time`);
             } else if (next.length) {
@@ -1187,8 +1212,9 @@ function cmdPublish(ids, dryRun, stamped) {
         if (unmet.length) {
             throw new Error(`nothing published: ${unmet.join('; ')}`);
         }
+        const retained = [...current.values()].filter((e) => !uploads.some((x) => x.id === e.id));
         // the entries carried over list their artifact as the target does (publish.js listedUrl)
-        const relisted = [...current.values()].filter((e) => !uploads.some((x) => x.id === e.id)).filter((e) => {
+        const relisted = retained.filter((e) => {
             const url = publishTarget.listedUrl(e);
             if (url === e.artifact.url) {
                 return false;
@@ -1197,10 +1223,10 @@ function cmdPublish(ids, dryRun, stamped) {
             return true;
         });
         // the entries carried over list their titles and descriptions in other languages as release/texts has them
-        const retexted = retext([...current.values()].filter((e) => !uploads.some((x) => x.id === e.id)), all);
+        const retexted = retext(retained, all);
         // each entry lists the highest version of it ever published, which units read too (release/README.md)
         uploads.forEach((e) => setHighest(e, high[e.id]));
-        const rehigh = [...current.values()].filter((e) => !uploads.some((x) => x.id === e.id)).filter((e) => setHighest(e, high[e.id]));
+        const rehigh = retained.filter((e) => setHighest(e, high[e.id]));
         if (!uploads.length && !removed.length && !relisted.length && !retexted.length && !rehigh.length) {
             console.log('nothing new to publish');
             return;
@@ -1259,4 +1285,4 @@ if (require.main === module) {
 }
 
 module.exports = { components, catalogTexts, retext, compareVersions, unmetRequires, catalogEntry, exportHead, bumpVersion, releaseChangelog,
-    unreleasedOf, plan, writePlan, prLabels, highWater, regression, setHighest, sourceCommit, gateProblem, GATED };
+    unreleasedOf, plan, writePlan, prLabels, highWater, regression, setHighest, sourceCommit, gateProblem, awaitCheck, GATED };

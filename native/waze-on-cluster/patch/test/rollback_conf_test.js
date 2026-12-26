@@ -33,14 +33,8 @@ var cp = require('child_process');
 var releaseTags = require('./release_tags.js');
 
 var PATCHD = path.join(__dirname, '..', 'patchd.js');
-var REPO = path.join(__dirname, '..', '..', '..', '..');
 
-var fails = 0;
-function ok(name, cond, detail) {
-    process.stdout.write((cond ? 'ok   ' : 'FAIL ') + name + (detail !== undefined && !cond ? '  — ' + detail : '') + '\n');
-    if (!cond) fails++;
-}
-function git(args) { return cp.execFileSync('git', args, { cwd: REPO, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 1 << 26 }); }
+var ok = require('./checks.js')();
 
 /* ---- the releases ------------------------------------------------------- */
 
@@ -67,12 +61,13 @@ var configs = require('./history.js').batch(RELEASES.map(function (v) {
     return 'waze-on-cluster@' + v + ':native/waze-on-cluster/waze-on-cluster.conf';
 }));
 RELEASES.forEach(function (v, i) { KNOWN[v] = lines(configs[i]).map(function (kv) { return kv[0]; }); });
+var OPT_IN = ['hosted_vpp_scale', 'always_packed'];
 /* One git grep over every release that does not know both keys, which
  * prints each match as <tag>:<path>. */
-var UNSURE = RELEASES.filter(function (v) { return !['hosted_vpp_scale', 'always_packed'].every(function (k) { return KNOWN[v].includes(k); }); });
+var UNSURE = RELEASES.filter(function (v) { return !OPT_IN.every(function (k) { return KNOWN[v].includes(k); }); });
 var hits = '';
 if (UNSURE.length) try {
-    hits = git(['grep', '-l', '-e', 'features.conf', '-e', 'features_file'].concat(UNSURE.map(function (v) { return 'waze-on-cluster@' + v; }),
+    hits = releaseTags.git(['grep', '-l', '-e', 'features.conf', '-e', 'features_file'].concat(UNSURE.map(function (v) { return 'waze-on-cluster@' + v; }),
         ['--', 'native/waze-on-cluster', 'native/cluster-render', ':(exclude,glob)**/*.md', ':(exclude,glob)**/test/**']));
 } catch (e) {
     if (e.status !== 1) throw e;   /* 1: no match */
@@ -93,12 +88,9 @@ function refusing(text) {
     return out;
 }
 
-var OPT_IN = ['hosted_vpp_scale', 'always_packed'];
 /* A release that reads features.conf takes the keys from it: it must know
  * them, so none that refuses them (every one up to 0.10.7, below) reads it. */
-var unknowing = RELEASES.filter(function (v) {
-    return READS_FEATURES[v] && OPT_IN.some(function (k) { return KNOWN[v].indexOf(k) < 0; });
-});
+var unknowing = UNSURE.filter(function (v) { return READS_FEATURES[v]; });
 ok('every release that reads features.conf knows the opt-in keys', unknowing.length === 0,
     unknowing.map(function (v) { return v + ': ' + READS_FEATURES[v]; }).join('; '));
 /* The local conf the owner keeps: keys every release knows. */
@@ -120,27 +112,15 @@ var STATE = path.join(dir, 'state'), LOCAL = path.join(STATE, 'waze-on-cluster.l
 var MAP_STATE = path.join(STATE, 'map.state.conf');
 var SOCK = path.join(dir, 'shm', 'patch.sock');
 fs.mkdirSync(STATE);
-var ENV = Object.assign({}, process.env, {
+var ENV = require('./patchd_env.js')(dir, {
     WOC_PATCH_SOCK: SOCK,
     WOC_PATCH_GROUP: '',
     WOC_LOCAL_CONF: LOCAL,
     WOC_STATE_DIR: STATE,
-    WOC_CARPLAY: path.join(dir, 'no-carplay'),
     WOC_AAPD: path.join(dir, 'no-aapd'),
-    WOC_STREAM_STATE: path.join(dir, 'no-stream.json'),
-    WOC_RESYNC_FILE: path.join(dir, 'resync.json'),
-    WOC_RECMGR_CONF: path.join(dir, 'no-recmgr'),
-    WOC_RECMGR_AT_BOOT: path.join(dir, 'no-recmgr-at-boot.json'),
-    WOC_PROC_STAT: path.join(dir, 'no-stat'),
     WOC_PROC: path.join(dir, 'no-proc'),
-    WOC_BOOT_ID: path.join(dir, 'no-boot-id'),
     WOC_MOUNT: '/usr/bin/false',
-    WOC_PROC_MOUNTS: path.join(dir, 'no-mounts'),
     WOC_SYSTEMCTL: '/usr/bin/false',
-    WOC_CAPTURE_SOCK: path.join(dir, 'no-capture.sock'),
-    WOC_DLT_RECEIVE: path.join(dir, 'no-dlt-receive'),
-    WOC_DLT_RETRY_MS: '600000',
-    WOC_REMOUNT_LOCK: path.join(dir, 'remount.lock'),
     WOC_RECOVERY_STATE: path.join(dir, 'recovery.json'),
 });
 
@@ -287,6 +267,6 @@ var ON = 'hosted_vpp_scale = 1\nalways_packed = 1\n';
             read(MAP_STATE) === null, out.slice(-300));
     }
 
-    process.stdout.write(fails ? ('\n' + fails + ' check(s) failed\n') : '\nall checks passed\n');
-    process.exit(fails ? 1 : 0);
+    process.stdout.write(ok.fails ? ('\n' + ok.fails + ' check(s) failed\n') : '\nall checks passed\n');
+    process.exit(ok.fails ? 1 : 0);
 })().catch(function (e) { process.stdout.write('FAIL ' + (e.stack || e) + '\n'); process.exit(1); });

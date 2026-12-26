@@ -517,10 +517,6 @@ class ClusterRender extends EventEmitter {
         });
     }
 
-    _uniformMsg(ref, name, v) {
-        return { op: 'uniform', ref: ref, name: name, v: v.join(' ') };
-    }
-
     _add(kind, opts) {
         const o = Object.assign({}, opts);
         const l = { kind: kind, opts: o, uniforms: {}, parts: new Map(), binds: {}, links: {}, anims: new Map(), nextAnim: 1,
@@ -857,7 +853,7 @@ class ClusterRender extends EventEmitter {
         const l = this.layers.get(ref);
         const o = opts || {};
         if (!l || !values.length) return;
-        const m = this._uniformMsg(ref, name, values);
+        const m = { op: 'uniform', ref: ref, name: name, v: values.join(' ') };
         if (o.type) {
             const w = UNIFORM_WIDTH[o.type];
             if ((l.kind !== 'effect' && l.kind !== 'mesh') || !w || values.length > 1024 || values.length % w) return;

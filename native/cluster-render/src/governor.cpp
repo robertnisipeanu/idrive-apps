@@ -79,7 +79,7 @@ void Governor::evidence(Evidence e, int64_t now_ms, const std::string &detail)
                      detail.empty() ? "" : ": ", detail.c_str(), more.c_str());
         return;
     }
-    events_.push_back(Event{now_ms, e, detail});
+    events_.push_back(Event{now_ms, e});
     healthy_ms_ = 0;
     if (say)
         log_info("upload: %s%s%s (window %d of %d points%s)", evidence_name(e), detail.empty() ? "" : ": ",
@@ -177,7 +177,7 @@ bool Governor::tick(int64_t now_ms)
         const std::string detail = "away " + std::to_string((long long)((now_ms - lost_ms_) / 1000)) + " s";
         lost_ms_ = -1;
         lost_from_ = lost_cap_;
-        events_.push_back(Event{now_ms, Evidence::LinkLost, detail});
+        events_.push_back(Event{now_ms, Evidence::LinkLost});
         healthy_ms_ = 0;
         log_info("upload: %s: %s (window %d of %d points)", evidence_name(Evidence::LinkLost), detail.c_str(),
                  score(now_ms), kThreshold);

@@ -55,9 +55,19 @@ function aaScriptFor(args, cur) { return args[0] === 'apply' ? aaScript() : cur;
  * none), cur for every other command. */
 function scriptFor(args, cur) { return args[0] === 'apply' ? script() : cur; }
 
+/* `apply`: an earlier release's patch of the file (this version has none). */
+function patcher(cur, forwardStderr, args) {
+    var argv = [scriptFor(args, cur)].concat(args);
+    if (!process.env.WOC_SCANS) return cp.execFileSync(process.execPath, argv, { encoding: 'utf8' });
+    var r = require('./fast_cli.js').run(argv);
+    if (forwardStderr) process.stderr.write(r.stderr);
+    if (r.code) throw new Error('Command failed: ' + argv.join(' ') + '\n' + r.stderr);
+    return r.stdout;
+}
+
 function run(args, env) {
     var r = cp.spawnSync(process.execPath, [script()].concat(args), { encoding: 'utf8', env: env || process.env });
     return { code: r.status, out: (r.stdout || '') + (r.stderr || '') };
 }
 
-module.exports = { TAG: TAG, AA_TAG: AA_TAG, dir: patchDir, script: script, scriptFor: scriptFor, run: run, aaScript: aaScript, aaScriptFor: aaScriptFor };
+module.exports = { TAG: TAG, AA_TAG: AA_TAG, dir: patchDir, script: script, scriptFor: scriptFor, patcher: patcher, run: run, aaScript: aaScript, aaScriptFor: aaScriptFor };

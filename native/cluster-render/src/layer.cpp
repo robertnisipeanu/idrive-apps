@@ -702,22 +702,21 @@ void EffectLayer::restore(uint32_t, const Animation &a)
 
 Stage EffectLayer::stage(int64_t now_ms)
 {
-    staged_ = false;
     if (!g_ || !drawn_)
         return Stage::Idle;
     if (time_fps_ && time_clock_.due(now_ms)) {
         const float t = (float)(now_ms - born_ms_) / 1000.0f;
         set_uniform("u_time", &t, 1);
     }
-    staged_ = uniforms_.stage(g_, quad_);
+    bool staged = uniforms_.stage(g_, quad_);
     if (look_dirty_) {
         if (g_->style(quad_, look_))
-            staged_ = true;
+            staged = true;
         else
             log_error("layer %u: the renderer refused its render state", id_);
         look_dirty_ = false;
     }
-    return staged_ ? Stage::Wrote : Stage::Idle;
+    return staged ? Stage::Wrote : Stage::Idle;
 }
 
 void EffectLayer::committed(bool ok, int64_t now_ms)
@@ -727,7 +726,6 @@ void EffectLayer::committed(bool ok, int64_t now_ms)
     uniforms_.committed();
     if (time_fps_ && time_clock_.due(now_ms))
         time_clock_.sent(now_ms);
-    staged_ = false;
 }
 
 int64_t EffectLayer::wake_in_ms(int64_t now_ms) const

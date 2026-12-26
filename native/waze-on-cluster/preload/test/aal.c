@@ -44,8 +44,8 @@ void test_aal_ready(void);
 void test_aal_phone(const uint32_t m[4], const uint32_t c[4]);
 void test_aal_end(void);
 const char *test_aal_log(int *in, int *rel);
-unsigned g_timeout_add(unsigned ms, int (*func)(void *), void *data);
-void test_loop_run(long ms);
+#define STEP_SIZE 128
+#include "steps.h"
 
 static int ends, readies, configs, uis;
 
@@ -74,7 +74,6 @@ static void *const own_vt[2 + 2] = { (void *)0, (void *)&events_ti, (void *)none
 static uintptr_t base;
 static int first(struct dl_phdr_info *info, size_t size, void *data) { (void)size; (void)data; base = info->dlpi_addr; return 1; }
 
-struct step { char text[128]; };
 static const char *run_dir;
 static int run_one(const struct step *s);
 static int run_step(void *data) {
@@ -137,13 +136,7 @@ int main(int argc, char **argv) {
     /* as aapd's CinemoAndroidAutoEvents does: another base, the core
      * listener, the video listener */
     ((int (*)(void *, void *, void *, void *))(*(void ***)aa)[6])(aa, audio, &ev->core_vt, &ev->video_vt);
-    for (int i = 2; i < argc; i++) {
-        struct step *s = calloc(1, sizeof *s);
-        char *colon = strchr(argv[i], ':');
-        if (!s || !colon) return 2;
-        snprintf(s->text, sizeof s->text, "%s", colon + 1);
-        g_timeout_add((unsigned)atol(argv[i]), run_step, s);
-    }
+    if (!schedule_steps(argc, argv, 2, run_step)) return 2;
     test_loop_run(atol(argv[1]));
     int in, rel;
     printf("%s", test_aal_log(&in, &rel));

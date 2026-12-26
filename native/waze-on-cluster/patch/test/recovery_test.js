@@ -63,7 +63,7 @@ const inmem = require('../inmem.js');
 const earlier = require('./earlier_patcher.js');
 const watcher = require('./watcher.js');
 const IP = inmem.paths('carplay');
-const { Recovery, THRESHOLD, RESTORE_BOUND_MS, BOOT_BOUND_MS } = recovery;
+const { Recovery, THRESHOLD, RESTORE_BOUND_MS } = recovery;
 
 const PATCH = path.join(__dirname, '..');
 const RECOVERY_PATH = path.join(PATCH, 'recovery.js');
@@ -90,16 +90,7 @@ function clock(wallBase) {
     return fn;
 }
 
-/* A synthetic binary (no ELF, so no build-id): its original, and a patch of
- * a few bytes, the size of one of ours. */
-function synthetic(seed, size) {
-    const original = crypto.createHash('sha512').update(seed).digest();
-    const out = Buffer.alloc(size || 65536);
-    for (let i = 0; i < out.length; i++) out[i] = original[i % original.length] ^ (i & 0xff);
-    const patched = Buffer.from(out);
-    [100, 2000, 30000].forEach((o) => { patched[o] ^= 0xff; });
-    return { original: out, patched };
-}
+const synthetic = watcher.synthetic;
 const CONF = { original: Buffer.from('{"SCREENS":{"KOMBI_DISPLAY":{"DENSITY":160}}}\n'), patched: Buffer.from('{"SCREENS":{"KOMBI_DISPLAY":{"DENSITY":180}}}\n') };
 
 /* A backup as the patchers write it: the original and its record. */
@@ -636,16 +627,21 @@ test('a switch-off after the healthy window, every boot, never restores, even un
     assert.strictEqual(w.state('carplay').fails, 0);
 });
 
+async function checkUnknownBoot(kind, at, end) {
+    const w = makeWorld();
+    assert.strictEqual(await loop(w, 'carplay', kind, end, 12), at, kind + ': a loop that leaves no record is still caught');
+    const x = makeWorld();
+    x.install('carplay', kind);
+    await bootUp(x, 'A');
+    end(x, 'A');
+    assert.strictEqual((await bootUp(x, 'B')).step.action, 'armed', kind + ': one restores nothing');
+    assert.deepStrictEqual([x.state('carplay').fails, x.state('carplay').unknown], [0, 1]);
+    return x;
+}
+
 test('a shutdown within the healthy window with no restart record is a boot with no record: a loop whose records are missed is still caught', async () => {
     for (const [kind, at] of [['unproven', 7], ['proven', 11]]) {
-        const w = makeWorld();
-        assert.strictEqual(await loop(w, 'carplay', kind, END.shortOff, 12), at, kind);
-        const x = makeWorld();
-        x.install('carplay', kind);
-        await bootUp(x, 'A');
-        END.shortOff(x, 'A');
-        assert.strictEqual((await bootUp(x, 'B')).step.action, 'armed', kind + ': one restores nothing');
-        assert.deepStrictEqual([x.state('carplay').fails, x.state('carplay').unknown], [0, 1]);
+        await checkUnknownBoot(kind, at, END.shortOff);
     }
 });
 
@@ -725,14 +721,7 @@ test('the Store\'s restarts (the deploy tool\'s restart-requested) never count, 
 
 test('a boot that ends with no record is unknown: one restores nothing, two in a row count one failure', async () => {
     for (const [kind, at] of [['unproven', 7], ['proven', 11]]) {
-        const w = makeWorld();
-        assert.strictEqual(await loop(w, 'carplay', kind, END.powerCut, 12), at, kind + ': a loop that leaves no record is still caught');
-        const x = makeWorld();
-        x.install('carplay', kind);
-        await bootUp(x, 'A');
-        END.powerCut(x);
-        assert.strictEqual((await bootUp(x, 'B')).step.action, 'armed', kind + ': one power cut restores nothing');
-        assert.deepStrictEqual([x.state('carplay').fails, x.state('carplay').unknown], [0, 1]);
+        const x = await checkUnknownBoot(kind, at, END.powerCut);
         END.switchOff(x, 'B');
         await bootUp(x, 'C');
         END.powerCut(x);
@@ -766,12 +755,13 @@ test('with no shutdown mark, a restart record written after this boot started, o
         await bootUp(w, 'A');
         END.powerCut(w);
         fs.writeFileSync(info, '<x/>');
-        if (where === 'future') { const t = Date.now() / 1000 + 600; fs.utimesSync(info, t, t); }
-        fs.writeFileSync(stat, 'btime ' + Math.floor(Date.now() / 1000 - (where === 'future' ? 30 : 0) - 1) + '\n');
+        const now = Date.now() / 1000;
+        const t = now + (where === 'future' ? 600 : 0.5);
+        fs.utimesSync(info, t, t);
+        fs.writeFileSync(stat, 'btime ' + Math.floor(now - (where === 'future' ? 31 : 2)) + '\n');
         const was = process.env.WOC_PROC_STAT;
         process.env.WOC_PROC_STAT = stat;
         try {
-            if (where === 'this boot') { const t = Date.now() / 1000 + 0.5; fs.utimesSync(info, t, t); fs.writeFileSync(stat, 'btime ' + Math.floor(Date.now() / 1000 - 2) + '\n'); }
             const { step } = await bootUp(w, 'B');
             assert.deepStrictEqual([step.action, w.state('carplay').unknown], ['armed', 1], where);
         } finally { process.env.WOC_PROC_STAT = was; }
@@ -856,29 +846,17 @@ async function runFor(w, boot, runMs, end) {
     return step.action;
 }
 
-/* The head unit off for ms; the next boot starts then, by the wall clock. */
-function offFor(w, ms) {
-    w.now.advance(ms);
-    w.bootAt = w.now.wall();
-}
-
-/* Boots of runMs each, ended as end does, each followed by offMs off: the
- * boot at which the patch was turned off, or 0 within max. */
-async function trips(w, kind, runMs, end, offMs, max) {
-    w.install('carplay', kind);
-    for (let i = 1; i <= max; i++) {
-        if (await runFor(w, 'boot-' + i, runMs, end) === 'restored') return i;
-        offFor(w, offMs);
-    }
-    return 0;
-}
-
 test('trips that run healthy and end with no record never turn the patch off, whatever the time off or the clock', async () => {
     for (const kind of ['proven', 'unproven']) {
         for (const [what, offMs, wallBase] of [['3 hours off', 3 * 3600000], ['30 s off', 30000], ['a clock before 2025', 30000, Date.UTC(2023, 7, 18)]]) {
             const w = makeWorld({ wallBase, memory: true });
             w.runs = true;
-            assert.strictEqual(await trips(w, kind, 2 * 60000, END.powerCut, offMs, 8), 0, kind + ', ' + what + ': 2-minute trips');
+            w.install('carplay', kind);
+            for (let i = 1; i <= 8; i++) {
+                assert.strictEqual(await runFor(w, 'boot-' + i, 2 * 60000, END.powerCut), 'armed', kind + ', ' + what + ': trip ' + i);
+                w.now.advance(offMs);
+                w.bootAt = w.now.wall();
+            }
             assert.strictEqual((await bootUp(w, 'last')).step.action, 'armed', kind + ', ' + what + ': still on');
             assert.deepStrictEqual([w.state('carplay').fails, w.state('carplay').unknown], [0, 0], kind + ', ' + what + ': nothing counted');
             assert(/\(ran healthy; ended with no record\)$/.test(w.state('carplay').log.slice(-1)[0]), w.state('carplay').log.slice(-1)[0]);
@@ -1630,7 +1608,6 @@ test('both patched: a failure no record explains counts for both; a crash of one
     const b = await bootUp(w, 'B', ['carplay', 'aapd']);
     assert.deepStrictEqual([b.steps.carplay.action, b.steps.aapd.action], ['restored', 'armed'], 'each at its own threshold');
     assert.strictEqual(w.state('aapd').fails, 1);
-    w.events.length = 0;
 
     const x = makeWorld();
     x.install('carplay', 'proven');
@@ -1716,12 +1693,9 @@ test('recovery under umask 077 sets 0755 even with a restrictive temporary file 
     const file = w.T.carplay.target, owner = fs.statSync(file);
     fs.chmodSync(file, 0o700);
     fs.writeFileSync(file + '.woc-tmp', 'interrupted restore', { mode: 0o600 });
-    const mask = process.umask(0o077);
-    try {
-        await new Promise((res) => recovery.restoreTarget(w.T.carplay, true, 1, (err, outcome) => {
-            assert.ifError(err); assert.strictEqual(outcome, 'restored'); res();
-        }));
-    } finally { process.umask(mask); }
+    await underUmask077(() => new Promise((res) => recovery.restoreTarget(w.T.carplay, true, 1, (err, outcome) => {
+        assert.ifError(err); assert.strictEqual(outcome, 'restored'); res();
+    })));
     const after = fs.statSync(file);
     assert.strictEqual(after.mode & 0o7777, 0o755);
     assert.strictEqual(after.uid, owner.uid);
@@ -1827,13 +1801,11 @@ test('the aapd restore under umask 077 writes aapd 0755 and aapd.conf 0644 over 
     assert(ro());
 });
 
-test('the real boot step under umask 077 repairs an original carplay at 0700 before carplay starts', () => {
+test('the real boot step under umask 077 repairs an original carplay at 0700 before carplay starts', async () => {
     const w = makeWorld();
     w.install('carplay', 'file-original');
     fs.chmodSync(w.T.carplay.target, 0o700);
-    const mask = process.umask(0o077);
-    let r;
-    try { r = runBootStep(w, 'carplay', 'A'); } finally { process.umask(mask); }
+    const r = await underUmask077(() => runBootStep(w, 'carplay', 'A'));
     assert.strictEqual(r.status, 0, r.stdout + r.stderr);
     assert(/carplay boot check: idle, mode and owner set on 1 file/.test(r.stdout), r.stdout);
     assert.strictEqual(fs.statSync(w.T.carplay.target).mode & 0o7777, 0o755);
@@ -2972,38 +2944,31 @@ test('a service systemd started in that boot ran, even when it died before the w
 
 /* ---- a head unit that refuses our parts ---- */
 
-test('a refused head unit: a patch of ours is restored before its service starts, whatever the count, no patcher run', async () => {
-    for (const [name, kind] of [['carplay', 'unproven'], ['carplay', 'proven'], ['carplay', 'file-proven'], ['carplay', 'unknown'], ['aapd', 'proven']]) {
+async function checkRefusedBoot(cases, refuse, restore, reason) {
+    for (const [name, kind] of cases) {
         const w = makeWorld();
         w.install(name, kind);
         fs.writeFileSync(w.T[name].state, JSON.stringify({ fails: 0, unknown: 0, arm: { boot: 'A', at: Date.now(), patch: kind.replace(/^file-/, ''), crashes: 0, ran: true, confirmed: true, clean: false } }));
-        headUnit.set(headUnit.NONE);
+        refuse();
         try {
             const { steps } = await bootUp(w, 'B', [name]);
             assert.strictEqual(steps[name].action, 'restored', name + ' ' + kind);
-        } finally { headUnit.set(headUnit.HIGH); }
-        assert(w.logs.some((l) => l === headUnit.REFUSED + '; restoring the original ' + name), w.logs.join('\n'));
+        } finally { restore(); }
+        assert(w.logs.some((l) => l === reason + '; restoring the original ' + name), w.logs.join('\n'));
         assert.deepStrictEqual(w.events.slice(-1), [name + '-start:original'], 'restored before it starts');
         assert.deepStrictEqual([w.state(name).fails, w.state(name).arm], [0, null], 'nothing armed');
         assert.strictEqual(w.rec(name).by, 'refused', 'not a restore after errors');
     }
+}
+
+test('a refused head unit: a patch of ours is restored before its service starts, whatever the count, no patcher run', async () => {
+    await checkRefusedBoot([['carplay', 'unproven'], ['carplay', 'proven'], ['carplay', 'file-proven'], ['carplay', 'unknown'], ['aapd', 'proven']],
+        () => headUnit.set(headUnit.NONE), () => headUnit.set(headUnit.HIGH), headUnit.REFUSED);
 });
 
 test('head-unit software without vsomeip 3: a patch of ours is restored before its service starts, as on any refused head unit', async () => {
     const NO3 = 'head unit: software without vsomeip 3 is not supported (no libvsomeip3.so.3)';
-    for (const [name, kind] of [['carplay', 'unproven'], ['aapd', 'proven']]) {
-        const w = makeWorld();
-        w.install(name, kind);
-        fs.writeFileSync(w.T[name].state, JSON.stringify({ fails: 0, unknown: 0, arm: { boot: 'A', at: Date.now(), patch: kind, crashes: 0, ran: true, confirmed: true, clean: false } }));
-        headUnit.vsomeip3(false);
-        try {
-            const { steps } = await bootUp(w, 'B', [name]);
-            assert.strictEqual(steps[name].action, 'restored', name + ' ' + kind);
-        } finally { headUnit.vsomeip3(true); }
-        assert(w.logs.some((l) => l === NO3 + '; restoring the original ' + name), w.logs.join('\n'));
-        assert.deepStrictEqual(w.events.slice(-1), [name + '-start:original'], 'restored before it starts');
-        assert.strictEqual(w.rec(name).by, 'refused', 'not a restore after errors');
-    }
+    await checkRefusedBoot([['carplay', 'unproven'], ['aapd', 'proven']], () => headUnit.vsomeip3(false), () => headUnit.vsomeip3(true), NO3);
 });
 
 test('a refused head unit: the original, no backup or an untrusted backup leave the binary and / alone; a deferred restore keeps the count', async () => {

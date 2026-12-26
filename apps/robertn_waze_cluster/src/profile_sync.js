@@ -600,7 +600,7 @@ class ProfileSync extends EventEmitter {
                     return shown;
                 });
         };
-        const p = this._chain.then(run, run);
+        const p = this._chain.then(run);
         this._chain = p.catch(() => {});
         return p;
     }
@@ -632,4 +632,4 @@ class ProfileSync extends EventEmitter {
     }
 }
 
-module.exports = { ProfileSync, sessionReader, IFACE, INSTANCE, FIELD, POLL_MS };
+module.exports = { ProfileSync, sessionReader, IFACE, INSTANCE, FIELD };

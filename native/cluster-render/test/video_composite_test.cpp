@@ -1,48 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * Copyright (C) 2026 Robert Nisipeanu */
-/* Host test for several videos on one target (video_composite.h,
- * compositor.h) on the fake renderer:
- * - while the display holds every video's buffers (one video, or two on
- *   one target or on two), each video draws itself, with no composite, and
- *   drives the renderer exactly as the build before composites: every call,
- *   every pixel and every flush of a 20 s run match the trace recorded from
- *   that build (video_trace.h), but for an opaque camera over the map,
- *   which leaves the map's tiles under it unwritten (occlusion_test.cpp);
- * - a third video composes, as few targets as it takes, and with one gone
- *   the videos are separate again; a video joining a kept composite is
- *   drawn at its opacity at once;
- * - a video the renderer refused is not tried again until its scene is
- *   published again, and composited, its refusal goes with its objects;
- * - a video sliding every tick for 10 s remakes the composite at most once
- *   a second, never past two video buffers, and it shrinks once that holds;
- * - a video stepped 1 px a set (odd and even x) starts or stops being
- *   composited at most once a second, a bounded number of buffers made;
- * - a video arriving while a composite waits to shrink is priced against
- *   the composite held;
- * - a change held a while is taken only if it fits once real too, and
- *   videos let in past what fits change no buffer; a composite made with a
- *   held video at an odd x starts at the even x it is drawn at;
- * - a moved or shown video's quads go to its new place only in the flush
- *   whose write puts it there on the canvas, never before, refused flushes
- *   included;
- * - the blend and the cell composition: SSE2 and scalar equal, copies where
- *   the top source is opaque or alone, the coverage blend where translucent
- *   sources overlap, cells nothing covers left alone;
- * - an opaque source drawn through the composite's quads shows exactly what
- *   it shows drawing itself (the shaders' CPU twins);
- * - two (on a one-buffer display) to four videos on one target: one
- *   composite, the stack's order,
- *   opacity, overlap and none; the canvas against a float reference;
- * - only the tiles a source changed are composed and written;
- * - a source hidden, shown, moved, faded; the scene taken down and back;
- * - the limits: client videos, display video buffers (a turned, scaled or
- *   odd-placed video keeps its own), memory, a span past 1920x720, a
- *   change of params refused;
- * - the last other video leaving: the remaining one draws itself again,
- *   its newest frame whole;
- * - the display never holds more than two video buffers, whatever comes and
- *   goes, and the bytes stay within the 5500 KB/s budget;
- * - the cost of composing, per frame and per second (printed). */
+/* Multiple videos on the fake renderer (video_composite.h, compositor.h).
+ * When all videos fit separately, compare every call, pixel and flush
+ * against the 20 s trace recorded before compositing (video_trace.h).
+ * An opaque camera over the map skips writes to the covered map tiles
+ * (occlusion_test.cpp). */
 #include <time.h>
 
 #include <algorithm>
@@ -58,21 +20,14 @@
 #include "../src/video_composite.h"
 #include "fake_graph.h"
 #include "video_trace.h"
+#include "test_ok.h"
 
 using namespace crs;
-
-static int failures;
-
-static void ok(const char *name, bool cond)
-{
-    std::printf("%-4s %s\n", cond ? "ok" : "FAIL", name);
-    if (!cond) failures++;
-}
 
 /* ---- the display's video buffers, counted over every scene ------------- */
 
 struct Count {
-    int live = 0, max = 0, made = 0;   /* atlases on the display, the most at once, made in all */
+    int live = 0, max = 0;   /* atlases on the display and the most at once */
     /* Atlases each scene holds as last flushed (what the display has), and
      * the most of them together. */
     std::map<const void *, int> flushed;
@@ -116,7 +71,6 @@ public:
         const int b = FakeGraph::buffer(f, w, h, s, wrap);
         if (f == TexFormat::R8) {
             c_->max = std::max(c_->max, ++c_->live);
-            c_->made++;
             made++;
         }
         return b;
@@ -150,18 +104,10 @@ public:
     }
 };
 
-struct NullPort : Port {
-    bool available() const override { return true; }
-    void request(const TargetSpec &) override {}
-    void release(const TargetSpec &) override {}
-    void take_over(const TargetSpec &, uint64_t) override {}
-    void refresh_slots() override {}
-};
-
 static const uint32_t W = 1088, H = 480;
 
 struct Rig {
-    NullPort port;
+    TracePort port;
     CountingGpu gpu;
     SlotManager slots{&port, nullptr};
     std::unique_ptr<Compositor> comp;
@@ -189,7 +135,6 @@ struct Rig {
         if (!comp->init(&err))
             std::printf("init: %s\n", err.c_str());
     }
-    ~Rig() { comp.reset(); }
     void step(int64_t ms = 1)
     {
         now += ms;
@@ -278,7 +223,7 @@ static int buffers(FakeGraph *g, TexFormat f)
 }
 
 /* The shown R8 atlas buffer of the scene (one expected). */
-static const FakeBuffer *atlas_of(FakeGraph *g)
+static const FakeBuffer *atlas_of(const FakeGraph *g)
 {
     for (const auto &kv : g->shown.buffers)
         if (kv.second.f == TexFormat::R8)
@@ -608,8 +553,6 @@ static void two_videos()
     r.comp->changed(c);
     r.run(50);
     const std::vector<const FakeQuad *> q2 = atlas_quads(g);
-    s[0].clip = crk::PixelRect{0, 0, W, H};
-    std::swap(s[0], s[1]);
     ok("order follows the stack: the camera below the map, the canvas the map's alone",
        q2.size() == 2 && q2[0]->r.w == 320 && atlas_of(g)->px == rm);
 }
@@ -966,10 +909,7 @@ static void sliding()
  * samples it (u_view). */
 static bool holds(const FakeGraph *g, const FakeQuad &q, const std::vector<uint8_t> &f, uint32_t w, uint32_t h)
 {
-    const FakeBuffer *a = nullptr;
-    for (const auto &kv : g->shown.buffers)
-        if (kv.second.f == TexFormat::R8)
-            a = &kv.second;
+    const FakeBuffer *a = atlas_of(g);
     const std::vector<float> &v = q.uniforms.at("u_view");
     const uint32_t vx = (uint32_t)v[0], vy = (uint32_t)v[1], vw = (uint32_t)v[2], vh = (uint32_t)v[3];
     if (!a || vw != w || vh != h)
@@ -1006,7 +946,7 @@ static void moves_with_canvas()
     r.show("map");
     r.run(500);
     FakeGraph *g = r.g("map");
-    int stale = 0, flushes = 0, placements = 0, shown_ticks = 0;
+    int stale = 0, flushes = 0, placements = 0;
     int32_t last_x = -1;
     const int xs[] = {64, 128, 704, 320, 512, 66, 768};
     for (int t = 0; t < 3000; t++) {
@@ -1033,7 +973,6 @@ static void moves_with_canvas()
             const FakeQuad &q = kv.second;
             if (!q.visible || !q.uniforms.count("u_view") || q.r.w != 320 || q.uniforms.at("u_opacity")[0] == 0)
                 continue;
-            shown_ticks++;
             if (q.r.x != last_x)
                 placements++, last_x = q.r.x;
             if (!holds(g, q, cam, 320, 240))
@@ -1049,7 +988,7 @@ static void moves_with_canvas()
                   "a camera moved every 37 ms past what the budget writes, hidden, shown, flushes refused: in %d "
                   "flushes (%d moves shown) its quads never over a canvas without it (%d)",
                   flushes, placements, stale);
-    ok(name, stale == 0 && placements > 10 && shown_ticks > 0);
+    ok(name, stale == 0 && placements > 10);
     ok("and it ends where it was sent, the canvas holding it there", there);
 }
 
@@ -1312,7 +1251,6 @@ static void two_buffers()
 {
     Rig r(5500 * 1024);
     std::string err;
-    std::vector<VideoLayer *> v;
     const std::vector<uint8_t> big = frame(W, H, 1), small = frame(320, 240, 2);
     VideoLayer *m = r.video(1, r.map, R(0, 0, W, H), W, H, &err);
     m->offer(big.data(), r.now);

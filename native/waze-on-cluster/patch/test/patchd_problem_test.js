@@ -83,7 +83,7 @@ function needsPlan(name, why, failed) {
     record(name, { v: 1, enabled: true, needsPlan: true, target: name === 'carplay' ? CARPLAY : AAPD, args: [], error: why, failed: failed === true });
 }
 
-var ENV = Object.assign({}, process.env, {
+var ENV = require('./patchd_env.js')(dir, {
     PATH: BIN + ':' + process.env.PATH,
     WOC_PATCH_SOCK: SOCK,
     WOC_PATCH_GROUP: '',
@@ -100,19 +100,7 @@ var ENV = Object.assign({}, process.env, {
     WOC_PRELOAD_LIB: path.join(dir, 'libwocpatch.so'),
     WOC_PASSWD: path.join(dir, 'passwd'),
     WOC_PROC: path.join(dir, 'proc'),
-    WOC_STREAM_STATE: path.join(dir, 'no-stream.json'),
-    WOC_RESYNC_FILE: path.join(dir, 'resync.json'),
-    WOC_RECMGR_CONF: path.join(dir, 'no-recmgr'),
-    WOC_RECMGR_AT_BOOT: path.join(dir, 'no-recmgr-at-boot.json'),
-    WOC_PROC_STAT: path.join(dir, 'no-stat'),
     WOC_PROBLEM_POLL_MS: '300',
-    WOC_BOOT_ID: path.join(dir, 'no-boot-id'),
-    WOC_MOUNT: path.join(dir, 'no-mount'),
-    WOC_PROC_MOUNTS: path.join(dir, 'no-mounts'),
-    WOC_CAPTURE_SOCK: path.join(dir, 'no-capture.sock'),
-    WOC_DLT_RECEIVE: path.join(dir, 'no-dlt-receive'),
-    WOC_DLT_RETRY_MS: '600000',
-    WOC_REMOUNT_LOCK: path.join(dir, 'remount.lock'),
     WOC_PROC_NET_DEV: path.join(dir, 'no-net-dev'),
     WOC_PROC_NET_TCP: path.join(dir, 'no-tcp6'),
     WOC_BUSCTL: path.join(dir, 'no-busctl'),

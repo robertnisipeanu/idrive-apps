@@ -321,10 +321,8 @@ function libFind(im) {
     for (i = 1; i < 4; i++) {
         var fw = forwardsTo(im, fnAt(im, dp.slots[at[i]]), loadsOfPrefix(im, '[0x%p]->%s() ' + UNABLE(names[i])));
         if (fw.length !== 1 && (on('setter-forward') || !fw.length)) return fail(names[i] + ': ' + (fw.length ? 'forwards ' + fw.length + ' times' : 'forwards to nothing that refuses it'));
-        if (fw.length) {
-            var si = setterImpl(im, rl, fw[0], names[i]);
-            if (si.err) return fail(si.err);
-        }
+        var si = setterImpl(im, rl, fw[0], names[i]);
+        if (si.err) return fail(si.err);
     }
     /* Release: slot 1, the interface's NmeUnknown::Release */
     var rel = fnAt(im, dp.slots[1]), rb = rel ? im.buf : null;

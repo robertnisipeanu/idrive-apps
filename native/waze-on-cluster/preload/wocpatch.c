@@ -1534,8 +1534,8 @@ static char lay_uuid[KF_STR];   /* under kf_lock while the cluster's areas are d
 static int lay_map_started, lay_phone_page;
 
 /* One line on stderr: "wocpatch: <what>: " and the text. errno is kept. */
-static void vsay(const char *what, const char *fmt, va_list ap) {
-    char line[400];
+static void vsay(const char *what, size_t limit, const char *fmt, va_list ap) {
+    char line[limit];
     const int l = snprintf(line, sizeof line, "wocpatch: %s: ", what);
     const size_t cap = sizeof line - (size_t)l - 1;   /* one byte kept for the newline */
     int m = vsnprintf(line + l, cap, fmt, ap);
@@ -1549,7 +1549,7 @@ static void vsay(const char *what, const char *fmt, va_list ap) {
 static void __attribute__((format(printf, 1, 2))) kf_say(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
-    vsay("keyframe", fmt, ap);
+    vsay("keyframe", 400, fmt, ap);
     va_end(ap);
 }
 
@@ -2030,7 +2030,7 @@ static int lay_sir_offmain;
 static void __attribute__((format(printf, 1, 2))) lay_say(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
-    vsay("layouts", fmt, ap);
+    vsay("layouts", 400, fmt, ap);
     va_end(ap);
 }
 
@@ -2284,6 +2284,16 @@ static int lay_catalogue(const char *path, struct lay_entry **out, int *n, char 
     return 0;
 }
 
+static int append_layout_id(char **ids, const char *id) {
+    size_t len = strlen(*ids) + strlen(id) + 2;
+    char *joined = malloc(len);
+    if (!joined) return 0;
+    snprintf(joined, len, "%s,%s", *ids, id);
+    free(*ids);
+    *ids = joined;
+    return 1;
+}
+
 /* The areas wanted (malloc'd, *n of them; the built-ins first) and their
  * kind (1 built-ins, 2 the catalogue's), with the catalogue's gen. */
 static struct lay_area *lay_build(int *n, int *kind, char *gen, size_t gcap) {
@@ -2318,12 +2328,7 @@ static struct lay_area *lay_build(int *n, int *kind, char *gen, size_t gcap) {
             t[k++] = (struct lay_area){ e[i].w, e[i].h, e[i].sw, e[i].sh, e[i].sx, e[i].sy, id };
             continue;
         }
-        size_t l = strlen(t[j].ids) + strlen(e[i].id) + 2;
-        char *ids = malloc(l);
-        if (!ids) { oom = 1; break; }
-        snprintf(ids, l, "%s,%s", t[j].ids, e[i].id);
-        free(t[j].ids);
-        t[j].ids = ids;
+        if (!append_layout_id(&t[j].ids, e[i].id)) { oom = 1; break; }
     }
     free(e);
     if (oom) { lay_free(t, k); return NULL; }
@@ -3136,7 +3141,7 @@ static int said_aal_write;               /* atomic: any thread writes */
 static void __attribute__((format(printf, 1, 2))) aal_say(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
-    vsay("aa layouts", fmt, ap);
+    vsay("aa layouts", 400, fmt, ap);
     va_end(ap);
 }
 
@@ -3274,12 +3279,7 @@ static struct aal_area *aal_build(int *n, char *gen, size_t gcap) {
             t[k++] = a;
             continue;
         }
-        size_t l = strlen(t[j].ids) + strlen(e[i].id) + 2;
-        char *ids = malloc(l);
-        if (!ids) { oom = 1; break; }
-        snprintf(ids, l, "%s,%s", t[j].ids, e[i].id);
-        free(t[j].ids);
-        t[j].ids = ids;
+        if (!append_layout_id(&t[j].ids, e[i].id)) { oom = 1; break; }
     }
     free(e);
     if (oom) { aal_free(t, k); return NULL; }
@@ -4003,18 +4003,10 @@ static long mono_s(void) {
 }
 
 static void __attribute__((format(printf, 1, 2))) view_say(const char *fmt, ...) {
-    char line[300];
-    int n = snprintf(line, sizeof line, "wocpatch: cluster view: ");
     va_list ap;
     va_start(ap, fmt);
-    int m = vsnprintf(line + n, sizeof line - (size_t)n - 1, fmt, ap);
+    vsay("cluster view", 300, fmt, ap);
     va_end(ap);
-    if (m < 0) return;
-    n += m < (int)(sizeof line - (size_t)n - 1) ? m : (int)(sizeof line - (size_t)n - 2);
-    line[n++] = '\n';
-    int saved = errno;
-    (void)!write(2, line, (size_t)n);
-    errno = saved;
 }
 
 /* A close notification from the last report can arrive during the next
@@ -4247,7 +4239,6 @@ static void *view_info(void *a, void *b, void *c) {
         if (p0 && p1) {
             ((cfappend_fn)VA(VF_APPEND))(list, p0);
             ((cfappend_fn)VA(VF_APPEND))(list, p1);
-            err = 0;
             if (((cfcount_fn)VA(VF_COUNT))(list) == 2) {
                 if (panels_fail()) view_say("/info: the phone kept ending its sessions after displayPanels: they are left out from now on");
                 else {

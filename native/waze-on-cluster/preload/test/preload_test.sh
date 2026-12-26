@@ -159,6 +159,7 @@ session hooked guidance hooked" ] && ok "CarPlay: Open and every callback still 
     && echo "$out" | grep -q '^maneuver 8 type 12 road  dist 50 exit -$' && ok "CarPlay: six manoeuvres sent, each as the SDK passed it" || bad "manoeuvres: '$out'"
 echo "$out" | grep -q '^update state 1 dist 300 units 2 road Rua Atual list 3,4,5,6,7,8$' && ok "CarPlay: the update with the current list" || bad "update: '$out'"
 grep -q 'guidance hook cinemo to' "$W/err" && ok "CarPlay: stderr names the hook" || bad "stderr: $(cat "$W/err")"
+! grep -q 'keyframe' "$W/err" && ok "keyframe: silent in a program without CinemoCreateCarPlay" || bad "keyframe in guide: $(cat "$W/err")"
 out=$(grun "$W/pg" cinemo "$GUIDE" twice)
 [ "$(echo "$out" | grep '^open' | sed -n 2p)" = "open 59 update 2 maneuver 12 lane 2" ] && [ "$(echo "$out" | grep -c '^update ')" -eq 2 ] \
     && ok "CarPlay: a second session hooked as well, the vtable copies reused" || bad "second session: '$out'"
@@ -320,16 +321,14 @@ out=$(WOC_KEYFRAME_DIR=$KD LD_PRELOAD=$LIB "$KF" stream main 600 "100:req=keyfra
 out=$(kfrun "$W/pg" stream main 600 "100:req=keyframe 1")
 [ "$out" = "vtable stock forces 1 shows 1 uuid $UUID url $URL showuuid $UUID" ] && [ ! -s "$W/err" ] \
     && ok "keyframe: another program's plan: stock, silent" || bad "keyframe other plan: '$out' $(cat "$W/err")"
-out=$(grun "$W/pg" cinemo "$GUIDE")
-! grep -q 'keyframe' "$W/err" && ok "keyframe: silent in a program without CinemoCreateCarPlay" || bad "keyframe in guide: $(cat "$W/err")"
 
 # The cluster's map colours and view: carplay's hooks against the Cinemo
 # CarPlay stand-in (cinemo_cp.c), only with the plan's cp-view line for the
 # library build loaded.
 VIEW=$D/view CPLIB=$D/libcinemocp.so
 export WOC_TEST_CONF=$W/view.conf WOC_TEST_STATE=$W/view.state
-vplan() {   # vplan <file> [library build-id]: a plan for view with a cp-view line
-    { echo "wocplan 1"; echo "build-id $(readelf -n "$VIEW" | sed -n 's/.*Build ID: *\([0-9a-f]*\).*/\1/p')"
+vplan() {   # vplan <file> [library build-id] [executable]: a plan for view with a cp-view line
+    { echo "wocplan 1"; echo "build-id $(readelf -n "${3:-$VIEW}" | sed -n 's/.*Build ID: *\([0-9a-f]*\).*/\1/p')"
       echo "edit header 0 7f454c46 7f454c46"
       echo "cp-view $W/view.conf $W/view.state ${2:-$(readelf -n "$CPLIB" | sed -n 's/.*Build ID: *\([0-9a-f]*\).*/\1/p')} $("$VIEW" facts)"
       echo "end 1"; } > "$1"
@@ -396,10 +395,7 @@ night 0 -> 0" ] && grep -q '^hooks off libNmeCarPlay is not the build the plan w
 # request's (on with the glib stand-in, view-kf) makes the vtable copy, the
 # cluster view sets its slot in it.
 VIEWKF=$D/view-kf
-{ echo "wocplan 1"; echo "build-id $(readelf -n "$VIEWKF" | sed -n 's/.*Build ID: *\([0-9a-f]*\).*/\1/p')"
-  echo "edit header 0 7f454c46 7f454c46"
-  echo "cp-view $W/view.conf $W/view.state $(readelf -n "$CPLIB" | sed -n 's/.*Build ID: *\([0-9a-f]*\).*/\1/p') $("$VIEW" facts)"
-  echo "end 1"; } > "$W/pvk"
+vplan "$W/pvk" "" "$VIEWKF"
 mkdir -p "$KD"; : > "$W/result"; : > "$W/view.state"
 out=$(WOC_PATCH_PLAN=$W/pvk WOC_PATCH_RESULT=$W/result WOC_KEYFRAME_DIR=$KD LD_PRELOAD=$LIB "$VIEWKF" slots auto wait info night0 state2 wait commands 2> "$W/err")
 [ "$(echo "$out" | sed -n 1p)" = "slots 7 ours 9 ours 11 ours" ] && echo "$out" | grep -q "^command setNightMode nightMode false uuid $CL\$" \

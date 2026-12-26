@@ -243,13 +243,12 @@ void Dcsm27Port::on_size(uint64_t content, const ContentArea &a, int64_t now_ms)
             log_warn("dcsm: content %llu: the cluster's canvas is %ux%u, target %s's scene %ux%u", u(content),
                       a.render_w, a.render_h, c.spec.name.c_str(), c.spec.width, c.spec.height);
     }
-    auto same = [](const Rect &x, const Rect &y) { return x.x == y.x && x.y == y.y && x.w == y.w && x.h == y.h; };
-    if (a.has_rect && (!was.has_rect || !same(a.rect, was.rect))) {
+    if (a.has_rect && (!was.has_rect || a.rect != was.rect)) {
         was.has_rect = true;
         was.rect = a.rect;
         changed = true;
     }
-    if (a.has_safe && (!was.has_safe || !same(a.safe, was.safe))) {
+    if (a.has_safe && (!was.has_safe || a.safe != was.safe)) {
         was.has_safe = true;
         was.safe = a.safe;
         changed = true;

@@ -40,6 +40,8 @@
 #include "../src/curves.h"
 #include "fake_port.h"
 #include "log.h"
+#include "test_dir.h"
+#include "test_ok.h"
 #ifdef CRS_RAMSES27
 #include "../src/graph_ramses27.h"
 #include "ramses-client-api/RamsesClient.h"
@@ -52,14 +54,6 @@
 #endif
 
 using namespace crs;
-
-static int failures;
-
-static void ok(const char *name, bool cond)
-{
-    std::printf("%-4s %s\n", cond ? "ok" : "FAIL", name);
-    if (!cond) failures++;
-}
 
 static const char *const kBars = R"(#version 100
 precision mediump float;
@@ -372,9 +366,8 @@ static MeshData cube_mesh()
             for (int c = 0; c < 3; c++) {
                 d.position.push_back(N[c] + sa * a[c] + sb * b[c]);
                 d.normal.push_back(N[c]);
-                d.texcoord.push_back(c == 2 ? 0.0f : (c ? sb : sa) * 0.5f + 0.5f);
             }
-            d.texcoord.pop_back();
+            d.texcoord.insert(d.texcoord.end(), {sa * 0.5f + 0.5f, sb * 0.5f + 0.5f});
             d.color.insert(d.color.end(), {1.0f, 0.5f, 0.0f, 1.0f});
         }
         for (uint16_t k : {0, 1, 2, 2, 1, 3})
@@ -742,7 +735,6 @@ static void backend(Gpu &gpu)
             within = within && b >= one && b < 2 * one;
             moves++;
         }
-        g->key_allowance(UINT64_MAX);
         ok("animations: past the threshold within the allowance, the dials moved to a new system a dial a flush, starts kept",
            made && within && moves >= (int)dials.size() - 1 && read_kept &&
                g->read_animation(played[5], &kept_after) && kept_after == kept_before);
@@ -1409,8 +1401,8 @@ int main()
     ok("text: the data buffers' element types as declared: each attribute takes its own",
        data_types(client));
     /* Saved before any target has the panel's scene id. */
-    const std::string dir = "/tmp/crs-ramses-check-" + std::to_string(getpid());
-    mkdir(dir.c_str(), 0755);
+    TestDir fixture;
+    const std::string dir = fixture.path();
     const std::string gauge = dir + "/gauge.ramses", gauge_res = dir + "/gauge.ramres";
     const std::string other = dir + "/other.ramses", other_res = dir + "/other.ramres";
     const std::string gauge2 = dir + "/gauge2.ramses", gauge2_res = dir + "/gauge2.ramres";
@@ -1800,7 +1792,6 @@ int main()
        comp.state(sc, &reason) == LayerState::Shown && comp.state(hosted, &reason) == LayerState::Shown &&
            comp.state(edge, &reason) == LayerState::Shown && lp0 && lp0->getRenderOrder() == 2 &&
            gauge_edited(client, 30));
-#ifndef CRS_RAMSES27
     /* A value over the file: made in its scene, the effect's u_level
      * linked to it. */
     const float over_level = 0.5f;
@@ -1812,7 +1803,6 @@ int main()
        over_linked && comp.linked(8, edge, 0, "u_level") && comp.state(edge, &reason) == LayerState::Shown);
     if (!over_linked)
         std::printf("     %s\n", err.c_str());
-#endif
     comp.remove_owner(8);
     run(500);
     ok("the layers gone, the file stays", comp.state(sc, &reason) == LayerState::Shown && client.findObjectByName("gauge"));
@@ -1832,8 +1822,6 @@ int main()
            !client.findObjectByName("gauge"));
     comp.remove_owner(6);
     run(500);
-    const int removed = std::system(("rm -rf " + dir).c_str());
-    (void)removed;
 #endif
     ok("nothing logged as an error", cld::log_errors == 0);
     framework.disconnect();

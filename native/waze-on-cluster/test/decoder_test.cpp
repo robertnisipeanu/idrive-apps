@@ -628,16 +628,7 @@ int main()
     });
     /* Layouts (decoder_msdk.h "A layout") of a 1920x720 stream. */
     auto layout = [](uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t ow, uint32_t oh) {
-        LayoutCrop l;
-        l.crop.seq_w = 1920;
-        l.crop.seq_h = 720;
-        l.crop.x = x;
-        l.crop.y = y;
-        l.crop.w = w;
-        l.crop.h = h;
-        l.out_w = ow;
-        l.out_h = oh;
-        return l;
+        return LayoutCrop{woc::SourceCrop{1920, 720, x, y, w, h}, ow, oh, {}};
     };
     const LayoutCrop map = layout(0, 0, 1088, 480, 1088, 480), panel = layout(0, 0, 1920, 720, 1920, 720);
     {

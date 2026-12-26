@@ -11,15 +11,9 @@
 #include <string>
 
 #include "../src/stream_health.h"
+#include "check.h"
 
 using namespace woc;
-
-static int failures;
-static void ok(const char *name, bool cond)
-{
-    std::printf("%-4s %s\n", cond ? "ok" : "FAIL", name);
-    if (!cond) failures++;
-}
 
 /* 2026-11-01 12:39:50 UTC */
 static const int64_t kWall = 1793536790000LL;

@@ -32,6 +32,7 @@
 #include "cluster_render/client.h"
 #include "fake_graph.h"
 #include "fake_port.h"
+#include "test_ok.h"
 
 /* ---- every live byte allocated with new ------------------------------------ */
 
@@ -87,15 +88,6 @@ void operator delete[](void *p, const std::nothrow_t &) noexcept { uncounted(p);
 
 using namespace crs;
 
-static int failures;
-
-static void ok(const char *name, bool cond)
-{
-    std::printf("%-4s %s\n", cond ? "ok" : "FAIL", name);
-    if (!cond)
-        failures++;
-}
-
 /* What a day of idling may add after the warm-up: a few strings whose
  * capacity settles late. The day's growth this guards against was megabytes. */
 static const long long kSlack = 4096;
@@ -116,7 +108,10 @@ struct Rig {
 
     Rig()
     {
-        mkdir_p();
+        if (mkdir(dir.c_str(), 0700) != 0) {
+            std::perror("mkdir");
+            std::exit(1);
+        }
         TargetSpec m, p, h;
         m.name = "map"; m.slot = 0x100; m.scene_id = 0x010004f0; m.width = 1088; m.height = 480;
         m.take_over_stock = true;
@@ -126,7 +121,6 @@ struct Rig {
         sc.socket_path = path;
         sc.status_path = dir + "/status.txt";
         sc.backend = "fake";
-        port.watchdog();
         svc.reset(new Service(&gpu, &port, sc));
         port.m = &svc->slots();
         std::string err;
@@ -148,7 +142,6 @@ struct Rig {
         unlink((dir + "/stages.txt").c_str());
         rmdir(dir.c_str());
     }
-    void mkdir_p() { ::mkdir(dir.c_str(), 0700); }
 
     /* RAMSES's console as the reader thread feeds it, and the main loop's
      * take(): its statistics every 2 s, and every 20 minutes the DLT

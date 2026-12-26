@@ -36,20 +36,6 @@ inline __m128i pack_u32_to_u16(__m128i v)
     return _mm_xor_si128(_mm_packs_epi32(_mm_sub_epi32(v, bias32), _mm_setzero_si128()), bias16);
 #endif
 }
-
-struct Round16 {
-    __m128i half, keep, top;
-    explicit Round16(unsigned bits)
-        : half(_mm_set1_epi8((char)(1u << (bits - 1)))), keep(_mm_set1_epi8((char)~((1u << bits) - 1u))),
-          top(_mm_set1_epi8((char)(256 - (1u << (bits - 1)))))
-    {
-    }
-    __m128i operator()(__m128i v) const
-    {
-        const __m128i over = _mm_cmpeq_epi8(_mm_max_epu8(v, top), v);
-        return _mm_or_si128(_mm_and_si128(_mm_add_epi8(v, half), keep), over);
-    }
-};
 #endif
 }  // namespace
 
@@ -373,7 +359,7 @@ bool AtlasScaler::key_background(uint8_t *d, const uint8_t *rlut)
     const __m128i v128_16 = _mm_set1_epi16(128);
     const __m128i v255_16 = _mm_set1_epi16(255);
     const __m128i c00ff = _mm_set1_epi16(0x00ff);
-    const Round16 round16(bits_ ? bits_ : 1);
+    const crk::Round16 round16(bits_ ? bits_ : 1);
 #endif
     for (uint32_t y = 0; y < dh_; y += 2) {
         uint8_t *p0 = d + (size_t)y * dw_;

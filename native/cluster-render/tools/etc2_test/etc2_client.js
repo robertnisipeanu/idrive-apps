@@ -41,6 +41,11 @@ for (let i = 0; i < args.length; i++) {
 function ts() { return new Date().toISOString().substr(11, 12); }
 function log(s) { console.log(ts() + ' ' + s); }
 
+const fsWhole = 'precision mediump float;\n' +
+    'uniform sampler2D u_img;\n' +
+    'varying vec2 v_uv;\n' +
+    'void main() { gl_FragColor = texture2D(u_img, v_uv); }\n';
+
 const cr = new ClusterRender('etc2_test', sock);
 const names = {};
 if (atlas) atlasLayer(); else frameLayers();
@@ -54,10 +59,6 @@ function atlasLayer() {
         console.error('atlas.etc2 is not ' + AW + 'x' + AH);
         process.exit(2);
     }
-    const fsWhole = 'precision mediump float;\n' +
-        'uniform sampler2D u_img;\n' +
-        'varying vec2 v_uv;\n' +
-        'void main() { gl_FragColor = texture2D(u_img, v_uv); }\n';
     /* A 560x280 window at 1:1, its corner drifting over the whole. */
     const fsPan = '#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n' +
         'uniform sampler2D u_img;\n' +
@@ -92,27 +93,20 @@ function frameLayers() {
         process.exit(2);
     }
 
-    /* One texture read: well inside the KOMBI's shader limits. */
-    const FS = 'precision mediump float;\n' +
-        'uniform sampler2D u_img;\n' +
-        'varying vec2 v_uv;\n' +
-        'void main() { gl_FragColor = texture2D(u_img, v_uv); }\n';
-
     /* The HUD's visible window: x 120..680, y 100..380 of 800x480. */
     const GAP = 16;
     const X0 = 120 + Math.floor((560 - (2 * W + GAP)) / 2), Y0 = 100;
 
-    let left = 0;
     if (!etc2Only) {
         const a = cr.asset({ target: 'hud', format: 'rgba8', w: W, h: H, sampling: 'nearest' });
-        left = cr.effect({ target: 'hud', x: X0, y: Y0, w: W, h: H, fs: FS });
+        const left = cr.effect({ target: 'hud', x: X0, y: Y0, w: W, h: H, fs: fsWhole });
         cr.bind(left, 'u_img', a);
         names[a] = 'asset rgba8';
         names[left] = 'left (rgba8)';
         cr.pixels(a, null, rgba);
     }
     const b = cr.asset({ target: 'hud', format: 'etc2rgba', w: W, h: H, sampling: 'nearest' });
-    const right = cr.effect({ target: 'hud', x: X0 + W + GAP, y: Y0, w: W, h: H, fs: FS });
+    const right = cr.effect({ target: 'hud', x: X0 + W + GAP, y: Y0, w: W, h: H, fs: fsWhole });
     cr.bind(right, 'u_img', b);
     names[b] = 'asset etc2rgba';
     names[right] = 'right (etc2rgba)';

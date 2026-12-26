@@ -20,16 +20,9 @@
 #include <vector>
 
 #include "../src/governor.h"
+#include "test_ok.h"
 
 using namespace crs;
-
-static int failures;
-
-static void ok(const char *name, bool cond)
-{
-    std::printf("%-4s %s\n", cond ? "ok" : "FAIL", name);
-    if (!cond) failures++;
-}
 
 static const uint64_t KB = 1024;
 

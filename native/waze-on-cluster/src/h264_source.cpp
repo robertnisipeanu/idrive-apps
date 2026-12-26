@@ -23,7 +23,6 @@ H264Source::~H264Source() { stop(); }
 
 bool H264Source::start(const std::string &path, const std::string &group, const Sink &sink, std::string *err)
 {
-    path_ = path;
     sink_ = sink;
     bytes_ = 0;
 
@@ -111,10 +110,8 @@ void H264Source::loop()
                 sink_(buf.data(), (size_t)r);
                 if ((size_t)r < buf.size())
                     break;   /* drained for now */
-            } else if (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-                break;
             } else {
-                break;   /* 0: all writers gone this instant; wait for the next */
+                break;
             }
         }
     }

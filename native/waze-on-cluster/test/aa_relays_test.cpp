@@ -7,13 +7,7 @@
 #include <string>
 
 #include "../src/aa_relays.h"
-
-static int failures;
-static void ok(const char *name, bool cond)
-{
-    std::printf("%-4s %s\n", cond ? "ok" : "FAIL", name);
-    if (!cond) failures++;
-}
+#include "check.h"
 
 static std::string hex(const std::vector<uint8_t> &b)
 {

@@ -179,47 +179,29 @@ $(KO)/%.o: %.cpp
 $(H)/stage_times_test: $(O)/test/stage_times_test.o $(O)/src/stage_times.o
 	$(CXX) $(CXXFLAGS) -o $@ $^
 
+$(addprefix $(H)/,$(addsuffix _test,log slots ramses_console governor ceiling widget_memory compositor \
+		video_composite tile_video occlusion dcsm2_port dcsm27_port loss_guard scene settings)):
+	$(CXX) $(CXXFLAGS) -o $@ $^ -lpthread
+
 $(H)/log_test: $(O)/test/log_test.o $(O)/src/log.o
-	$(CXX) $(CXXFLAGS) -o $@ $^ -lpthread
-
 $(H)/slots_test: $(O)/test/slots_test.o $(O)/src/slots.o $(O)/src/governor.o $(O)/src/log.o
-	$(CXX) $(CXXFLAGS) -o $@ $^ -lpthread
-
 $(H)/ramses_console_test: $(O)/test/ramses_console_test.o $(O)/src/ramses_console.o $(O)/src/log.o
-	$(CXX) $(CXXFLAGS) -o $@ $^ -lpthread
 
 $(H)/ramses_dlt_test: $(O)/test/ramses_dlt_test.o $(O)/src/ramses_dlt.o $(O)/src/log.o
 	$(CXX) $(CXXFLAGS) -o $@ $^ -lpthread -ldl
 
 $(H)/governor_test: $(O)/test/governor_test.o $(O)/src/governor.o $(O)/src/log.o
-	$(CXX) $(CXXFLAGS) -o $@ $^ -lpthread
-
 $(H)/ceiling_test: $(O)/test/ceiling_test.o $(O)/src/ceiling_memory.o $(O)/src/link_trace.o $(O)/src/link_probe.o $(O)/src/governor.o \
 		$(O)/src/log.o
-	$(CXX) $(CXXFLAGS) -o $@ $^ -lpthread
-
 $(H)/widget_memory_test: $(O)/test/widget_memory_test.o $(O)/src/widget_memory.o $(O)/src/log.o
-	$(CXX) $(CXXFLAGS) -o $@ $^ -lpthread
-
 $(H)/compositor_test: $(O)/test/compositor_test.o $(CORE_OBJ)
-	$(CXX) $(CXXFLAGS) -o $@ $^ -lpthread
-
 $(H)/video_composite_test: $(O)/test/video_composite_test.o $(CORE_OBJ)
-	$(CXX) $(CXXFLAGS) -o $@ $^ -lpthread
-
 $(H)/tile_video_test: $(O)/test/tile_video_test.o $(CORE_OBJ)
-	$(CXX) $(CXXFLAGS) -o $@ $^ -lpthread
-
 $(H)/occlusion_test: $(O)/test/occlusion_test.o $(CORE_OBJ)
-	$(CXX) $(CXXFLAGS) -o $@ $^ -lpthread
-
 $(H)/dcsm2_port_test: $(O)/test/dcsm2_port_test.o $(O)/src/dcsm2_port.o $(O)/src/slots.o $(O)/src/governor.o \
 		$(O)/src/log.o
-	$(CXX) $(CXXFLAGS) -o $@ $^ -lpthread
-
 $(H)/dcsm27_port_test: $(O)/test/dcsm27_port_test.o $(O)/src/dcsm27_port.o $(O)/src/widget_memory.o \
 		$(O)/src/slots.o $(O)/src/governor.o $(O)/src/log.o
-	$(CXX) $(CXXFLAGS) -o $@ $^ -lpthread
 
 $(H)/generation_test: $(O)/test/generation_test.o $(O)/src/generation.o
 	$(CXX) $(CXXFLAGS) -o $@ $^
@@ -238,16 +220,12 @@ $(H)/holds_test: $(O)/test/holds_test.o $(O)/src/holds.o
 	$(CXX) $(CXXFLAGS) -o $@ $^
 
 $(H)/loss_guard_test: $(O)/test/loss_guard_test.o $(O)/src/loss_guard.o $(O)/src/log.o
-	$(CXX) $(CXXFLAGS) -o $@ $^ -lpthread
 
 $(H)/recv_buffer_test: $(O)/test/recv_buffer_test.o $(O)/src/recv_buffer.o $(O)/client/protocol.o
 	$(CXX) $(CXXFLAGS) -o $@ $^
 
 $(H)/scene_test: $(O)/test/scene_test.o $(CORE_OBJ)
-	$(CXX) $(CXXFLAGS) -o $@ $^ -lpthread
-
 $(H)/settings_test: $(O)/test/settings_test.o $(O)/src/settings.o $(O)/src/config.o $(O)/src/holds.o $(O)/src/log.o
-	$(CXX) $(CXXFLAGS) -o $@ $^ -lpthread
 
 # The text layers' glyph runs drawn on the host, EGL loaded at run time
 # (skipped without it).
@@ -409,7 +387,8 @@ test-ramses:
 		> $(T)/ramses_check.log 2>&1; rc=$$?; grep -v "Info " $(T)/ramses_check.log; \
 		if grep -q "\[ Error \]" $(T)/ramses_check.log; then echo "FAIL libramses logged errors"; exit 1; fi; exit $$rc'
 
-$(T)/ramses_check: test/ramses_check.cpp test/fake_port.h src/graph_ramses19.cpp $(CORE_SRC) $(KIT_SRC) $(CORE_H) \
+$(T)/ramses_check: test/ramses_check.cpp test/test_ok.h test/test_dir.h test/fake_port.h \
+		src/graph_ramses19.cpp $(CORE_SRC) $(KIT_SRC) $(CORE_H) \
 		$(wildcard abi/include/ramses19/*.h) \
 		$(T)/stub/$(RAMSES_SONAME)
 	g++ $(CXXFLAGS) $(CPPFLAGS) -Wl,--dynamic-linker=/lib/ld-linux-x86-64.so.2 -pthread -o $@ test/ramses_check.cpp \
@@ -447,7 +426,8 @@ test-ramses27:
 		> $(T)/ramses_check27.log 2>&1; rc=$$?; grep -v "Info " $(T)/ramses_check27.log; \
 		if grep -q "\[ Error \]" $(T)/ramses_check27.log; then echo "FAIL libramses logged errors"; exit 1; fi; exit $$rc'
 
-$(T)/ramses_check27: test/ramses_check.cpp test/fake_port.h src/graph_ramses27.cpp $(CORE_SRC) $(KIT_SRC) $(CORE_H) \
+$(T)/ramses_check27: test/ramses_check.cpp test/test_ok.h test/test_dir.h test/fake_port.h \
+		src/graph_ramses27.cpp $(CORE_SRC) $(KIT_SRC) $(CORE_H) \
 		$(wildcard abi/include/ramses27/ramses-client-api/*.h) \
 		$(T)/stub/$(RAMSES27_SONAME)
 	g++ $(CXXFLAGS) $(CPPFLAGS27) -DCRS_RAMSES27 -Wl,--dynamic-linker=/lib/ld-linux-x86-64.so.2 -pthread -o $@ \

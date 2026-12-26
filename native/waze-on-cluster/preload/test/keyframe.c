@@ -32,10 +32,9 @@
 
 int CinemoCreateCarPlay(void **out);
 void test_kf(int *f, int *s, const char **fuuid, const char **url, const char **suuid);
-unsigned g_timeout_add(unsigned ms, int (*func)(void *), void *data);
-void test_loop_run(long ms);
+#define STEP_SIZE 128
+#include "steps.h"
 
-struct step { char text[128]; };
 static const char *dir;
 
 static int run_step(void *data) {
@@ -69,13 +68,7 @@ int main(int argc, char **argv) {
         ((int (*)(void *, const char *))vt[7])(obj, UUID);
     }
     run_ms = atol(argv[3]);
-    for (int i = 4; i < argc; i++) {
-        struct step *s = calloc(1, sizeof *s);
-        char *colon = strchr(argv[i], ':');
-        if (!s || !colon) return 2;
-        snprintf(s->text, sizeof s->text, "%s", colon + 1);
-        g_timeout_add((unsigned)atol(argv[i]), run_step, s);
-    }
+    if (!schedule_steps(argc, argv, 4, run_step)) return 2;
     if (strcmp(argv[2], "thread") == 0) {
         pthread_t t;
         if (pthread_create(&t, NULL, loop, NULL) != 0) return 1;

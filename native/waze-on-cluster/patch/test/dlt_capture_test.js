@@ -113,14 +113,14 @@ async function closeTCP() {
                 assert.strictEqual(req.slice(0,26).toString('hex'), '3500001f4d47485300000000160141505000434f4e0011000000');
                 assert.strictEqual(req.slice(27).toString(), 'remo');
                 reqs.push('level ' + req[26]); levels.push(req[26]);
-                if (behavior === 'hang' || (behavior === 'restore-hang' && req[26] !== 4)) return;
+                if (behavior === 'hang') return;
                 var refuse = behavior === 'reject' || (behavior === 'restore-level-reject' && req[26] !== 4);
                 if (!refuse) level = req[26];
                 reply = '3500001b4d47485300000000260141505000434f4e00110000000' + (refuse ? '1' : '0');
             } else {
                 assert.strictEqual(req.slice(0,26).toString('hex'), '3500001b4d47485300000000160141505000434f4e00130f0000');
                 var mode = req[26]; modes.push(mode); reqs.push('mode ' + mode);
-                if (behavior === 'hang' || (behavior === 'restore-hang' && mode !== 1)) return;
+                if (behavior === 'hang') return;
                 if (behavior !== 'reject') {
                     if (mode === 1) await openTCP(); else { await closeTCP(); trace(mode); }
                 }
@@ -248,7 +248,6 @@ async function closeTCP() {
     cleanup = spawn(['restore']); assert.strictEqual((await cleanup.result).code, 0);
     assert.strictEqual(state().owned, false); assert.strictEqual(level, 0); assert.strictEqual(modes[modes.length-1], 0);
     console.log('ok ExecStopPost restores the default log level after SIGKILL');
-    daemon.kill('SIGTERM'); await daemon.result;
     await new Promise(function(r) { ctrl.close(r); }); await closeTCP();
     console.log('DLT capture lifecycle passed');
 })().catch(function(err) { console.error(err.stack); process.exitCode=1; }).then(function() {

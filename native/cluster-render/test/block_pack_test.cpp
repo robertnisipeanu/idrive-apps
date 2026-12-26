@@ -14,15 +14,9 @@
 
 #include "../kit/block_pack.h"
 #include "../kit/yuv_atlas.h"
+#include "test_ok.h"
 
 using namespace crk;
-
-static int failures;
-static void ok(const char *name, bool cond)
-{
-    std::printf("%-4s %s\n", cond ? "ok" : "FAIL", name);
-    if (!cond) failures++;
-}
 
 static const uint32_t W = 1088, H = 480;
 

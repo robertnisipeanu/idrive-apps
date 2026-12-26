@@ -62,8 +62,6 @@ static Bytes rtp(uint16_t seq, uint32_t ts, bool marker, const Bytes &payload, c
     return p;
 }
 
-static Bytes raw_nal(const Bytes &nal) { return nal; }
-
 static bool push(RtpH264 &r, Out &o, const Bytes &p) { return r.push(p.data(), p.size(), o.sink()); }
 
 static const Bytes kSps = {0x67, 0x64, 0x00, 0x2a, 0xac};
@@ -81,7 +79,7 @@ static void single_nal_units()
     CHECK(push(r, o, rtp(3, 1000, false, kIdr)));
     CHECK(push(r, o, rtp(4, 2500, false, kP)));
     /* The timestamp change ends the IDR access unit; marked SPS/PPS do not. */
-    std::vector<Bytes> want = {raw_nal(kSps), raw_nal(kPps), raw_nal(kIdr), kAuEnd, raw_nal(kP)};
+    std::vector<Bytes> want = {kSps, kPps, kIdr, kAuEnd, kP};
     CHECK(o.ev == want);
     CHECK(r.stats().packets == 4 && r.stats().nals == 4 && r.stats().aus == 1);
     CHECK(r.stats().aus_marker == 0 && !r.ended_by_marker());
@@ -102,11 +100,11 @@ static void bytes_and_largest_au()
     CHECK(r.stats().largest_au == 0);   /* the access unit is still open */
     push(r, o, p4);                     /* ends the IDR's, then the P slice's */
     CHECK(r.stats().bytes == p1.size() + p2.size() + p3.size() + p4.size());
-    const uint64_t idr_au = raw_nal(kSps).size() + raw_nal(kPps).size() + raw_nal(kIdr).size();
+    const uint64_t idr_au = kSps.size() + kPps.size() + kIdr.size();
     CHECK(r.take_largest_au() == idr_au);
     CHECK(r.take_largest_au() == 0);
     push(r, o, p5);
-    CHECK(r.take_largest_au() == raw_nal(kP).size());
+    CHECK(r.take_largest_au() == kP.size());
     CHECK(!push(r, o, Bytes(5, 0x80)) && r.stats().bytes == p1.size() + p2.size() + p3.size() + p4.size() + p5.size());
 }
 
@@ -115,11 +113,11 @@ static void marker_ends_au_on_slice()
     RtpH264 r;
     Out o;
     push(r, o, rtp(1, 1000, true, kP));
-    std::vector<Bytes> want = {raw_nal(kP), kAuEnd};
+    std::vector<Bytes> want = {kP, kAuEnd};
     CHECK(o.ev == want);
     CHECK(r.stats().aus == 1 && r.stats().aus_marker == 1 && r.ended_by_marker());
     push(r, o, rtp(2, 2500, false, kP));   /* the new timestamp adds no second end */
-    want.push_back(raw_nal(kP));
+    want.push_back(kP);
     CHECK(o.ev == want);
     CHECK(r.stats().aus == 1 && r.stats().aus_marker == 1);
     push(r, o, rtp(3, 4000, false, kP));   /* the timestamp ends the unmarked one */
@@ -136,14 +134,14 @@ static void fu_a_three_parts()
     push(r, o, rtp(11, 1000, false, {0x7c, 0x05, 0xb1, 0xb2}));
     CHECK(o.ev.empty());                    /* nothing until the end fragment */
     push(r, o, rtp(12, 1000, false, {0x7c, 0x45, 0xc1}));
-    std::vector<Bytes> want = {raw_nal({0x65, 0xa1, 0xa2, 0xb1, 0xb2, 0xc1})};
+    std::vector<Bytes> want = {Bytes({0x65, 0xa1, 0xa2, 0xb1, 0xb2, 0xc1})};
     CHECK(o.ev == want);
 
     /* The reconstructed header takes F|NRI from the indicator: NRI 2, type 1. */
     push(r, o, rtp(13, 2500, false, {0x5c, 0x81, 0xd1}));
     push(r, o, rtp(14, 2500, false, {0x5c, 0x41, 0xd2}));
     want.push_back(kAuEnd);
-    want.push_back(raw_nal({0x41, 0xd1, 0xd2}));
+    want.push_back(Bytes({0x41, 0xd1, 0xd2}));
     CHECK(o.ev == want);
     CHECK(r.stats().nals == 2 && r.stats().dropped == 0);
 }
@@ -158,7 +156,7 @@ static void stap_a_pair()
     stap.push_back((uint8_t)kPps.size());
     stap.insert(stap.end(), kPps.begin(), kPps.end());
     CHECK(push(r, o, rtp(1, 1000, false, stap)));
-    std::vector<Bytes> want = {raw_nal(kSps), raw_nal(kPps)};
+    std::vector<Bytes> want = {kSps, kPps};
     CHECK(o.ev == want);
 
     /* An entry running past the payload is malformed: the entries before it
@@ -166,7 +164,7 @@ static void stap_a_pair()
     Out o2;
     RtpH264 r2;
     CHECK(!push(r2, o2, rtp(1, 1000, false, {0x78, 0x00, 0x02, 0x41, 0x9a, 0x00, 0x09, 0x41})));
-    CHECK(o2.ev.size() == 1 && o2.ev[0] == raw_nal({0x41, 0x9a}));
+    CHECK(o2.ev.size() == 1 && o2.ev[0] == Bytes({0x41, 0x9a}));
     CHECK(r2.stats().bad == 1);
 }
 
@@ -182,7 +180,7 @@ static void gap_mid_fu_decodes_through()
     push(r, o, rtp(13, 1000, false, {0x7c, 0x41, 0xa3}));
     CHECK(o.ev.empty());                    /* the torn FU-A is never delivered */
     push(r, o, rtp(14, 2500, false, kP));   /* the next picture is, with no keyframe */
-    std::vector<Bytes> want = {raw_nal(kP)};
+    std::vector<Bytes> want = {kP};
     CHECK(o.ev == want);
     /* The partial FU-A and its orphaned end fragment. */
     CHECK(r.stats().gaps == 1 && r.stats().lost == 1 && r.stats().dropped == 2);
@@ -201,7 +199,7 @@ static void lost_single_nal()
     push(r, o, rtp(1, 1000, false, s1));
     push(r, o, rtp(3, 1000, false, s3));
     push(r, o, rtp(4, 2500, false, kP));
-    std::vector<Bytes> want = {raw_nal(s1), raw_nal(s3), kAuEnd, raw_nal(kP)};
+    std::vector<Bytes> want = {s1, s3, kAuEnd, kP};
     CHECK(o.ev == want);
     CHECK(r.stats().gaps == 1 && r.stats().lost == 1 && r.stats().dropped == 0);
     CHECK(reported_at == 1);   /* before the slice that follows the gap */
@@ -218,7 +216,7 @@ static void gap_at_au_boundary()
     push(r, o, rtp(3, 2500, false, tail));                 /* seq 2 lost */
     push(r, o, rtp(5, 4000, false, {0x5c, 0x41, 0xa2}));   /* seq 4, the FU-A start, lost */
     push(r, o, rtp(6, 5500, false, kP));
-    std::vector<Bytes> want = {raw_nal(kP), kAuEnd, raw_nal(tail), kAuEnd, raw_nal(kP)};
+    std::vector<Bytes> want = {kP, kAuEnd, tail, kAuEnd, kP};
     CHECK(o.ev == want);
     CHECK(r.stats().gaps == 2 && r.stats().lost == 2 && r.stats().dropped == 1 && r.stats().aus == 2);
 }
@@ -229,7 +227,7 @@ static void timestamp_change_drops_open_fu()
     Out o;
     push(r, o, rtp(1, 1000, false, {0x7c, 0x85, 0xa1}));
     push(r, o, rtp(2, 2500, false, kP));    /* no end fragment, new picture */
-    std::vector<Bytes> want = {raw_nal(kP)};
+    std::vector<Bytes> want = {kP};
     CHECK(o.ev == want);
     CHECK(r.stats().dropped == 1);
 }
@@ -243,7 +241,7 @@ static void join_mid_fu()
     push(r, o, rtp(100, 1000, false, {0x5c, 0x01, 0xa1}));
     push(r, o, rtp(101, 1000, false, {0x5c, 0x41, 0xa2}));
     push(r, o, rtp(102, 2500, false, kP));
-    std::vector<Bytes> want = {raw_nal(kP)};
+    std::vector<Bytes> want = {kP};
     CHECK(o.ev == want);
     CHECK(r.stats().dropped == 2 && r.stats().gaps == 0);
 }
@@ -263,7 +261,7 @@ static void duplicate_packet_and_fu_cap()
     CHECK(push(r, o, rtp(12, 2500, false, {0x7c, 0x05, 0xb1})));
     CHECK(push(r, o, rtp(12, 2500, false, {0x7c, 0x05, 0xb1})));   /* duplicate FU-A mid */
     CHECK(push(r, o, rtp(13, 2500, false, {0x7c, 0x45, 0xc1})));
-    std::vector<Bytes> want = {raw_nal(kP), kAuEnd, raw_nal({0x65, 0xa1, 0xb1, 0xc1})};
+    std::vector<Bytes> want = {kP, kAuEnd, Bytes({0x65, 0xa1, 0xb1, 0xc1})};
     CHECK(o.ev == want);
     CHECK(gap_calls == 0 && r.stats().gaps == 0 && r.stats().lost == 0 && r.stats().dropped == 3);
 
@@ -296,7 +294,7 @@ static void header_fields()
     opt.ext_words = 1;
     opt.pad = 3;
     CHECK(push(r, o, rtp(1, 1000, false, kP, opt)));
-    std::vector<Bytes> want = {raw_nal(kP)};
+    std::vector<Bytes> want = {kP};
     CHECK(o.ev == want);
 
     Opt v1;
@@ -341,13 +339,8 @@ static bool read_fixture(const char *path, std::vector<Bytes> *pkts)
     return ok;
 }
 
-static void golden_stream15(const char *path)
+static void golden_stream15(const std::vector<Bytes> &pkts)
 {
-    std::vector<Bytes> pkts;
-    CHECK(read_fixture(path, &pkts));
-    CHECK(pkts.size() == 10);
-    if (pkts.size() != 10) return;
-
     RtpH264 r;
     Out o;
     for (const Bytes &p : pkts) CHECK(push(r, o, p));
@@ -398,12 +391,8 @@ static void golden_stream15(const char *path)
 
 /* The capture with packets taken out: each loss costs only the NAL units it
  * carried, and the decoder's framing still gets every other picture. */
-static void golden_with_gaps(const char *path)
+static void golden_with_gaps(const std::vector<Bytes> &pkts)
 {
-    std::vector<Bytes> pkts;
-    CHECK(read_fixture(path, &pkts));
-    if (pkts.size() != 10) return;
-
     /* The first P slice (packet 6) lost: the IDR's picture ends at the next
      * timestamp and the three other P pictures follow. */
     RtpH264 r;
@@ -466,12 +455,8 @@ static Settled settle(const std::vector<Bytes> &pkts)
     return out;
 }
 
-static void gaps_settled(const char *path)
+static void gaps_settled(const std::vector<Bytes> &pkts)
 {
-    std::vector<Bytes> pkts;
-    CHECK(read_fixture(path, &pkts));
-    if (pkts.size() != 10) return;
-
     /* The capture: the jump to the new stream's SPS is a new stream. */
     Settled a = settle(pkts);
     CHECK(a.outcomes == std::vector<int>{GapSettler::NewStream});
@@ -529,10 +514,10 @@ static void idle_au_flush()
     const Bytes s2 = {0x41, 0x9a, 0x38, 0x16};
     const size_t before = o.ev.size();
     CHECK(push(r, o, rtp(6, 2500, false, s2)));
-    CHECK(o.ev.size() == before + 1 && o.ev.back() == raw_nal(s2));
+    CHECK(o.ev.size() == before + 1 && o.ev.back() == s2);
     CHECK(r.stats().aus == 2 && r.has_open_vcl_au());
     CHECK(push(r, o, rtp(7, 4000, false, kP)));
-    CHECK(o.ev.size() == before + 3 && o.ev[before + 1] == kAuEnd && o.ev[before + 2] == raw_nal(kP));
+    CHECK(o.ev.size() == before + 3 && o.ev[before + 1] == kAuEnd && o.ev[before + 2] == kP);
     CHECK(r.stats().aus == 3 && r.has_open_vcl_au());
     /* Same-timestamp FU-A arriving after an idle flush reassembles cleanly. */
     r.flush_au(o.sink());
@@ -540,7 +525,7 @@ static void idle_au_flush()
     CHECK(push(r, o, rtp(8, 4000, false, {0x5c, 0x81, 0xaa})));
     CHECK(!r.has_open_vcl_au());
     CHECK(push(r, o, rtp(9, 4000, false, {0x5c, 0x41, 0xbb})));
-    CHECK(r.has_open_vcl_au() && o.ev.back() == raw_nal({0x41, 0xaa, 0xbb}));
+    CHECK(r.has_open_vcl_au() && o.ev.back() == Bytes({0x41, 0xaa, 0xbb}));
     r.flush_au(o.sink());
     CHECK(r.stats().aus == 5 && !r.has_open_vcl_au());
     CHECK(r.stats().gaps == 0 && r.stats().dropped == 0 && r.stats().bad == 0);
@@ -562,9 +547,14 @@ int main(int argc, char **argv)
     duplicate_packet_and_fu_cap();
     header_fields();
     unsupported_types_dropped();
-    golden_stream15(argc > 1 ? argv[1] : "test/data/stream15_start.rtp");
-    golden_with_gaps(argc > 1 ? argv[1] : "test/data/stream15_start.rtp");
-    gaps_settled(argc > 1 ? argv[1] : "test/data/stream15_start.rtp");
+    std::vector<Bytes> pkts;
+    if (!read_fixture(argc > 1 ? argv[1] : "test/data/stream15_start.rtp", &pkts) || pkts.size() != 10) {
+        std::fprintf(stderr, "expected a capture of ten RTP packets\n");
+        return 1;
+    }
+    golden_stream15(pkts);
+    golden_with_gaps(pkts);
+    gaps_settled(pkts);
     if (failures) {
         std::printf("%d check(s) failed\n", failures);
         return 1;

@@ -94,8 +94,8 @@ class PhoneGuidance {
 public:
     enum Source { CarPlay = 0, AndroidAuto = 1 };
 
-    /* A datagram from the process pid at now (ms); false if it was not one. */
-    bool on_datagram(const uint8_t *p, size_t n, int pid, int64_t now);
+    /* A datagram from the process pid; false if it was not one. */
+    bool on_datagram(const uint8_t *p, size_t n, int pid);
     /* The process that sent a source's last datagram is gone: it says
      * nothing from now on. */
     void gone(Source s)
@@ -125,7 +125,6 @@ private:
     struct State {
         int pid = 0;
         bool guiding = false;
-        int64_t at = 0;
         std::vector<Maneuver> list;
     };
     void rebuild_carplay();

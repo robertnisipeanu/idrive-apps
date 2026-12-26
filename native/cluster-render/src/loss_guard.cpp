@@ -115,7 +115,6 @@ void LossGuard::strike(const Suspect &s, int64_t at_ms, int64_t away_ms, Verdict
     Strike k;
     k.at_ms = at_ms;
     k.after_ms = s.after_ms;
-    k.away_ms = away_ms;
     k.what = s.what;
     a.strikes.push_back(k);
     gen_++;

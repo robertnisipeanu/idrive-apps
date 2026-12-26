@@ -38,13 +38,10 @@ public:
 
     /* Bytes read since start, for the status line. */
     uint64_t bytes() const { return bytes_.load(); }
-    /* True once the writer (carplay) has opened and sent something. */
-    bool receiving() const { return bytes_.load() > 0; }
 
 private:
     void loop();
 
-    std::string path_;
     Sink sink_;
     int fd_ = -1;
     int wake_[2] = {-1, -1};   /* stop signal to the reader thread */

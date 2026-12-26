@@ -183,6 +183,20 @@ void Service::after_poll(const std::vector<pollfd> &fds, size_t first, int64_t n
     trim(now_ms);
 }
 
+static bool replace_file(const std::string &path, const std::string &text)
+{
+    const std::string tmp = path + ".tmp";
+    int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd < 0)
+        return false;
+    const bool whole = write(fd, text.data(), text.size()) == (ssize_t)text.size();
+    close(fd);
+    if (whole && rename(tmp.c_str(), path.c_str()) == 0)
+        return true;
+    unlink(tmp.c_str());
+    return false;
+}
+
 void Service::write_status(int64_t now_ms)
 {
     status_ms_ = now_ms;
@@ -202,18 +216,9 @@ void Service::write_status(int64_t now_ms)
         status_stamp_ = stamp;
         return;
     }
-    const std::string text = server_->status_text(now_ms);
-    const std::string tmp = cfg_.status_path + ".tmp";
-    int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-    if (fd < 0)
-        return;
-    const bool whole = write(fd, text.data(), text.size()) == (ssize_t)text.size();
-    close(fd);
-    if (whole && rename(tmp.c_str(), cfg_.status_path.c_str()) == 0) {
+    if (replace_file(cfg_.status_path, server_->status_text(now_ms))) {
         status_key_ = key;
         status_stamp_ = stamp;
-    } else {
-        unlink(tmp.c_str());
     }
 }
 
@@ -336,16 +341,7 @@ bool Service::write_beside(const char *name, const std::string &text)
     const size_t slash = cfg_.status_path.rfind('/');
     if (slash == std::string::npos)
         return false;
-    const std::string path = cfg_.status_path.substr(0, slash + 1) + name, tmp = path + ".tmp";
-    int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-    if (fd < 0)
-        return false;
-    const bool whole = write(fd, text.data(), text.size()) == (ssize_t)text.size();
-    close(fd);
-    if (whole && rename(tmp.c_str(), path.c_str()) == 0)
-        return true;
-    unlink(tmp.c_str());
-    return false;
+    return replace_file(cfg_.status_path.substr(0, slash + 1) + name, text);
 }
 
 /* counters.txt beside status.txt, rewritten each second something was

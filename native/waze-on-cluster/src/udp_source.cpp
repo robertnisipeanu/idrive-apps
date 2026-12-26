@@ -96,8 +96,6 @@ void UdpSource::loop()
                 bytes_.fetch_add((uint64_t)r);
                 packets_.fetch_add(1);
                 sink_(buf.data(), (size_t)r);
-            } else if (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-                break;
             } else if (r < 0 && errno == EINTR) {
                 continue;
             } else {

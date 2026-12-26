@@ -134,8 +134,6 @@ public:
     long write_budget = -1;        /* refuse writes once this many bytes went; -1: never */
     bool fail_flush = false;
     bool refuse_textures = false;  /* immutable_texture() refused, as a backend without the format */
-    bool refuse_canvases = false;  /* canvas() refused */
-    bool refuse_glyphs = false;    /* glyph_buffer() refused, as a backend without glyph runs */
     bool refuse_glyph_writes = false;   /* glyphs() refused */
     int glyph_refusals = 0;             /* glyphs() calls refused for it */
     std::string name;
@@ -325,7 +323,7 @@ public:
     }
     bool glyph_buffer(int quad, uint32_t capacity) override
     {
-        if (refuse_glyphs || !has(quad) || !capacity || pending.quads[quad].glyph_cap)
+        if (!has(quad) || !capacity || pending.quads[quad].glyph_cap)
             return false;
         pending.quads[quad].glyph_cap = capacity;
         return true;
@@ -404,8 +402,6 @@ public:
         it->second.indices = g.indices;
         it->second.attributes = has_attrs;
         it->second.geometries++;
-        geometry_bytes += (size_t)g.vertices * 4 * (3 + (g.normal ? 3 : 0) + (g.texcoord ? 2 : 0) + (g.color ? 4 : 0)) +
-                          (size_t)g.indices * 2;
         return true;
     }
     bool pose(int part, const Pose &p) override
@@ -528,7 +524,7 @@ public:
     }
     int canvas(const CanvasSpec &c) override
     {
-        if (refuse_canvases || !c.w || !c.h || sampling_mips(c.sampler.sampling))
+        if (!c.w || !c.h || sampling_mips(c.sampler.sampling))
             return 0;
         pending.canvases[next].spec = c;
         pending.buffers[next] = fake_buffer(TexFormat::RGBA8, c.w, c.h, {}, c.sampler);
@@ -606,39 +602,12 @@ public:
 
     std::string unknown_uniform;
     std::string unknown_sampler;
-    size_t geometry_bytes = 0;   /* geometry made, over the scene's life */
 
     bool has(int quad) const { return pending.quads.count(quad) != 0; }
     bool known_sampler(const char *u) const { return unknown_sampler.empty() || unknown_sampler != u; }
-    /* Visible quads as shown, bottom to top. */
-    std::vector<int> visible() const
-    {
-        std::vector<std::pair<int32_t, int>> v;
-        for (const auto &kv : shown.quads)
-            if (kv.second.visible)
-                v.push_back({kv.second.order, kv.first});
-        std::sort(v.begin(), v.end());
-        std::vector<int> out;
-        for (auto &p : v)
-            out.push_back(p.second);
-        return out;
-    }
-    /* Visible quads and views as shown, bottom to top. */
-    std::vector<int> drawn() const
-    {
-        std::vector<std::pair<int32_t, int>> v;
-        for (const auto &kv : shown.quads)
-            if (kv.second.visible)
-                v.push_back({kv.second.order, kv.first});
-        for (const auto &kv : shown.views)
-            if (kv.second.visible)
-                v.push_back({kv.second.order, kv.first});
-        std::sort(v.begin(), v.end());
-        std::vector<int> out;
-        for (auto &p : v)
-            out.push_back(p.second);
-        return out;
-    }
+    /* As shown, bottom to top. */
+    std::vector<int> visible() const { return ordered(false); }
+    std::vector<int> drawn() const { return ordered(true); }
     bool is_view(int h) const { return shown.views.count(h) != 0; }
     /* The animations playing on node, as shown. */
     std::vector<Animation> playing(int node) const
@@ -651,6 +620,23 @@ public:
     }
 
 private:
+    std::vector<int> ordered(bool include_views) const
+    {
+        std::vector<std::pair<int32_t, int>> v;
+        for (const auto &kv : shown.quads)
+            if (kv.second.visible)
+                v.push_back({kv.second.order, kv.first});
+        if (include_views)
+            for (const auto &kv : shown.views)
+                if (kv.second.visible)
+                    v.push_back({kv.second.order, kv.first});
+        std::sort(v.begin(), v.end());
+        std::vector<int> out;
+        for (auto &p : v)
+            out.push_back(p.second);
+        return out;
+    }
+
     void stop_on(int node) { table().stop_on(node, [](FakeAnimation &) {}); }
 };
 

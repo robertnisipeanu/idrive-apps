@@ -70,24 +70,9 @@
 #include "../src/video_composite.h"
 #include "fake_graph.h"
 #include "video_trace.h"
+#include "test_ok.h"
 
 using namespace crs;
-
-static int failures;
-
-static void ok(const char *name, bool cond)
-{
-    std::printf("%-4s %s\n", cond ? "ok" : "FAIL", name);
-    if (!cond) failures++;
-}
-
-struct NullPort : Port {
-    bool available() const override { return true; }
-    void request(const TargetSpec &) override {}
-    void release(const TargetSpec &) override {}
-    void take_over(const TargetSpec &, uint64_t) override {}
-    void refresh_slots() override {}
-};
 
 static const uint32_t W = 1088, H = 480;
 
@@ -99,7 +84,7 @@ static Rect R(int x, int y, uint32_t w, uint32_t h)
 }
 
 struct Rig {
-    NullPort port;
+    TracePort port;
     FakeGpu gpu;
     SlotManager slots{&port, nullptr};
     std::unique_ptr<Compositor> comp;
@@ -127,7 +112,6 @@ struct Rig {
         if (!comp->init(&err))
             std::printf("init: %s\n", err.c_str());
     }
-    ~Rig() { comp.reset(); }
     void step(int64_t ms = 1)
     {
         now += ms;
@@ -615,7 +599,7 @@ static void never_stale(Over over)
     const int ys[] = {64, 0, 192, 300, 63};
     int flushes = 0, checked = 0, stale = 0, newest = -1;
     for (int t = 0; t < 7000; t++) {
-        /* With packed blocks, a pause every 1.2 s lets the exact atlas back. */
+        /* With packed blocks, a pause lets the exact atlas back. */
         if (t % 33 == 0 && (over != Over::Blocks || t % 1000 < 500)) {
             m->offer(counting(W, H, ++k).data(), r.now);
             if (cam)
@@ -1119,6 +1103,32 @@ static const FakeQuad *quad_of(const FakeGraph *g, TexFormat f, uint32_t w)
     return nullptr;
 }
 
+struct PanelFrames {
+    Rig &r;
+    VideoLayer *map, *panel;
+    std::vector<uint8_t> frame;
+
+    void offer(int k)
+    {
+        trace_frame(frame, W, H, 24 * k, 0, 0);
+        map->offer(frame.data(), r.now);
+        panel->offer(counting(W, H, k).data(), r.now);
+    }
+    FakeGraph *warm(int ms = 1000)
+    {
+        offer(0);
+        r.show("map");
+        r.show("panel");
+        r.run(ms);
+        return r.g("panel");
+    }
+    void tick(int t)
+    {
+        if (t % 33 == 0)
+            offer(t / 33 + 1);
+    }
+};
+
 /* The map panning past the budget, and on the panel a video under an opaque
  * image, with an exclusive alert elsewhere on the panel shown and dismissed
  * again and again: while the alert shows, the image is hidden, so its
@@ -1151,24 +1161,12 @@ static void exclusive_dismissal(bool alert_first, bool removed = false)
     c->update({}, px.data(), px.size(), &err);
     if (!alert_first)
         make_alert();
-    std::vector<uint8_t> f;
-    int k = 0, pan = 0;
-    trace_frame(f, W, H, pan, 0, 0);
-    m->offer(f.data(), r.now);
-    v->offer(counting(W, H, k).data(), r.now);
-    r.show("map");
-    r.show("panel");
-    r.run(1000);
-    FakeGraph *g = r.g("panel");
+    PanelFrames frames{r, m, v, {}};
+    FakeGraph *g = frames.warm();
     int holes = 0, waited = 0, dismissed = 0, checked = 0, stale = 0;
     int64_t asked = -1;
     for (int t = 0; t < 14000; t++) {
-        if (t % 33 == 0) {
-            pan += 24;
-            trace_frame(f, W, H, pan, 0, 0);
-            m->offer(f.data(), r.now);
-            v->offer(counting(W, H, ++k).data(), r.now);
-        }
+        frames.tick(t);
         const int p = t % 700;
         if (removed && p == 400) {
             r.comp->remove(4, e->id());
@@ -1192,7 +1190,7 @@ static void exclusive_dismissal(bool alert_first, bool removed = false)
             continue;
         const FakeQuad *eq = quad_of(g, TexFormat::RGBA8, 300), *vq = quad_of(g, TexFormat::R8, W);
         const bool e_shown = eq && eq->visible, v_shown = vq && vq->visible && opacity_of(*vq) > 0;
-        if (asked >= 0 || (p > 400 && p < 700)) {
+        if (asked >= 0 || p > 400) {
             holes += !e_shown && !v_shown;
             if (asked >= 0 && !e_shown) {
                 dismissed++;
@@ -1252,23 +1250,11 @@ static void alert_removed_with_moves()
         std::vector<uint8_t> ap((size_t)300 * 200 * 4, 255);
         a->update({}, ap.data(), ap.size(), &err);
     };
-    std::vector<uint8_t> f;
-    int k = 0, pan = 0;
-    trace_frame(f, W, H, pan, 0, 0);
-    m->offer(f.data(), r.now);
-    v->offer(counting(W, H, k).data(), r.now);
-    r.show("map");
-    r.show("panel");
-    r.run(1000);
-    FakeGraph *g = r.g("panel");
+    PanelFrames frames{r, m, v, {}};
+    FakeGraph *g = frames.warm();
     int checked = 0, stale = 0, removals = 0;
     for (int t = 0; t < 14000; t++) {
-        if (t % 33 == 0) {
-            pan += 24;
-            trace_frame(f, W, H, pan, 0, 0);
-            m->offer(f.data(), r.now);
-            v->offer(counting(W, H, ++k).data(), r.now);
-        }
+        frames.tick(t);
         const int p = t % 700;
         if (p == 100)
             make_alert();
@@ -1317,24 +1303,13 @@ static void alert_behind_busy_map()
     VideoLayer *m = r.video(1, r.map, R(0, 0, W, H), W, H);
     VideoLayer *v = r.video(2, r.panel, R(416, 120, W, H), W, H, 0, 1.0f, exact());
     ImageLayer *a = nullptr;
-    std::vector<uint8_t> f, ap((size_t)300 * 200 * 4, 255);
-    int k = 0, pan = 0;
-    trace_frame(f, W, H, pan, 0, 0);
-    m->offer(f.data(), r.now);
-    v->offer(counting(W, H, k).data(), r.now);
-    r.show("map");
-    r.show("panel");
-    r.run(1000);
-    FakeGraph *g = r.g("panel");
+    std::vector<uint8_t> ap((size_t)300 * 200 * 4, 255);
+    PanelFrames frames{r, m, v, {}};
+    FakeGraph *g = frames.warm();
     int holes = 0, shows = 0;
     int64_t added = -1, longest = 0;
     for (int t = 0; t < 14000; t++) {
-        if (t % 33 == 0) {
-            pan += 24;
-            trace_frame(f, W, H, pan, 0, 0);
-            m->offer(f.data(), r.now);
-            v->offer(counting(W, H, ++k).data(), r.now);
-        }
+        frames.tick(t);
         const int p = t % 700;
         if (p == 100) {
             LayerParams lp;
@@ -1375,6 +1350,33 @@ static void alert_behind_busy_map()
                   "after it was added; no flush showing neither (%d)",
                   shows, (long long)longest, holes);
     ok(name, shows == 20 && longest <= 300 && holes == 0);
+}
+
+struct WindowCheck {
+    bool within = true;
+    uint64_t peak = 0;
+    int window_ms = 0;
+};
+
+static WindowCheck check_windows(const std::vector<uint64_t> &per_tick, uint64_t budget, uint64_t extra)
+{
+    WindowCheck result;
+    for (int w : {10, 20, 50, 100, 200, 500, 1000}) {
+        const uint64_t bound = budget * (uint64_t)w / 1000 + extra;
+        uint64_t sum = 0;
+        for (size_t i = 0; i < per_tick.size(); i++) {
+            sum += per_tick[i];
+            if (i >= (size_t)w)
+                sum -= per_tick[i - w];
+            if (sum * 1000 / bound > result.peak) {
+                result.peak = sum * 1000 / bound;
+                result.window_ms = w;
+            }
+            if (sum > bound)
+                result.within = false;
+        }
+    }
+    return result;
 }
 
 /* A video (no packed blocks) under an opaque 1024x448 image a client
@@ -1419,23 +1421,7 @@ static void animate_toggle()
         past += now > last && r.comp->pacer().allowance() <= -(int64_t)(now - last);
         last = now;
     }
-    bool within = true;
-    uint64_t worst = 0;
-    int worst_w = 0;
-    for (int w : {10, 20, 50, 100, 200, 500, 1000}) {
-        const uint64_t bound = budget * (uint64_t)w / 1000 + burst + frame;
-        uint64_t sum = 0;
-        for (size_t i = 0; i < per_tick.size(); i++) {
-            sum += per_tick[i];
-            if (i >= (size_t)w)
-                sum -= per_tick[i - w];
-            if (sum * 1000 / bound > worst) {
-                worst = sum * 1000 / bound;
-                worst_w = w;
-            }
-            within = within && sum <= bound;
-        }
-    }
+    const WindowCheck windows = check_windows(per_tick, budget, burst + frame);
     char name[300];
     std::snprintf(name, sizeof name,
                   "an image over a video animated and stopped every tick for 10 s: no write while the budget is in "
@@ -1445,8 +1431,8 @@ static void animate_toggle()
     std::snprintf(name, sizeof name,
                   "  every window of 10 ms to 1 s within the rate, the burst and one frame (the fullest %.1f %% of "
                   "it, over %d ms)",
-                  worst / 10.0, worst_w);
-    ok(name, within);
+                  windows.peak / 10.0, windows.window_ms);
+    ok(name, windows.within);
 }
 
 /* An opaque 512x256 image over a video removed and made again every 400 ms
@@ -1558,24 +1544,13 @@ static void held_opacity_fade()
     VideoLayer *m = r.video(1, r.map, R(0, 0, W, H), W, H);
     VideoLayer *v = r.video(2, r.panel, R(416, 120, W, H), W, H, 0, 1.0f, exact());
     ImageLayer *img = r.image(3, r.panel, R(800, 200, 320, 240), 320, 240, 30);
-    std::vector<uint8_t> px((size_t)320 * 240 * 4, 255), f;
+    std::vector<uint8_t> px((size_t)320 * 240 * 4, 255);
     img->update({}, px.data(), px.size(), &err);
-    int k = 0, pan = 0;
-    trace_frame(f, W, H, pan, 0, 0);
-    m->offer(f.data(), r.now);
-    v->offer(counting(W, H, k).data(), r.now);
-    r.show("map");
-    r.show("panel");
-    r.run(1500);
-    FakeGraph *g = r.g("panel");
+    PanelFrames frames{r, m, v, {}};
+    FakeGraph *g = frames.warm(1500);
     int checked = 0, stale = 0, fades = 0;
     for (int t = 0; t < 15000; t++) {
-        if (t % 33 == 0) {
-            pan += 24;
-            trace_frame(f, W, H, pan, 0, 0);
-            m->offer(f.data(), r.now);
-            v->offer(counting(W, H, ++k).data(), r.now);
-        }
+        frames.tick(t);
         const int p = t % 1500;
         if (p == 0 || p == 900) {
             v->params.visible = img->params.visible = p == 0;
@@ -1779,19 +1754,7 @@ static void full_slot_disconnect(bool paused)
             stale += l.frames > 1;
         }
     }
-    bool within = true;
-    uint64_t fullest = 0;
-    for (int w : {10, 20, 50, 100, 200, 500, 1000}) {
-        const uint64_t lim = budget * (uint64_t)w / 1000 + burst + frame + packed;
-        uint64_t sum = 0;
-        for (size_t i = 0; i < per_tick.size(); i++) {
-            sum += per_tick[i];
-            if (i >= (size_t)w)
-                sum -= per_tick[i - w];
-            fullest = std::max(fullest, sum * 1000 / lim);
-            within = within && sum <= lim;
-        }
-    }
+    const WindowCheck windows = check_windows(per_tick, budget, burst + frame + packed);
     const unsigned long long forced = count_of(m->stats(), " forced)");
     char name[300];
     std::snprintf(name, sizeof name,
@@ -1799,8 +1762,8 @@ static void full_slot_disconnect(bool paused)
                   "-> %llu), nothing stale in %d flushes (%d), every window within rate, burst, a frame and a packed "
                   "frame (the fullest %.1f %%)",
                   paused ? ", nothing new from the map" : "", forced, (unsigned long long)packed_at, (unsigned long long)packed_after, checked, stale,
-                  fullest / 10.0);
-    ok(name, forced == 1 && packed_after == packed_at + 1 && stale == 0 && checked >= 1 && within);
+                  windows.peak / 10.0);
+    ok(name, forced == 1 && packed_after == packed_at + 1 && stale == 0 && checked >= 1 && windows.within);
 }
 
 /* An opaque image over a video saturating the budget, a 64x64 hole in it

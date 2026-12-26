@@ -233,7 +233,6 @@ public:
     bool card_drawn() const { return card_layer_ != 0; }
     /* The map's host has a place for a card at the top, none at the bottom. */
     bool card_top_only() const { return hosted() && host_.card_w && !host_.card_bottom; }
-    const std::string &target() const { return cfg_.target; }
     /* The HUD map's size (FeedConfig::hud_width_pct), applied at once to a
      * map on the HUD. */
     void set_hud_width(unsigned pct);
@@ -408,7 +407,7 @@ private:
     Picture picture_ = Picture::None;
     const char *stream_line_ = nullptr;   /* the stream's state as last logged */
     std::string layer_state_ = "stalled", layer_reason_;
-    std::string target_state_, holder_;
+    std::string holder_;
     /* the HUD map's offset as quad() last placed it; as asked until then */
     mutable int placed_x_ = 0, placed_y_ = 0;
     /* and how far each way it can go from the centre; -1 until then */

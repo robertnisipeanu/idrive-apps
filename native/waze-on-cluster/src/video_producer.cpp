@@ -9,11 +9,8 @@
 #include <unistd.h>
 
 #include "log.h"
-#include "yuv_atlas.h"
 
 namespace woc {
-
-using crk::atlas_height;
 
 namespace {
 
@@ -30,8 +27,8 @@ const char *source_name(int s) { return s == kAvb ? "avb" : "udp"; }
 }  // namespace
 
 VideoProducer::VideoProducer(const VideoConfig &cfg)
-    : cfg_(cfg), atlas_bytes_((size_t)cfg.tex_width * atlas_height(cfg.tex_height)),
-      change_(cfg.tex_width, cfg.tex_height), freeze_(cfg.freeze), pace_(cfg.picture_fps), picture_fps_(cfg.picture_fps)
+    : cfg_(cfg), change_(cfg.tex_width, cfg.tex_height), freeze_(cfg.freeze), pace_(cfg.picture_fps),
+      picture_fps_(cfg.picture_fps)
 {
     rtp_sink_ = [this](const uint8_t *d, size_t n, bool end_of_au) { on_nal(d, n, end_of_au); };
     rtp_.on_gap = [this](const RtpH264::Gap &g) { gaps_.gap(g, packet_->source, packet_->dropped); };
@@ -381,7 +378,7 @@ void VideoProducer::feed_datagram_batch(PacketQueue::Packet *p)
     auto is_rtp = [](const PacketQueue::Packet &pkt) {
         return pkt.data.size() >= 12 && (pkt.data[0] & 0xc0) == 0x80;
     };
-    if (!is_rtp(*p)) {
+    auto feed_raw = [this, p, now]() {
         std::string backlog_line;
         {
             std::lock_guard<std::mutex> lock(frame_mutex_);
@@ -390,8 +387,9 @@ void VideoProducer::feed_datagram_batch(PacketQueue::Packet *p)
         if (!backlog_line.empty())
             log_warn("%s", backlog_line.c_str());
         feed_fifo(p->data.data(), p->data.size(), source_name(p->source), false);
-        return;
-    }
+    };
+    if (!is_rtp(*p))
+        return feed_raw();
 
     static const int kMaxBatch = 32;
     int64_t waits[kMaxBatch];
@@ -432,16 +430,8 @@ void VideoProducer::feed_datagram_batch(PacketQueue::Packet *p)
         }
     }
     emit_logs(logs);
-    if (extra_raw) {
-        std::string backlog_line;
-        {
-            std::lock_guard<std::mutex> lock(frame_mutex_);
-            backlog_line = backlog_.packet(now, p->waited_us);
-        }
-        if (!backlog_line.empty())
-            log_warn("%s", backlog_line.c_str());
-        feed_fifo(p->data.data(), p->data.size(), source_name(p->source), false);
-    }
+    if (extra_raw)
+        feed_raw();
 }
 
 void VideoProducer::feed_fifo(const uint8_t *data, size_t len, const char *source, bool wake_decode)
@@ -726,7 +716,6 @@ void VideoProducer::on_frame(const VideoFrame &f, bool late, int64_t now_ms)
                 back_w_ = f.w;
                 back_h_ = f.h;
                 back_part_ = f.part;
-                back_layout_ = f.layout;
                 back_hud_ = f.hud;
                 back_dirty_ = true;
                 repeat_ = false;
@@ -747,10 +736,6 @@ bool VideoProducer::take(std::vector<uint8_t> *frame, uint64_t *id, bool *same, 
     while (ready_[0] >= 0 && read(ready_[0], drain, sizeof drain) > 0) {
     }
     if (back_dirty_) {
-        if (!back_part_.set() && !back_layout_ && (back_w_ != cfg_.tex_width || back_h_ != cfg_.tex_height)) {
-            back_dirty_ = false;
-            return false;
-        }
         frame->swap(back_);
         *same = false;
     } else if (repeat_) {
@@ -795,29 +780,11 @@ void VideoProducer::set_pictures(bool on)
     }
 }
 
-void VideoProducer::set_live(bool on, int64_t now_ms)
-{
-    std::lock_guard<std::mutex> lock(frame_mutex_);
-    freeze_.live(on, now_ms);
-}
-
 VideoProducer::StreamState VideoProducer::update_live(bool on, int64_t now_ms)
 {
     std::lock_guard<std::mutex> lock(frame_mutex_);
     freeze_.live(on, now_ms);
     return StreamState{freeze_.frozen(now_ms), freeze_.picture(now_ms), health_.lost()};
-}
-
-bool VideoProducer::frozen(int64_t now_ms) const
-{
-    std::lock_guard<std::mutex> lock(frame_mutex_);
-    return freeze_.frozen(now_ms);
-}
-
-Picture VideoProducer::picture(int64_t now_ms) const
-{
-    std::lock_guard<std::mutex> lock(frame_mutex_);
-    return freeze_.picture(now_ms);
 }
 
 uint32_t VideoProducer::decode_errors(std::string *last) const

@@ -663,7 +663,7 @@ function branchIntoWhyNot(im, rs, a, b) {
 }
 
 /* Both sites (str: the name strings; refs: leaRefs of their every byte and
- * of ALT_URL's; inits: stringInits; rela: the RELA addends). Not applicable
+ * of ALT_URL's; rela: the RELA addends). Not applicable
  * to a build with AlternateDisplays::setShowUiUrl, which builds the ShowUI
  * URL with carplay.conf's SHOW_UI_OPTIONS itself.
  *   The log text: the one string starting `mCinemoCarPlay->ShowUI(`,
@@ -685,7 +685,7 @@ function branchIntoWhyNot(im, rs, a, b) {
  * strIs and callIs say which form each site holds: 'stock', 'patched' or
  * 'mixed', and strIs 'eta' for the form with the arrival-time card (its
  * call site reads 'patched'). */
-function locateShowUi(im, str, refs, inits, rela) {
+function locateShowUi(im, str, refs, rela) {
     if (!str.setShowUi.err) return { ok: false, na: true, reason: 'ShowUI URL: not applicable (the build adds carplay.conf\'s SHOW_UI_OPTIONS to it)' };
     if (!im.starts.length) return { ok: false, reason: 'ShowUI URL: no function table' };
     if (str.showUi.err) return { ok: false, reason: 'ShowUI URL: ' + str.showUi.err.replace(/^self-start: ShowUI string/, 'ShowUI log text') };
@@ -1021,11 +1021,9 @@ function locate(buf) {
     var hit = relocated(im, regions);
     refuse(hit);
     /* The map URL edit builds on the resolution edit's cluster display builder. */
-    var inits = null;
-    function initsOf() { return inits || (inits = stringInits(im)); }
-    out.mapurl = optional('mapurl', function () { return locateMapUrl(im, out.res, spare, refs, hit.addends, initsOf()); });
+    out.mapurl = optional('mapurl', function () { return locateMapUrl(im, out.res, spare, refs, hit.addends, stringInits(im)); });
     if (out.mapurl.ok) refuse(relocated(im, [['mapurl', out.mapurl.slot, out.mapurl.len], ['mapurl', out.mapurl.lea, 7]]));
-    out.showui = optional('showui', function () { return locateShowUi(im, str, refs, initsOf(), hit.addends); });
+    out.showui = optional('showui', function () { return locateShowUi(im, str, refs, hit.addends); });
     if (out.showui.ok) refuse(relocated(im, [['showui', out.showui.str, out.showui.len], ['showui', out.showui.call, out.showui.callLen]]));
     out.fps = optional('fps', function () { return locateFps(im, out.res); });
     if (out.fps.ok) refuse(relocated(im, [['fps', out.fps.site, out.fps.len]]));

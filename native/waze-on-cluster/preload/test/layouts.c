@@ -42,8 +42,8 @@
 int CinemoCreateCarPlay(void **out);
 void test_lay_event(char ev);
 void test_lay_got(char *out, size_t cap);
-unsigned g_timeout_add(unsigned ms, int (*func)(void *), void *data);
-void test_loop_run(long ms);
+#define STEP_SIZE 1024
+#include "steps.h"
 
 static char dir[400], sock_path[500];
 static int vfd = -1;
@@ -69,7 +69,6 @@ static void bind_view(void) {
 static int sir(void) { return ((int (*)(void *, void *))(*(void ***)obj)[22])(obj, info); }
 static void *sir_thread(void *arg) { (void)arg; sir(); return NULL; }
 
-struct step { char text[1024]; };
 static int run_step(void *data) {
     const struct step *s = data;
     char path[600], tmp[620];
@@ -140,13 +139,7 @@ int main(int argc, char **argv) {
     put64(info, 0x40, 2);
     int ret = sir();
     if (*(void **)(info + 0x38) != disp) { printf("carplay's displays pointer not put back\n"); return 1; }
-    for (int i = 3; i < argc; i++) {
-        struct step *s = calloc(1, sizeof *s);
-        char *colon = strchr(argv[i], ':');
-        if (!s || !colon) return 2;
-        snprintf(s->text, sizeof s->text, "%s", colon + 1);
-        g_timeout_add((unsigned)atol(argv[i]), run_step, s);
-    }
+    if (!schedule_steps(argc, argv, 3, run_step)) return 2;
     test_loop_run(atol(argv[2]));
     char got[600];
     test_lay_got(got, sizeof got);

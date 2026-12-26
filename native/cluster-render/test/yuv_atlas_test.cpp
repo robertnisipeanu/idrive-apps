@@ -20,15 +20,9 @@
 #include <vector>
 
 #include "../kit/yuv_atlas.h"
+#include "test_ok.h"
 
 using namespace crk;
-
-static int failures;
-static void ok(const char *name, bool cond)
-{
-    std::printf("%-4s %s\n", cond ? "ok" : "FAIL", name);
-    if (!cond) failures++;
-}
 
 struct Nv12 {
     uint32_t w, h, pitch;
@@ -210,13 +204,13 @@ static void test_siting()
         }
     const std::vector<uint8_t> a = atlas_of(f);
     /* With V neutral, B = Y + 1.772 (U - 0.5): read U back from blue. */
-    auto u_at = [&](uint32_t x, uint32_t y) {
+    auto u_at = [&](const std::vector<uint8_t> &atlas, uint32_t x, uint32_t y) {
         uint8_t rgb[3];
-        pixel(a, w, h, x, y, rgb);
+        pixel(atlas, w, h, x, y, rgb);
         return (rgb[2] / 255.0 - 128 / 255.0) / 1.772 * 255.0 + 128;
     };
-    ok("luma pixel 2k reads chroma sample k", std::fabs(u_at(20, 8) - (64 + 4 * 10)) < 1.0);
-    ok("luma pixel 2k+1 reads the mean of k and k+1", std::fabs(u_at(21, 8) - (64 + 4 * 10 + 2)) < 1.0);
+    ok("luma pixel 2k reads chroma sample k", std::fabs(u_at(a, 20, 8) - (64 + 4 * 10)) < 1.0);
+    ok("luma pixel 2k+1 reads the mean of k and k+1", std::fabs(u_at(a, 21, 8) - (64 + 4 * 10 + 2)) < 1.0);
 
     Nv12 g(w, h, w);
     std::fill(g.y.begin(), g.y.end(), 128);
@@ -226,13 +220,8 @@ static void test_siting()
             g.V(i, r) = 128;
         }
     const std::vector<uint8_t> b = atlas_of(g);
-    auto u_row = [&](uint32_t y) {
-        uint8_t rgb[3];
-        pixel(b, w, h, 10, y, rgb);
-        return (rgb[2] / 255.0 - 128 / 255.0) / 1.772 * 255.0 + 128;
-    };
-    ok("luma row 2k reads chroma rows k-1 and k at 1/4 : 3/4", std::fabs(u_row(10) - (40 + 8 * 4.75)) < 1.0);
-    ok("luma row 2k+1 reads chroma rows k and k+1 at 3/4 : 1/4", std::fabs(u_row(11) - (40 + 8 * 5.25)) < 1.0);
+    ok("luma row 2k reads chroma rows k-1 and k at 1/4 : 3/4", std::fabs(u_at(b, 10, 10) - (40 + 8 * 4.75)) < 1.0);
+    ok("luma row 2k+1 reads chroma rows k and k+1 at 3/4 : 1/4", std::fabs(u_at(b, 10, 11) - (40 + 8 * 5.25)) < 1.0);
 }
 
 /* round_levels: 0 bits is a copy; n bits keeps each byte within 2^(n-1)
@@ -252,10 +241,6 @@ static void test_round_levels()
         std::snprintf(name, sizeof name, "%u bits: at most %d levels off, idempotent (worst %d)", bits, 1 << (bits - 1),
                       worst);
         ok(name, worst <= (1 << (bits - 1)) && again == dst);
-    }
-    for (unsigned bits = 1; bits <= 3; bits++) {
-        round_levels(dst.data(), src.data(), 256, bits);
-        char name[80];
         std::snprintf(name, sizeof name, "%u bits: 0, 128 and 255 stay exact", bits);
         ok(name, dst[0] == 0 && dst[128] == 128 && dst[255] == 255);
     }

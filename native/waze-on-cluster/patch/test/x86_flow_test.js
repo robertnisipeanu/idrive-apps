@@ -14,11 +14,7 @@
 
 var X = require('../x86_flow.js');
 
-var fails = 0;
-function ok(name, cond, detail) {
-    process.stdout.write((cond ? 'ok   ' : 'FAIL ') + name + (detail !== undefined && !cond ? '  — ' + detail : '') + '\n');
-    if (!cond) fails++;
-}
+var ok = require('./checks.js')();
 function dec(hex) { var b = Buffer.from(hex, 'hex'); return X.decode(b, 0, b.length); }
 function writes(hex) { var d = dec(hex); return d ? d.w.slice().sort(function (a, b) { return a - b; }).join() : 'not decoded'; }
 
@@ -115,5 +111,5 @@ ok('refused: an indirect jump in the cold part', withCold('ffe0') === null);
 ok('refused: more code outside the function than it follows', withCold(Buffer.alloc(2100, 0x90).toString('hex') + 'c3') === null);
 ok('refused: a cold part running off the code', run('e9' + 'fb1f0000' + 'c3') === null);
 
-process.stdout.write(fails ? ('\n' + fails + ' check(s) failed\n') : '\nall checks passed\n');
-process.exit(fails ? 1 : 0);
+process.stdout.write(ok.fails ? ('\n' + ok.fails + ' check(s) failed\n') : '\nall checks passed\n');
+process.exit(ok.fails ? 1 : 0);

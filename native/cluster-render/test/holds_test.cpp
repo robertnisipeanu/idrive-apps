@@ -25,16 +25,9 @@
 #include <vector>
 
 #include "../src/holds.h"
+#include "test_ok.h"
 
 using namespace crs;
-
-static int failures;
-
-static void ok(const char *name, bool cond)
-{
-    std::printf("%-4s %s\n", cond ? "ok" : "FAIL", name);
-    if (!cond) failures++;
-}
 
 static const std::vector<uint64_t> kAllowed = {0x010004f0, 0x010004f1, 0x010004f2};
 

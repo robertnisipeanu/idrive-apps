@@ -428,7 +428,6 @@ private:
     uint32_t time_fps_;
     int64_t born_ms_;
     Uniforms uniforms_;
-    bool staged_ = false;
     PartLook look_ = quad_look();
     bool look_dirty_ = false;   /* the quad does not have look_ yet */
 };

@@ -194,11 +194,8 @@ test('the memory check reads the plan\'s sites at the base of the target\'s mapp
 }, true);
 
 function rec(bootId, extra) {
-    const logs = [];
-    const r = new recovery.Recovery(Object.assign({ target: recovery.TARGETS.carplay, bootId: bootId, log: (l) => logs.push(l),
+    return new recovery.Recovery(Object.assign({ target: recovery.TARGETS.carplay, bootId: bootId, log: () => {},
         arm: () => inmem.arm('carplay', { preload: '', user: 'cia_13002' }), repairModes: (cb) => cb(null, 0) }, extra || {}));
-    r.logs = logs;
-    return r;
 }
 function decide(r) { return new Promise((res) => r._decide(res)); }
 function state() { return JSON.parse(fs.readFileSync(process.env.WOC_RECOVERY_STATE, 'utf8')); }

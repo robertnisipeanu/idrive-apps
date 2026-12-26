@@ -96,7 +96,6 @@ function readJson(f) {
 }
 function list(d) { try { return fs.readdirSync(d); } catch (e) { return null; } }
 function isDir(d) { try { return fs.statSync(d).isDirectory(); } catch (e) { return false; } }
-function exists(p) { try { fs.lstatSync(p); return true; } catch (e) { return false; } }
 
 /* One layout of owner as a component declares it: { name, w, h, safe: { w,
  * h, x, y } }. Null when it is one, else why not. */
@@ -460,7 +459,6 @@ Layouts.prototype.check = function () {
         self.log('layouts: ' + id + ' was removed: its layouts dropped');
         delete self.owners[id];
         delete self.goneAt[id];
-        delete self.fileRefusals[id];
     });
     Object.keys(this.fileRefusals).forEach(function (id) { if (!found[id]) delete self.fileRefusals[id]; });
     this.retryDue = retry;

@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::{self, Read};
-use std::os::unix::io::{AsRawFd, FromRawFd, RawFd};
+use std::os::unix::io::{FromRawFd, IntoRawFd, RawFd};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
@@ -93,7 +93,7 @@ struct Kid<S> {
     on_out_line: Option<LineFn<S>>,
     out_line_max: usize,
     on_err: Option<LineFn<S>>,
-    done: Option<ExecFn<S>>,
+    done: ExecFn<S>,
 }
 
 pub struct Lp<S> {
@@ -283,14 +283,12 @@ impl<S> Lp<S> {
         let pid = child.id();
         let mut streams = Vec::new();
         if let Some(out) = child.stdout.take() {
-            let fd = out.as_raw_fd();
-            std::mem::forget(out);
+            let fd = out.into_raw_fd();
             nonblock_cloexec(fd);
             streams.push(Stream { fd, buf: Vec::new(), which: 1 });
         }
         if let Some(err) = child.stderr.take() {
-            let fd = err.as_raw_fd();
-            std::mem::forget(err);
+            let fd = err.into_raw_fd();
             nonblock_cloexec(fd);
             streams.push(Stream { fd, buf: Vec::new(), which: 2 });
         }
@@ -323,7 +321,7 @@ impl<S> Lp<S> {
             on_out_line: o.on_out_line.take(),
             out_line_max: o.out_line_max,
             on_err: o.on_err.take(),
-            done: Some(Box::new(done)),
+            done: Box::new(done),
         });
         Some(pid)
     }
@@ -340,34 +338,27 @@ impl<S> Lp<S> {
         }
     }
 
-    /// reads what a stream holds; false at its end
-    fn drain(&mut self, s: &mut S, pid: u32, idx: usize) -> bool {
+    /// Reads available bytes and closes the stream on EOF or a terminal error.
+    fn drain(&mut self, s: &mut S, pid: u32, idx: usize) {
         let mut chunk = [0u8; 16384];
         loop {
             let (fd, which) = match self.kids.get(&pid) {
                 Some(k) if idx < k.streams.len() && k.streams[idx].fd >= 0 => (k.streams[idx].fd, k.streams[idx].which),
-                _ => return false,
+                _ => return,
             };
             let mut f = unsafe { std::fs::File::from_raw_fd(fd) };
             let r = f.read(&mut chunk);
             std::mem::forget(f);
             match r {
-                Ok(0) => {
-                    if let Some(k) = self.kids.get_mut(&pid) {
-                        unsafe { libc::close(fd) };
-                        k.streams[idx].fd = -1;
-                    }
-                    return false;
-                }
-                Ok(n) => self.feed(s, pid, idx, which, &chunk[..n]),
+                Ok(n) if n > 0 => self.feed(s, pid, idx, which, &chunk[..n]),
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return true,
-                Err(_) => {
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return,
+                _ => {
                     if let Some(k) = self.kids.get_mut(&pid) {
                         unsafe { libc::close(fd) };
                         k.streams[idx].fd = -1;
                     }
-                    return false;
+                    return;
                 }
             }
         }
@@ -477,9 +468,7 @@ impl<S> Lp<S> {
             killed: k.killed,
             spawn_err: None,
         };
-        if let Some(done) = k.done.take() {
-            done(s, self, res);
-        }
+        (k.done)(s, self, res);
         self.turn(s);
     }
 
@@ -514,16 +503,12 @@ impl<S> Lp<S> {
                     }
                 }
             }
-            let timeout = if !self.deferred.is_empty() {
-                0
-            } else {
-                match self.timers.keys().next() {
-                    Some(k) => {
-                        let now = now_us();
-                        if k.0 <= now { 0 } else { (k.0 - now).div_ceil(1000).min(i32::MAX as u64) as i32 }
-                    }
-                    None => -1,
+            let timeout = match self.timers.keys().next() {
+                Some(k) => {
+                    let now = now_us();
+                    if k.0 <= now { 0 } else { (k.0 - now).div_ceil(1000).min(i32::MAX as u64) as i32 }
                 }
+                None => -1,
             };
             let r = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout) };
             if r < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {

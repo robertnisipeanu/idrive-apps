@@ -61,21 +61,6 @@ module.exports = async function model(o) {
     fs.writeFileSync(path.join(BIN, 'journalctl'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
     fs.writeFileSync(path.join(BIN, 'systemctl'), '#!/bin/sh\ncat ' + JSON.stringify(UNIT_STATE) + ' 2>/dev/null || echo inactive\n', { mode: 0o755 });
     fs.writeFileSync(path.join(BIN, 'systemctl-q'), '#!/bin/sh\ngrep -qx active ' + JSON.stringify(UNIT_STATE) + ' 2>/dev/null\n', { mode: 0o755 });
-    var dlt = await require('./fake_dlt.js')(path.join(W, 'dlt'));
-    var CTL = dlt.env.WOC_CAPTURE_SOCK;
-    var CENV = Object.assign({}, process.env, dlt.env, { WOC_CAPTURE_MS: '60000', WOC_CAPTURE_RETRY_MS: '80' });
-    var PENV = Object.assign({}, CENV, {
-        PATH: BIN + path.delimiter + process.env.PATH,
-        WOC_PATCH_SOCK: path.join(PD, 'shm', 'patch.sock'), WOC_PATCH_GROUP: '', WOC_PATCH_LOGS_GROUP: '',
-        WOC_STATE_DIR: path.join(PD, 'state'), WOC_LOCAL_CONF: path.join(PD, 'state', 'local.conf'),
-        WOC_CARPLAY: path.join(PD, 'no-carplay'), WOC_AAPD: path.join(PD, 'no-aapd'),
-        WOC_RECMGR_CONF: path.join(PD, 'no-recmgr'), WOC_RECMGR_AT_BOOT: path.join(PD, 'no-recmgr-at-boot.json'),
-        WOC_PROC_STAT: path.join(PD, 'no-stat'), WOC_PROC: path.join(PD, 'no-proc'), WOC_BOOT_ID: path.join(PD, 'no-boot-id'),
-        WOC_MOUNT: '/usr/bin/false', WOC_PROC_MOUNTS: path.join(PD, 'no-mounts'),
-        WOC_DLT_RECEIVE: path.join(PD, 'no-dlt-receive'), WOC_DLT_RETRY_MS: '600000',
-        WOC_REMOUNT_LOCK: path.join(PD, 'remount.lock'), WOC_RECOVERY_STATE: path.join(PD, 'recovery.json'),
-        WOC_CAPTURE_UNIT: CAPU, WOC_SYSTEMCTL: path.join(BIN, 'systemctl'), WOC_CAPTURE_RECHECK_MS: '200',
-    });
 
     /* ---- what is on disk, and what runs ---- */
     var current = 'rel', capWanted = false, procs = [], cap = null, pd = null;
@@ -214,37 +199,43 @@ module.exports = async function model(o) {
     /* Each run below starts from a power cut: o.unit (rollback_test.js
      * --part) may run only some of them. */
     var unit = o.unit || function (fn) { return fn(); };
-    for (var i = 0; i < CHANGES.length; i++) {
-        var ch = CHANGES[i];
-        /* whole, step by step */
-        await unit(async function () {
-            await powerCut();
-            ch.start();
-            await boot(false);
-            check(ch.name + ', at the start', await settle(1), 1);
+    var dlt = await require('./fake_dlt.js')(path.join(W, 'dlt'));
+    var CTL = dlt.env.WOC_CAPTURE_SOCK;
+    try {
+        var CENV = Object.assign({}, process.env, dlt.env, { WOC_CAPTURE_MS: '60000', WOC_CAPTURE_RETRY_MS: '80' });
+        var PENV = require('./capture_env.js')(CENV, PD, BIN, CAPU);
+        for (var i = 0; i < CHANGES.length; i++) {
+            var ch = CHANGES[i];
+            /* whole, step by step */
+            await unit(async function () {
+                await powerCut();
+                ch.start();
+                await boot(false);
+                check(ch.name + ', at the start', await settle(1), 1);
+                for (var j = 0; j < ch.steps.length; j++) {
+                    var s = ch.steps[j];
+                    await s[1]();
+                    check(ch.name + ', ' + s[0], await settle(s[2], s[4]), s[2]);
+                }
+            });
+            /* cut short after each step: a power cut, then a boot in either order */
             for (var j = 0; j < ch.steps.length; j++) {
-                var s = ch.steps[j];
-                await s[1]();
-                check(ch.name + ', ' + s[0], await settle(s[2], s[4]), s[2]);
-            }
-        });
-        /* cut short after each step: a power cut, then a boot in either order */
-        for (var j = 0; j < ch.steps.length; j++) {
-            for (var order = 0; order < 2; order++) {
-                await unit(async function () {
-                    await powerCut();
-                    ch.start();
-                    await boot(false);
-                    await settle(1);
-                    for (var k = 0; k <= j; k++) await ch.steps[k][1]();
-                    await powerCut();
-                    await boot(order === 1);
-                    check(ch.name + ', a power cut after "' + ch.steps[j][0] + '", then a boot (' + (order ? 'capture unit' : 'patchd') + ' first)',
-                        await settle(ch.steps[j][3]), ch.steps[j][3]);
-                });
+                for (var order = 0; order < 2; order++) {
+                    await unit(async function () {
+                        await powerCut();
+                        ch.start();
+                        await boot(false);
+                        await settle(1);
+                        for (var k = 0; k <= j; k++) await ch.steps[k][1]();
+                        await powerCut();
+                        await boot(order === 1);
+                        check(ch.name + ', a power cut after "' + ch.steps[j][0] + '", then a boot (' + (order ? 'capture unit' : 'patchd') + ' first)',
+                            await settle(ch.steps[j][3]), ch.steps[j][3]);
+                    });
+                }
             }
         }
+    } finally {
+        try { await powerCut(); } finally { await dlt.close(); }
     }
-    await powerCut();
-    await dlt.close();
 };

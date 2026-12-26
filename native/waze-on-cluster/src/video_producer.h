@@ -156,14 +156,6 @@ public:
      * of the frame, at its size, made by VPP (Decoder::set_part), as far as
      * VPP can; unset: the whole frame. Main thread. */
     void set_part(const OutputPart &p);
-    /* Every decoded frame the same blank picture while they keep coming,
-     * after the stream showed a picture (freeze_watch.h). */
-    bool frozen(int64_t now_ms) const;
-    /* What the stream has to show (FreezeWatch::picture). */
-    Picture picture(int64_t now_ms) const;
-    /* Whether CarPlay's cluster stream is live (FreezeWatch::live). Main
-     * thread. */
-    void set_live(bool on, int64_t now_ms);
     struct StreamState {
         bool frozen = false;
         Picture picture = Picture::None;
@@ -222,7 +214,6 @@ public:
     uint32_t decode_errors(std::string *last) const;
     /* Readable once a frame waits to be taken. */
     int ready_fd() const { return ready_[0]; }
-    size_t frame_bytes() const { return atlas_bytes_; }
 
     /* Joins the media bus and opens the FIFO again if either failed, at most
      * once a second: at boot the AVB bridge can come up after this service,
@@ -310,7 +301,6 @@ private:
     void publish_probe(bool force, bool wake_decode, int64_t now_ms);
 
     VideoConfig cfg_;
-    size_t atlas_bytes_;
 
     Decoder decoder_;
     H264Source source_;
@@ -355,7 +345,6 @@ private:
     int ready_[2] = {-1, -1};        /* a byte written when a frame waits to be taken */
     uint32_t back_w_ = 0, back_h_ = 0;
     OutputPart back_part_;           /* the part of the frame it is */
-    bool back_layout_ = false;       /* a layout's (VideoFrame::layout) */
     HudPart back_hud_;               /* its part for the HUD (VideoFrame::hud) */
     uint64_t back_id_ = 0;           /* its number in the decoder's lifetime */
     uint64_t same_total_ = 0;        /* pictures the same as the last (frame_mutex_) */

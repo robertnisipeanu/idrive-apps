@@ -30,16 +30,9 @@
 #include <vector>
 
 #include "../src/ramses_console.h"
+#include "test_ok.h"
 
 using namespace crs;
-
-static int failures;
-
-static void ok(const char *name, bool cond)
-{
-    std::printf("%-4s %s\n", cond ? "ok" : "FAIL", name);
-    if (!cond) failures++;
-}
 
 static const char *const kPrefix =
     "\x1b[1;37m1793493758.563 \x1b[0m\x1b[1;32m[ Info  ] \x1b[0m\x1b[1;36mramses.Client        \x1b[0m | ";

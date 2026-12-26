@@ -27,14 +27,7 @@
 #include <vector>
 
 #include "../src/log.h"
-
-static int failures;
-
-static void ok(const char *name, bool cond)
-{
-    std::printf("%-4s %s\n", cond ? "ok" : "FAIL", name);
-    if (!cond) failures++;
-}
+#include "test_ok.h"
 
 static std::vector<std::string> read_lines(const std::string &path)
 {

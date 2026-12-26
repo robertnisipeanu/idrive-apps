@@ -37,3 +37,26 @@ module.exports = function request(sock, list, want = m => /-reply$/.test(m.ev)) 
         s.on('error', e => { clearTimeout(timer); reject(e); });
     });
 };
+
+module.exports.client = function client(sock, { interval, latest }) {
+    const s = net.connect(sock), msgs = [];
+    let buf = '';
+    s.setEncoding('utf8');
+    s.on('data', d => {
+        buf += d;
+        const lines = buf.split('\n');
+        buf = lines.pop();
+        for (const line of lines) {
+            try { msgs.push(JSON.parse(line)); } catch (e) { /* not ours */ }
+        }
+    });
+    async function wait(what, test, from = 0) {
+        for (let t = 0; t < 8000; t += interval) {
+            const matches = msgs.slice(from).filter(test);
+            if (matches.length) return matches[latest ? matches.length - 1 : 0];
+            await new Promise(resolve => setTimeout(resolve, interval));
+        }
+        throw new Error('no ' + what);
+    }
+    return { s, msgs, wait };
+};

@@ -153,18 +153,6 @@ static int session(int drive, void *const *vt0) {
 static long update(const void *u) { return ((cb)rg.vt[0])(&rg, u); }
 static long maneuver(const void *m) { return ((cb)rg.vt[1])(&rg, m); }
 
-/* The drive's update: route set, 300 m to manoeuvre 3 of 9 on Rua Atual. */
-static const uint16_t good_list[] = { 3, 4, 5, 6, 7, 8 };
-static void good_update(struct update *u) {
-    memset(u, 0, sizeof *u);
-    u->has_state = 1; u->state = 1;
-    u->has_road = 1; u->road = "Rua Atual";
-    u->has_dist = 1; u->dist = 300;
-    u->has_dist_str = 1; u->dist_str = "300";
-    u->has_units = 1; u->units = 2;
-    u->count = 6; u->list = good_list;
-    u->has_mcount = 1; u->mcount = 9;
-}
 /* A right turn, manoeuvre 3, onto Rua Um in 120 m. */
 static void good_maneuver(struct maneuver *m) {
     memset(m, 0, sizeof *m);

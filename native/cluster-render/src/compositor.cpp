@@ -1409,18 +1409,11 @@ bool Compositor::remove_asset(uint64_t owner, uint32_t id, std::string *err)
     }
     auto fo = fonts_.find(id);
     if (fo != fonts_.end() && fo->second.owner == owner) {
-        bool used = false;
-        auto uses = [&](const std::map<uint32_t, Entry> &m) {
-            for (const auto &kv : m)
-                used = used || kv.second.font == id;
-        };
-        uses(layers_);
-        for (const auto &ck : canvases_)
-            uses(ck.second.layers);
-        if (used) {
-            *err = "font in use";
-            return false;
-        }
+        for (const auto &kv : layers_)
+            if (kv.second.font == id) {
+                *err = "font in use";
+                return false;
+            }
         fonts_.erase(fo);
         return true;
     }
@@ -2291,10 +2284,9 @@ bool Compositor::uses(uint64_t owner, int target) const
     for (const auto &kv : layer_hosts_)
         if (kv.first.second == owner && (kv.first.first == target || kv.second.into == target))
             return true;
-    if (target >= 0 && (size_t)target < targets_.size())
-        for (const auto &kv : targets_[target].cuts)
-            if (kv.first.first == owner)
-                return true;
+    for (const auto &kv : targets_[target].cuts)
+        if (kv.first.first == owner)
+            return true;
     return false;
 }
 
@@ -4149,11 +4141,6 @@ void Compositor::reconcile()
     }
 }
 
-static bool planned(const std::vector<uint32_t> &composited, uint32_t id)
-{
-    return std::find(composited.begin(), composited.end(), id) != composited.end();
-}
-
 static bool inside(const Rect &in, const Rect &out)
 {
     return in.x >= out.x && in.y >= out.y && (int64_t)in.x + in.w <= (int64_t)out.x + out.w &&
@@ -4228,7 +4215,7 @@ void Compositor::reconcile_drop(int ti, VideoPlan &pl)
         if (e.layer->target() != ti || e.layer->layer_kind() != LayerKind::Video)
             continue;
         VideoLayer *v = static_cast<VideoLayer *>(e.layer.get());
-        if (planned(pl.composited, kv.first)) {
+        if (listed(pl.composited, kv.first)) {
             if (!v->source()) {
                 if (v->attached()) {
                     v->detach(true);
@@ -4267,7 +4254,7 @@ void Compositor::reconcile_make(int ti, const VideoPlan &pl)
     std::vector<uint32_t> waiting;
     for (auto &kv : layers_) {
         Entry &e = kv.second;
-        if (e.layer->target() != ti || e.layer->layer_kind() != LayerKind::Video || planned(pl.composited, kv.first))
+        if (e.layer->target() != ti || e.layer->layer_kind() != LayerKind::Video || listed(pl.composited, kv.first))
             continue;
         VideoLayer *v = static_cast<VideoLayer *>(e.layer.get());
         const bool moved = v->source() || !e.placed;
@@ -4285,7 +4272,7 @@ void Compositor::reconcile_make(int ti, const VideoPlan &pl)
         }
     }
     for (auto &kv : layers_)
-        if (kv.second.layer->target() == ti && !planned(waiting, kv.first))
+        if (kv.second.layer->target() == ti && !listed(waiting, kv.first))
             kv.second.placed = true;
     if (pl.composited.empty())
         return;

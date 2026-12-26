@@ -12,15 +12,9 @@
 #include <vector>
 
 #include "../src/stage_times.h"
+#include "test_ok.h"
 
 using namespace crs;
-
-static int failures;
-static void ok(const char *name, bool cond)
-{
-    std::printf("%-4s %s\n", cond ? "ok" : "FAIL", name);
-    if (!cond) failures++;
-}
 
 static int count(const std::string &s, const std::string &what)
 {
@@ -121,8 +115,7 @@ static void keeps_the_last()
         t.tick((int64_t)i * StageTimes::kWindowMs, 0, (int64_t)i);
     }
     const std::string &s = t.text();
-    char first[32];
-    std::snprintf(first, sizeof first, "window: unix=%zu ", (size_t)6);
+    const char first[] = "window: unix=6 ";
     ok("only the last kKeep windows kept, oldest first",
        count(s, "window: ") == (int)StageTimes::kKeep && s.compare(0, std::strlen(first), first) == 0 &&
            last_line(s, "window").find("unix=35 ") != std::string::npos);

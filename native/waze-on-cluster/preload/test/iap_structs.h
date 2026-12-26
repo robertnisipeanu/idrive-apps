@@ -46,6 +46,19 @@ struct maneuver {   /* RouteGuidanceManeuverInformation */
 _Static_assert(offsetof(struct update, list) == 0xa0 && offsetof(struct update, mcount) == 0xaa, "update layout");
 _Static_assert(offsetof(struct maneuver, angles) == 0x68 && offsetof(struct maneuver, exit) == 0x72, "maneuver layout");
 
+/* The drive's update: route set, 300 m to manoeuvre 3 of 9 on Rua Atual. */
+static const uint16_t good_list[] = { 3, 4, 5, 6, 7, 8 };
+static inline void good_update(struct update *u) {
+    memset(u, 0, sizeof *u);
+    u->has_state = 1; u->state = 1;
+    u->has_road = 1; u->road = "Rua Atual";
+    u->has_dist = 1; u->dist = 300;
+    u->has_dist_str = 1; u->dist_str = "300";
+    u->has_units = 1; u->units = 2;
+    u->count = 6; u->list = good_list;
+    u->has_mcount = 1; u->mcount = 9;
+}
+
 /* Calls rg's RouteGuidanceManeuverInformation for six manoeuvres (indices
  * 3 to 8: a right, a left, a slight left, keep left, a roundabout's third
  * exit at 90 degrees, the destination), then its RouteGuidanceUpdate with
@@ -53,7 +66,6 @@ _Static_assert(offsetof(struct maneuver, angles) == 0x68 && offsetof(struct mane
  * LaneGuidanceInformation; the sum of what they returned. */
 static inline long drive_route(void *rg) {
     void **vt = *(void ***)rg;
-    static const uint16_t list[] = { 3, 4, 5, 6, 7, 8 };
     static const char *const roads[] = { "Rua Um", "Rua Dois", "Avenida Tres", "A1", "Rotunda", "" };
     static const char *const dists[] = { "120", "450", "1.2", "3", "800", "50" };
     static const unsigned char types[] = { 2, 1, 49, 13, 30, 12 };
@@ -61,7 +73,7 @@ static inline long drive_route(void *rg) {
     for (int i = 0; i < 6; i++) {
         struct maneuver m;
         memset(&m, 0, sizeof m);
-        m.index = list[i];
+        m.index = good_list[i];
         m.has_type = 1; m.type = types[i];
         m.has_road = 1; m.road = roads[i];
         m.has_desc = 1; m.desc = i == 5 ? "Destino" : "";
@@ -72,14 +84,7 @@ static inline long drive_route(void *rg) {
         r += ((cb)vt[1])(rg, &m);
     }
     struct update u;
-    memset(&u, 0, sizeof u);
-    u.has_state = 1; u.state = 1;
-    u.has_road = 1; u.road = "Rua Atual";
-    u.has_dist = 1; u.dist = 300;
-    u.has_dist_str = 1; u.dist_str = "300";
-    u.has_units = 1; u.units = 2;
-    u.count = 6; u.list = list;
-    u.has_mcount = 1; u.mcount = 9;
+    good_update(&u);
     r += ((cb)vt[0])(rg, &u);
     r += ((cb)vt[2])(rg, &u);   /* lane guidance: passed on untouched */
     return r;

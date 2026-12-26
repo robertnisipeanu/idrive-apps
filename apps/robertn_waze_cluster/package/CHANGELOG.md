@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.11.4
+
+Maintenance update for the map controls. Your driver profiles and map settings stay as you set them.
+
 ## 0.11.3
 
 On iDrive 8, the two checkboxes that do not work there are gone: **Hide

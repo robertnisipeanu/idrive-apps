@@ -28,16 +28,10 @@
 #include "../src/scene_file.h"
 #include "cluster_render/protocol.h"
 #include "fake_graph.h"
+#include "test_dir.h"
+#include "test_ok.h"
 
 using namespace crs;
-
-static int failures;
-
-static void ok(const char *name, bool cond)
-{
-    std::printf("%-4s %s\n", cond ? "ok" : "FAIL", name);
-    if (!cond) failures++;
-}
 
 static void write_file(const std::string &path, const std::string &text, mode_t mode = 0644)
 {
@@ -45,7 +39,7 @@ static void write_file(const std::string &path, const std::string &text, mode_t 
     chmod(path.c_str(), mode);
 }
 
-static void sha256()
+static void sha256(const std::string &dir)
 {
     const std::string abc = "abc", two = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
     ok("sha256 of nothing", sha256_hex(nullptr, 0) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
@@ -53,7 +47,7 @@ static void sha256()
                             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     ok("sha256 of two blocks", sha256_hex((const uint8_t *)two.data(), two.size()) ==
                                    "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
-    const std::string path = "/tmp/crs-scene-test-" + std::to_string(getpid()) + ".bin";
+    const std::string path = dir + "/digest.bin";
     write_file(path, std::string(1000000, 'a'));
     ok("sha256 of a million bytes, read in chunks",
        sha256_file(path) == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
@@ -339,15 +333,13 @@ static void sequence_clock()
 
 int main()
 {
-    char tmpl[] = "/tmp/crs-scene-test-XXXXXX";
-    const std::string dir = mkdtemp(tmpl) ? tmpl : "";
-    sha256();
+    TestDir fixture;
+    const std::string dir = fixture.path();
+    sha256(dir);
     checks(dir);
     parsing();
     edits(dir);
     sequence_clock();
-    const int removed = std::system(("rm -rf " + dir).c_str());
-    (void)removed;
     std::printf(failures ? "%d FAILED\n" : "all ok\n", failures);
     return failures ? 1 : 0;
 }

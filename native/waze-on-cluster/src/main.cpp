@@ -210,9 +210,6 @@ public:
         log_seq_ = 0;
         last_.clear();
     }
-    /* The map does not depend on the app: it stays while CarPlay is on the
-     * CID and the app's page is hidden. */
-    void on_owner_gone() override {}
 
     /* The navigation's next manoeuvre (guidance_link.h); none while it
      * does not guide. */

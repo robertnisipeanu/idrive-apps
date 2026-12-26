@@ -2,9 +2,8 @@
  * Copyright (C) 2026 Robert Nisipeanu */
 /* Host test for the launcher built for the host (argv[1]) on a head unit
  * that refuses it (refused.h): one without hwvariant= and one whose
- * software has no libvsomeip3; and on HIGH and HIGH F; a fake
- * cluster-render-idrive7 beside it records whether the generation's
- * service starts.
+ * software has no libvsomeip3; and on HIGH and HIGH F. Fake services beside
+ * a private copy of the launcher record which generation it starts.
  *
  *   refused_test build/host/cluster-render   (from cluster-render's folder) */
 #include <cerrno>
@@ -22,6 +21,7 @@
 #include <unistd.h>
 
 #include "cluster_render/protocol.h"
+#include "test_dir.h"
 
 static int failures;
 
@@ -54,6 +54,10 @@ static pid_t run(const char *cmdline, bool vsomeip3 = true, const char *gen = "g
     unlink(marker.c_str());
     unlink(status_file.c_str());
     const pid_t pid = fork();
+    if (pid < 0) {
+        std::perror("fork");
+        std::exit(1);
+    }
     if (pid == 0) {
         setenv("WOC_CMDLINE", (dir + "/cmdline").c_str(), 1);
         setenv("WOC_VSOMEIP3", (dir + "/libvsomeip3.so.3").c_str(), 1);
@@ -95,35 +99,70 @@ static std::string ask(const std::string &json)
     return out;
 }
 
+static bool reaped(pid_t pid, int *st, int flags)
+{
+    pid_t child;
+    do {
+        child = waitpid(pid, st, flags);
+    } while (child < 0 && errno == EINTR);
+    if (child < 0) {
+        std::perror("waitpid");
+        std::exit(1);
+    }
+    return child == pid;
+}
+
 /* The child's exit status within ms, or -1 while it runs. */
 static int exited(pid_t pid, int ms)
 {
     int st = 0;
     for (int t = 0; t <= ms; t += 20) {
-        if (waitpid(pid, &st, WNOHANG) == pid)
+        if (reaped(pid, &st, WNOHANG))
             return WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
         usleep(20000);
     }
     return -1;
 }
 
+static int finish(pid_t pid)
+{
+    const int code = exited(pid, 3000);
+    if (code < 0) {
+        if (kill(pid, SIGKILL) != 0) {
+            std::perror("kill");
+            std::exit(1);
+        }
+        reaped(pid, nullptr, 0);
+    }
+    return code;
+}
+
 int main(int argc, char **argv)
 {
-    char tmpl[] = "/tmp/crs-refused-XXXXXX";
-    if (argc < 2 || !mkdtemp(tmpl))
+    /* An inherited SIG_IGN would let the kernel recycle a child PID before waitpid. */
+    if (argc < 2 || std::signal(SIGCHLD, SIG_DFL) == SIG_ERR)
         return 1;
-    dir = tmpl;
-    launcher = argv[1];
+    static TestDir fixture;
+    dir = fixture.path();
+    launcher = dir + "/cluster-render";
+    std::ifstream source(argv[1], std::ios::binary);
+    std::ofstream copy(launcher, std::ios::binary);
+    copy << source.rdbuf();
+    copy.close();
+    if (!copy || chmod(launcher.c_str(), 0700) != 0)
+        return 1;
     sock = dir + "/render.sock";
     status_file = dir + "/status.txt";
     marker = dir + "/started";
     /* The service the launcher would start, beside it. */
-    const std::string fake = launcher.substr(0, launcher.rfind('/') + 1) + "cluster-render-idrive7";
-    std::ofstream(fake) << "#!/bin/sh\ntouch '" << marker << "'\n";
-    chmod(fake.c_str(), 0755);
-    const std::string fake8 = launcher.substr(0, launcher.rfind('/') + 1) + "cluster-render-idrive8";
-    std::ofstream(fake8) << "#!/bin/sh\ntouch '" << marker << "'\n";
-    chmod(fake8.c_str(), 0755);
+    for (const char *generation : {"7", "8"}) {
+        const std::string fake = launcher + "-idrive" + generation;
+        std::ofstream script(fake);
+        script << "#!/bin/sh\necho " << generation << " > '" << marker << "'\n";
+        script.close();
+        if (!script || chmod(fake.c_str(), 0700) != 0)
+            return 1;
+    }
     const bool proc = access("/proc/self/exe", F_OK) == 0;
 
     pid_t pid = run("console=ttyS0 quiet\n");
@@ -138,10 +177,10 @@ int main(int argc, char **argv)
            j["reason"] == "not supported on this car (head unit: unknown variant is not supported (no hwvariant= on the kernel command line))", hello);
     ok("no hwvariant=: the status file says so",
        slurp(status_file) == "not supported on this car (head unit: unknown variant is not supported (no hwvariant= on the kernel command line))\n", slurp(status_file));
-    ok("no hwvariant=: still up after its clients", exited(pid, 1000) == -1);
+    bool running = exited(pid, 1000) == -1;
+    ok("no hwvariant=: still up after its clients", running);
     ok("no hwvariant=: the generation's service never started", access(marker.c_str(), F_OK) != 0);
-    kill(pid, SIGTERM);
-    ok("no hwvariant=: a SIGTERM ends it with 0", exited(pid, 3000) == 0);
+    ok("no hwvariant=: a SIGTERM ends it with 0", running && kill(pid, SIGTERM) == 0 && finish(pid) == 0);
     ok("no hwvariant=: its socket is gone", access(sock.c_str(), F_OK) != 0);
 
     const std::string no3 = "not supported on this car (head unit: software without vsomeip 3 is not supported (no libvsomeip3.so.3))";
@@ -149,40 +188,30 @@ int main(int argc, char **argv)
     const std::string st3 = ask("{\"op\":\"status\"}");
     ok("HIGH without libvsomeip3: a status request is told not supported", cr::parse_json(st3, &j) && j["ev"] == "status" && j["text"] == no3 + "\n", st3);
     ok("HIGH without libvsomeip3: the status file says so", slurp(status_file) == no3 + "\n", slurp(status_file));
-    ok("HIGH without libvsomeip3: still up", exited(pid, 1000) == -1);
+    running = exited(pid, 1000) == -1;
+    ok("HIGH without libvsomeip3: still up", running);
     ok("HIGH without libvsomeip3: the generation's service never started", access(marker.c_str(), F_OK) != 0);
-    kill(pid, SIGTERM);
-    ok("HIGH without libvsomeip3: a SIGTERM ends it with 0", exited(pid, 3000) == 0);
+    ok("HIGH without libvsomeip3: a SIGTERM ends it with 0", running && kill(pid, SIGTERM) == 0 && finish(pid) == 0);
 
     pid = run("console=ttyS0 hwtype=MGU hwgen=21 hwvariant=HIGH quiet\n", false, "generation=8");
-    const int code8 = exited(pid, 3000);
-    if (code8 < 0)
-        kill(pid, SIGKILL), waitpid(pid, nullptr, 0);
+    const int code8 = finish(pid);
     ok("iDrive 8 without libvsomeip3: refused too, the generation's service never started", code8 < 0 &&
        slurp(status_file) == no3 + "\n" && access(marker.c_str(), F_OK) != 0, "exit " + std::to_string(code8));
     pid = run("console=ttyS0 hwtype=MGU hwgen=21 hwvariant=HIGH quiet\n", true, "generation=8");
-    const int with8 = exited(pid, 3000);
-    if (with8 < 0)
-        kill(pid, SIGKILL), waitpid(pid, nullptr, 0);
+    const int with8 = finish(pid);
     ok("iDrive 8 with libvsomeip3: goes on to start the generation's service", with8 >= 0 &&
-       access(status_file.c_str(), F_OK) != 0 && (!proc || access(marker.c_str(), F_OK) == 0), "exit " + std::to_string(with8));
+       access(status_file.c_str(), F_OK) != 0 && (!proc || (with8 == 0 && slurp(marker) == "8\n")), "exit " + std::to_string(with8));
 
     for (const char *unit : {"HIGH", "HIGHF"}) {
         pid = run(("console=ttyS0 hwvariant=" + std::string(unit) + " quiet\n").c_str());
-        const int code = exited(pid, 3000);
-        if (code < 0)
-            kill(pid, SIGKILL), waitpid(pid, nullptr, 0);
+        const int code = finish(pid);
         ok((std::string(unit) + ": goes on to start the generation's service").c_str(), code >= 0 &&
-           access(status_file.c_str(), F_OK) != 0 && (!proc || access(marker.c_str(), F_OK) == 0), "exit " + std::to_string(code));
+           access(status_file.c_str(), F_OK) != 0 && (!proc || (code == 0 && slurp(marker) == "7\n")), "exit " + std::to_string(code));
     }
 
     const std::string unit = slurp("systemd/cluster-render.service");
     ok("cluster-render.service restarts on failure only", unit.find("\nRestart=on-failure\n") != std::string::npos);
 
-    unlink(fake.c_str());
-    unlink(fake8.c_str());
-    if (std::system(("rm -rf '" + dir + "'").c_str()) != 0)
-        std::printf("     could not remove %s\n", dir.c_str());
     std::printf("%s\n", failures ? "FAILED" : "all passed");
     return failures ? 1 : 0;
 }

@@ -13,6 +13,7 @@
  *                             that runs both
  */
 var path = require('path');
+var crypto = require('crypto');
 
 var RECOVERY = path.join(__dirname, '..', 'recovery.js');
 
@@ -34,4 +35,14 @@ function implementations() {
     return [{ name: 'js', command: js, boot: jsBoot }].concat(process.env.WOC_WATCHER ? [{ name: 'native', command: native, boot: nativeBoot }] : []);
 }
 
-module.exports = { command: command, implementations: implementations, RECOVERY: RECOVERY };
+/* A synthetic binary (no ELF, so no build-id): its original, and a patch of
+ * a few bytes, the size of one of ours. */
+function synthetic(seed) {
+    const h = crypto.createHash('sha512').update(seed).digest(), out = Buffer.alloc(65536);
+    for (let i = 0; i < out.length; i++) out[i] = h[i % h.length] ^ (i & 0xff);
+    const patched = Buffer.from(out);
+    [100, 2000, 30000].forEach((o) => { patched[o] ^= 0xff; });
+    return { original: out, patched };
+}
+
+module.exports = { synthetic: synthetic, command: command, implementations: implementations, RECOVERY: RECOVERY };

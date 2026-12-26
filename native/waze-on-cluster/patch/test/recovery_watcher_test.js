@@ -40,14 +40,6 @@ const BOOT = 'boot-1';
 const PLAN = 'wocplan 1\nbuild-id 00112233\nedit variant 10 0011 2233\nend 1\n';
 const BASE = 0x400000;
 
-function synthetic(seed) {
-    const h = crypto.createHash('sha512').update(seed).digest(), out = Buffer.alloc(65536);
-    for (let i = 0; i < out.length; i++) out[i] = h[i % h.length] ^ (i & 0xff);
-    const patched = Buffer.from(out);
-    [100, 2000, 30000].forEach((o) => { patched[o] ^= 0xff; });
-    return { original: out, patched };
-}
-
 const SYSTEMCTL = `#!/bin/sh
 D=\${0%/*}
 echo "$*" >> "$D/calls"
@@ -111,12 +103,12 @@ function world(impl, opts) {
         fs.utimesSync(p('recmgr.conf'), new Date(Date.now() - 3600e3), new Date(Date.now() - 3600e3));
         fs.writeFileSync(p('proc-stat'), 'cpu 1 2 3\nbtime ' + Math.floor(Date.now() / 1000 - 60) + '\nprocesses 9\n');
     }
-    const w = { dir, p, impl, bin: {}, carplay: p('bin', 'carplay'), aapd: p('bin', 'aapd'), aapdConf: p('bin', 'aapd.conf'), proc: null, patchId: {} };
-    w.bin.carplay = synthetic('carplay');
+    const w = { dir, p, impl, bin: {}, carplay: p('bin', 'carplay'), aapd: p('bin', 'aapd'), aapdConf: p('bin', 'aapd.conf'), patchId: {} };
+    w.bin.carplay = watcher.synthetic('carplay');
     fs.writeFileSync(w.carplay, w.bin.carplay.original, { mode: 0o755 });
     fs.chmodSync(w.carplay, 0o755);
     if (opts.aapd) {
-        fs.writeFileSync(w.aapd, synthetic('aapd').original, { mode: 0o755 });
+        fs.writeFileSync(w.aapd, watcher.synthetic('aapd').original, { mode: 0o755 });
         fs.writeFileSync(w.aapdConf, '{}\n');
     }
     w.env = Object.assign({}, process.env, {
@@ -268,15 +260,13 @@ function outcome(w) {
     const raw = {};
     ['boot-recovery.json', 'aa-boot-recovery.json', 'inmem-carplay.json', 'inmem-aapd.json'].forEach((n) => {
         let t = null;
-        try { t = fs.readFileSync(p2(w, 'var', n), 'utf8'); } catch (e) { return; }
+        try { t = fs.readFileSync(w.p('var', n), 'utf8'); } catch (e) { return; }
         raw[n] = t.split(w.dir).join('<W>').replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z/g, '<time>').replace(/ up \d+ s/g, '')
             .replace(/"(at|ino|mtime)":\d+/g, '"$1":<n>');
     });
     return { raw, carplay: st('carplay'), aapd: st('aapd'), record: rec, armed: w.armed(), aaArmed: w.armed('aapd'), started: w.started(),
         carplayFile: sha(fs.readFileSync(w.carplay)) === sha(w.bin.carplay.original) ? 'original' : 'other', log: lines };
 }
-
-function p2(w, ...x) { return path.join(w.dir, ...x); }
 
 const cases = [];
 function test(name, fn, opts) { cases.push({ name, fn, opts }); }
@@ -295,15 +285,18 @@ test('a healthy run of a patch on trial confirms the start and records the patch
     assert(w.armed(), 'still armed');
 }, { healthy: 400 });
 
-test('a crash of a patch not proven where recmgr loaded carplay: turned off at once, carplay started again', async (w) => {
+async function crashUnproven(w) {
     w.inmem({ proven: false, trial: false });
     w.runs('carplay', 'run-1', 4001);
     w.onStart('carplay', 'run-2', 4002);
     w.start();
-    await w.probed();
-    await sleep(200);
+    await w.observed('carplay', 'run-1', 4001);
     w.ends('carplay', 'run-1', 4001, 'crash');
     await until(() => w.started().length > 0, 9000, 'the start');
+}
+
+test('a crash of a patch not proven where recmgr loaded carplay: turned off at once, carplay started again', async (w) => {
+    await crashUnproven(w);
     await sleep(300);
     assert.deepStrictEqual(await w.stop(), { code: 0, signal: null });
     const rec = w.record(), st = w.state('carplay');
@@ -490,27 +483,13 @@ test('aapd\'s patch in memory on trial: a healthy run records it proven and make
 }, { aapd: true, healthy: 400 });
 
 test('recmgr\'s list as it stood in an earlier boot (recmgr-seen.json): a crash turns the patch off and carplay is started again', async (w) => {
-    w.inmem({ proven: false, trial: false });
-    w.runs('carplay', 'run-1', 4001);
-    w.onStart('carplay', 'run-2', 4002);
-    w.start();
-    await w.probed();
-    await sleep(200);
-    w.ends('carplay', 'run-1', 4001, 'crash');
-    await until(() => w.started().length > 0, 9000, 'the start');
+    await crashUnproven(w);
     assert.deepStrictEqual(await w.stop(), { code: 0, signal: null });
     assert(w.record().enabled === false && w.record().future.kept[1] === 'two', JSON.stringify(w.record()));
 }, { recmgr: 'seen' });
 
 test('recmgr\'s list older than the boot (btime): a crash turns the patch off and carplay is started again', async (w) => {
-    w.inmem({ proven: false, trial: false });
-    w.runs('carplay', 'run-1', 4001);
-    w.onStart('carplay', 'run-2', 4002);
-    w.start();
-    await w.probed();
-    await sleep(200);
-    w.ends('carplay', 'run-1', 4001, 'crash');
-    await until(() => w.started().length > 0, 9000, 'the start');
+    await crashUnproven(w);
     assert.deepStrictEqual(await w.stop(), { code: 0, signal: null });
     assert(w.record().enabled === false);
 }, { recmgr: 'btime' });
@@ -632,7 +611,6 @@ async function starterDiesWithWatcher() {
     const fake = w.p('fake-recovery.js'), pidFile = w.p('starter.pid'), term = w.p('starter.term');
     fs.writeFileSync(fake, 'var fs = require("fs"); fs.writeFileSync(' + JSON.stringify(pidFile) + ', String(process.pid));\n' +
         'process.on("SIGTERM", function () { fs.writeFileSync(' + JSON.stringify(term) + ', "term"); process.exit(0); });\nsetTimeout(function () {}, 30000);\n');
-    w.env.WOC_RECOVERY_JS = fake;
     const c = impl.command(w.env);
     c.env.WOC_RECOVERY_JS = fake;
     const child = cp.spawn(c.file, c.args, { env: c.env, stdio: 'ignore' });

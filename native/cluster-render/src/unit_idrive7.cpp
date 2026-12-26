@@ -52,6 +52,17 @@ void renderer_events(RamsesConsole *console, SlotManager *slots)
 
 int start(const cld::Config &cfg, char **)
 {
+    /* The log writer started by service_config must inherit the signal mask. */
+    sigset_t sigs;
+    sigemptyset(&sigs);
+    sigaddset(&sigs, SIGINT);
+    sigaddset(&sigs, SIGTERM);
+    const int mask_error = pthread_sigmask(SIG_BLOCK, &sigs, nullptr);
+    if (mask_error) {
+        log_error("pthread_sigmask: %s", strerror(mask_error));
+        return 1;
+    }
+
     ServiceConfig sc;
     std::string err;
     if (!service_config(cfg, 7, &sc, &err)) {
@@ -59,11 +70,6 @@ int start(const cld::Config &cfg, char **)
         return 1;
     }
 
-    sigset_t sigs;
-    sigemptyset(&sigs);
-    sigaddset(&sigs, SIGINT);
-    sigaddset(&sigs, SIGTERM);
-    pthread_sigmask(SIG_BLOCK, &sigs, nullptr);
     const int sig_fd = signalfd(-1, &sigs, SFD_CLOEXEC);
     if (sig_fd < 0) {
         log_error("signalfd: %s", strerror(errno));

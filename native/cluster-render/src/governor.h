@@ -142,7 +142,6 @@ private:
     struct Event {
         int64_t at;
         Evidence kind;
-        std::string detail;
     };
     void prune(int64_t now_ms);
     std::string summary() const;

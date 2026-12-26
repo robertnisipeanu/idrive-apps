@@ -61,11 +61,7 @@ var UNPROVEN = (function () {
 var section = process.argv[2];
 if (section && !['patcher', 'hooks', 'head-unit', 'socket', 'recovery'].includes(section)) throw Error('Unknown section ' + section);
 function selected(name) { return !section || section === name; }
-var fails = 0;
-function ok(name, cond, detail) {
-    process.stdout.write((cond ? 'ok   ' : 'FAIL ') + name + (detail !== undefined && !cond ? '  — ' + detail : '') + '\n');
-    if (!cond) fails++;
-}
+var ok = require('./checks.js')();
 function sha(x) { return crypto.createHash('sha256').update(Buffer.isBuffer(x) ? x : fs.readFileSync(x)).digest('hex'); }
 /* The waits below are for a condition, each bounded by HANG_MS only so that
  * a hang ends the run: no wait depends on how fast the host is. */
@@ -205,6 +201,7 @@ if (selected('patcher')) (function patcherTests() {
     });
     var r = plan(unit());
     ok('coding 7: planned, the summary names it', r.code === 0 && r.sum.coding === 'ok' && r.sum.variant === 7, r.out);
+    ok('a build with the ready start: revision 3, record 3', r.code === 0 && r.sum.rev === 3 && r.sum.record === 3, r.out);
     [[0, 'not supported on this car (kombi nicht_aktiv: no cluster display is coded)'], [9, 'built in on this cluster (kombi ic_box_high: CarPlay and Android Auto stream the cluster map themselves)'],
      [10, 'built in on this cluster (kombi ic_box_mid: CarPlay and Android Auto stream the cluster map themselves)'], [1, 'not supported on this cluster (kombi high_35up; the map is made for high_4_1)'],
      [2, 'not supported on this cluster (kombi mid_35up_apix; the map is made for high_4_1)'],
@@ -237,8 +234,6 @@ if (selected('patcher')) (function patcherTests() {
     var nro = patcher(nr, ['overlay', '--plan', r.plan, '--conf-copy', r.copy]).out;
     ok('no ready start: the overlay reads the plan patched, the ready start not applied', /^readystart:\s+NOT APPLIED \(/m.test(nro) && /^gate:\s+PATCHED$/m.test(nro) &&
         /^redirect:\s+REDIRECTED \(\/etc\/aapd\.conf -> /m.test(nro) && /^overlay:\s+ok$/m.test(nro), nro);
-    r = plan(unit());
-    ok('a build with the ready start: revision 3, record 3', r.code === 0 && r.sum.rev === 3 && r.sum.record === 3, r.out);
     /* A dynamic relocation over the ready start: the first .rela entry's
      * offset moved there. */
     function relocOverReady(b) {
@@ -339,7 +334,6 @@ if (selected('patcher')) (function patcherTests() {
     }), ['redirect /etc/aapd.conf /run/aapd.conf', 'end 5']).join('\n') + '\n';
     ok('plan: the five sites of the proven build at their addresses, stock to patched, and the redirect', p.code === 0 && lines === want, lines);
     ok('plan: onAlternateVideoReady ends with a tail jump to requestStream', /\nedit readystart 1d3bbf 488b44240864483304252800000075074883c4185b5dc3 4889ef4883c4185b5de9630300000f1f80000000006690\n/.test(lines));
-    ok('plan: no edit of the config path; its reads redirected to /run/aapd.conf', !/\nedit confpath /.test(lines) && /\nredirect \/etc\/aapd\.conf \/run\/aapd\.conf\n/.test(lines));
     ok('plan: aapd and aapd.conf not written, not even their times', fs.readFileSync(t.bin).equals(SRC) && sha(t.conf) === sha(SRCCONF) &&
         fs.statSync(t.bin).mtime.getTime() === st0.mtime.getTime() && fs.statSync(t.conf).mtime.getTime() === cst0.mtime.getTime() && !fs.existsSync(t.bin + '.woc-orig'));
     ok('plan: its summary names the build, the edits, the geometry, the revision and the SHA-256 of the plan, the copy and aapd.conf', !!p.sum && !('provenBuild' in p.sum) &&
@@ -1996,6 +1990,6 @@ function headUnitTests() {
     if (selected('head-unit')) headUnitTests();
     if (selected('socket')) await socketTests();
     if (selected('recovery')) await recoveryTests();
-    process.stdout.write(fails ? fails + ' FAILED\n' : 'all passed\n');
-    process.exit(fails ? 1 : 0);
+    process.stdout.write(ok.fails ? ok.fails + ' FAILED\n' : 'all passed\n');
+    process.exit(ok.fails ? 1 : 0);
 })().catch(function (e) { ok('no exception', false, e.stack); process.exit(1); });

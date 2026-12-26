@@ -246,7 +246,7 @@ bool console_interesting(const std::string &line, const std::vector<uint64_t> &s
     return interesting_with_tokens(line, tokens);
 }
 
-RamsesConsole::RamsesConsole(const std::vector<uint64_t> &scenes) : scenes_(scenes)
+RamsesConsole::RamsesConsole(const std::vector<uint64_t> &scenes)
 {
     scene_tokens_.reserve(scenes.size() * 3);
     append_scene_tokens(scenes, &scene_tokens_);
@@ -395,17 +395,26 @@ void RamsesConsole::run()
 
 void RamsesConsole::feed(const char *s, size_t n, int64_t now_ms)
 {
-    if (is_periodic_raw(s, n)) {
-        static const std::string kPeriodic("ramses.Periodic");
-        std::lock_guard<std::mutex> lock(mutex_);
-        contexts_[contexts_.count(kPeriodic) || contexts_.size() < kMaxContexts ? kPeriodic : "other"]++;
+    const auto count_line = [&](const std::string &context, bool ramses) {
+        contexts_[contexts_.count(context) || contexts_.size() < kMaxContexts ? context : "other"]++;
         lines_++;
         last_ms_ = now_ms;
+        if (!ramses)
+            return;
         if (ramses_ms_ < 0 || now_ms - ramses_ms_ > kQuietMs) {
+            /* Every context was quiet: the DLT daemon's default level, which
+             * set ramses.Client off with the others, set it on again (its line
+             * is never printed: ramses.Ramsh, which prints them, gets the new
+             * level after ramses.Client). */
             live_since_ = now_ms;
             client_off_ = false;
         }
         ramses_ms_ = now_ms;
+    };
+    if (is_periodic_raw(s, n)) {
+        static const std::string kPeriodic("ramses.Periodic");
+        std::lock_guard<std::mutex> lock(mutex_);
+        count_line(kPeriodic, true);
         if (periodic_since_ms_ < 0 || now_ms - periodic_since_ms_ >= kPeriodicEveryMs)
             periodic_since_ms_ = now_ms;
         if (now_ms - periodic_since_ms_ < kPeriodicBurstMs) {
@@ -426,20 +435,9 @@ void RamsesConsole::feed(const char *s, size_t n, int64_t now_ms)
         write_all(out_, s, n);
     const std::string context = ramses ? line_context(line) : "other";
     std::lock_guard<std::mutex> lock(mutex_);
-    contexts_[contexts_.count(context) || contexts_.size() < kMaxContexts ? context : "other"]++;
-    lines_++;
-    last_ms_ = now_ms;
+    count_line(context, ramses);
     if (!ramses)
         return;
-    if (ramses_ms_ < 0 || now_ms - ramses_ms_ > kQuietMs) {
-        /* Every context was quiet: the DLT daemon's default level, which
-         * set ramses.Client off with the others, set it on again (its line
-         * is never printed: ramses.Ramsh, which prints them, gets the new
-         * level after ramses.Client). */
-        live_since_ = now_ms;
-        client_off_ = false;
-    }
-    ramses_ms_ = now_ms;
     const int level = level_change(line, "ramses.Client");
     if (level >= 0 || (context == "ramses.Client" && client_off_)) {
         const bool off = level >= 0 && level < 4;   /* below INFO */

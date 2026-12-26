@@ -40,11 +40,7 @@ var KNOWN_LIBS = {
     '10446b6de0d99272': { refused: /^SetMargins: / },
 };
 
-var fails = 0;
-function ok(name, cond, detail) {
-    process.stdout.write((cond ? 'ok   ' : 'FAIL ') + name + (detail !== undefined && !cond ? '  — ' + detail : '') + '\n');
-    if (!cond) fails++;
-}
+var ok = require('./checks.js')();
 function sha(b) { return crypto.createHash('sha256').update(b).digest('hex'); }
 function json(x) { return JSON.stringify(x); }
 
@@ -56,7 +52,7 @@ var libs = [process.env.CINEMO_AA_LIB || ''].concat(list(process.env.CINEMO_AA_L
 var aapds = [process.env.AAPD_BIN || ''].concat(list(process.env.AAPD_BINS)).filter(function (p, i, a) { return p && a.indexOf(p) === i; });
 if (!libs.some(function (p) { return fs.existsSync(p); }) || !aapds.some(function (p) { return fs.existsSync(p); })) {
     process.stdout.write('SKIP: set CINEMO_AA_LIB to a copy of the unit\'s /usr/lib/cinemo/libNmeAndroidAuto.so and AAPD_BIN to its /usr/bin/aapd\n');
-    process.exit(fails ? 1 : 0);
+    process.exit(ok.fails ? 1 : 0);
 }
 
 var LIB = null, AAPD = null;
@@ -84,7 +80,7 @@ aapds.forEach(function (p) {
 });
 if (!LIB || !AAPD) {
     process.stdout.write('skip the perturbations: the references are not among the builds\n');
-    process.exit(fails ? 1 : 0);
+    process.exit(ok.fails ? 1 : 0);
 }
 
 ok('the references with every check off: the same facts', json(L.lib(LIB, { off: L.CHECKS }).facts) === json(LIB_FACTS) &&
@@ -164,5 +160,5 @@ CASES.forEach(function (t) {
 var d2 = swap(Buffer.from(AAPD), [0xba, 0x01, 0, 0, 0, 0x4c, 0x89, 0xe6, 0x4c, 0x89, 0xef, 0x41, 0xff, 0xd6], [0xba, 0x02, 0, 0, 0, 0x4c, 0x89, 0xe6, 0x4c, 0x89, 0xef, 0x41, 0xff, 0xd6]);
 ok('aapd: GetDisplay(2): located with display 2', L.aapd(d2, LIB_FACTS.getdisplay).facts.display === 2);
 
-process.stdout.write(fails ? ('\n' + fails + ' check(s) failed\n') : '\nall checks passed\n');
-process.exit(fails ? 1 : 0);
+process.stdout.write(ok.fails ? ('\n' + ok.fails + ' check(s) failed\n') : '\nall checks passed\n');
+process.exit(ok.fails ? 1 : 0);

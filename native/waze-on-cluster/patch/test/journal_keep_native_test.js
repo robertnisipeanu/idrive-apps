@@ -14,7 +14,6 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
-const crypto = require('crypto');
 const keeper = require('./keeper.js');
 const tmp = require('./tmp.js');
 
@@ -83,7 +82,7 @@ function journal(n, liveOnly) {
         else if (r === 3) out.push(entry({ _SYSTEMD_UNIT: unit, SYSLOG_IDENTIFIER: ident, _PID: '42', MESSAGE: pick(TRIGGERS) }));
         else if (r === 4) out.push(entry({ _SYSTEMD_UNIT: unit, SYSLOG_IDENTIFIER: ident, _PID: '7', MESSAGE: 'line one\r\nline two\n\nthree ' + words(3) }));
         else if (r === 5) {
-            const b = Buffer.concat([Buffer.from('bin '), crypto.randomBytes(0), Buffer.from([0xff, 0xc3, 0x28, 0xe2, 0x82, 0x41, 0xf0, 0x9f, 0x92, 0xa5, 0xed, 0xa0, 0x80, 0x0a, 0x7a])]);
+            const b = Buffer.concat([Buffer.from('bin '), Buffer.from([0xff, 0xc3, 0x28, 0xe2, 0x82, 0x41, 0xf0, 0x9f, 0x92, 0xa5, 0xed, 0xa0, 0x80, 0x0a, 0x7a])]);
             out.push(entry({ _SYSTEMD_UNIT: unit, SYSLOG_IDENTIFIER: [0x63, 0x70], _PID: '8', MESSAGE: Array.from(b) }));
         } else if (r === 6) {
             /* past LINE_MAX, a multi-byte character across the cut */
@@ -283,7 +282,7 @@ test('keep shutdown over the same files: the same file kept, condensed, windowed
         fs.writeFileSync(path.join(kept, 'journal-20261101T000000Z-shutdown-2.log'), 'old');
         fs.writeFileSync(path.join(kept, 'other.txt'), 'kept');
         const env = Object.assign({}, process.env, { WOC_JOURNAL_DIR: ram, WOC_JOURNAL_KEPT: kept });
-        const r = keeper.implementations().find((x) => x.name === impl.name).command(['keep', 'shutdown']);
+        const r = impl.command(['keep', 'shutdown']);
         const res = require('child_process').spawnSync(r.file, r.args, { env, encoding: 'utf8' });
         assert.strictEqual(res.status, 0, impl.name + ': ' + res.stderr);
         assert(/^journal-keep: kept journal-\d{8}T\d{6}Z-shutdown\.log$/.test(res.stdout.trim()), impl.name + ': ' + res.stdout);

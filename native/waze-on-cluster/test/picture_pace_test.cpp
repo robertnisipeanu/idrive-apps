@@ -15,15 +15,9 @@
 #include <vector>
 
 #include "../src/picture_pace.h"
+#include "check.h"
 
 using namespace woc;
-
-static int failures;
-static void ok(const char *name, bool cond)
-{
-    std::printf("%-4s %s\n", cond ? "ok" : "FAIL", name);
-    if (!cond) failures++;
-}
 
 /* Frames at times t (ascending), each given its picture when due, or late,
  * as the producer gives it, when no newer frame came by its late time.

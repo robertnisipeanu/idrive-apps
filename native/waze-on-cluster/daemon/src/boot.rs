@@ -29,9 +29,9 @@ use std::os::unix::process::CommandExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::files::*;
-use crate::json::Json;
+use crate::json::{js_number as num, Json};
 use crate::sys::*;
-use crate::watcher::{cfg, log, make_target, new_arm, note, num, threshold, Cfg, Rec, State, Target};
+use crate::watcher::{cfg, log, make_target, new_arm, note, threshold, Cfg, Rec, State, Target};
 
 /* recovery.js's constants */
 const CLOCK_FLOOR_MS: f64 = 1735689600000.0;

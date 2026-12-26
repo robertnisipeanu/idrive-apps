@@ -507,23 +507,20 @@ public:
         }
         cv_work_.notify_all();
         for (std::thread &t : workers_)
-            if (t.joinable())
-                t.join();
+            t.join();
     }
 
     void run(const uint8_t *atlas, uint32_t w, uint32_t h, uint8_t *out, uint32_t n, uint64_t *cpu_ns)
     {
         std::lock_guard<std::mutex> call_lock(call_mu_);
         const uint32_t want = n - 1;
-        if (workers_.size() < want) {
-            try {
-                while (workers_.size() < want) {
-                    const uint32_t idx = (uint32_t)workers_.size();
-                    workers_.emplace_back([this, idx] { worker(idx); });
-                }
-            } catch (const std::system_error &) {
-                /* No thread to spare: pack with the workers already running. */
+        try {
+            while (workers_.size() < want) {
+                const uint32_t idx = (uint32_t)workers_.size();
+                workers_.emplace_back([this, idx] { worker(idx); });
             }
+        } catch (const std::system_error &) {
+            /* No thread to spare: pack with the workers already running. */
         }
         const uint32_t active_workers = std::min<uint32_t>(want, (uint32_t)workers_.size());
         const uint32_t parts = active_workers + 1;

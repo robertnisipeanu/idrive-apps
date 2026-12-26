@@ -37,6 +37,7 @@
 
 #include "fake_msdk.h"
 #include "video_producer.h"
+#include "check.h"
 
 static int joins, leaves;
 static bool bus_up;
@@ -49,13 +50,6 @@ void ias_avbbridge_destroy_receiver(void *) { ++leaves; }
 using fake_msdk::access_unit;
 using woc::VideoConfig;
 using woc::VideoProducer;
-
-static int failures;
-static void ok(const char *name, bool cond)
-{
-    std::printf("%-4s %s\n", cond ? "ok" : "FAIL", name);
-    if (!cond) failures++;
-}
 
 static int64_t now_ms()
 {

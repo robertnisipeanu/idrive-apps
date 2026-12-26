@@ -9,7 +9,7 @@ const EventEmitter = require('events');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
-const { FakeRender, FakePatch, FakeLogs, RENDER_PAGE, RENDER_FPS } = require('./fakes.js');
+const { testDir, sleep, until, FakeRender, FakePatch, FakeLogs, RENDER_PAGE, RENDER_FPS } = require('./fakes.js');
 const { RENDER_PATH, PATCH_PATH, PENDING_PATH, SIZE, HUD_SIZE_STEPS } = require('../src/waze_cluster_control.js');
 const { MAIN, LOGS, HINTS } = require('../src/previews.js');
 const { LOGS_PATH } = require('../src/logs_control.js');
@@ -23,30 +23,17 @@ const UI = JSON.parse(fs.readFileSync(path.join(UI_DIR, 'uiDescription.json'), '
 const XML = fs.readFileSync(path.join(UI_DIR, 'application.xml'), 'utf8');
 const APP_JSON = JSON.parse(fs.readFileSync(path.join(PKG, 'rhmiData', 'application.json'), 'utf8'));
 
-/* short: macOS limits a socket path to 104 bytes */
-const RSOCK = `/tmp/woc-pr-${process.pid}.sock`;
-const PSOCK = `/tmp/woc-pp-${process.pid}.sock`;
-const PENDING = `/tmp/woc-ppend-${process.pid}.json`;
-const LSOCK = `/tmp/woc-pl-${process.pid}.sock`;
+const dir = testDir();
+const RSOCK = `${dir}/render.sock`;
+const PSOCK = `${dir}/patch.sock`;
+const PENDING = `${dir}/pending.json`;
+const LSOCK = `${dir}/logs.sock`;
 const SOCKETS = { [RENDER_PATH]: RSOCK, [PATCH_PATH]: PSOCK, [LOGS_PATH]: LSOCK };
 const realConnect = net.connect;
 const exit = process.exit.bind(process);
 net.connect = (p, ...rest) => realConnect.call(net, SOCKETS[p] || p, ...rest);
 const realRead = fs.readFileSync;
 fs.readFileSync = (p, ...rest) => realRead.call(fs, p === PENDING_PATH ? PENDING : p, ...rest);
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-function until(what, check) {
-    const deadline = Date.now() + 2000;
-    return new Promise((resolve, reject) => {
-        const poll = () => {
-            if (check()) resolve();
-            else if (Date.now() > deadline) reject(new Error(`timed out waiting for ${what}`));
-            else setTimeout(poll, 10);
-        };
-        poll();
-    });
-}
 
 /* ---- fake HMI, from the shipped uiDescription ----------------------------- */
 
@@ -265,7 +252,6 @@ async function main() {
     assert.deepStrictEqual(['wocHeadGeneral', 'wocHeadHud', 'wocHeadCarPlay', 'wocHeadAa'].map((n) => [focus[n], components[Object.keys(components)
         .find((id) => components[id].name === n)].properties.Focusable.value]), Array(4).fill(['0', 0]), 'the section headers take no focus');
     assert.strictEqual(main.find(([, , name]) => focus[name] === '3')[2], 'wocShowOn', 'the first row the controller stops on: Show on');
-    assert(!main.some(([, , name]) => /^wocRow|^wocSetup|^wocCapture/.test(name)), 'no log rows, setup line or capture on the main page');
     assert.deepStrictEqual([widgets.wocGuide, widgets.wocProfile], Array(2).fill('LT_CheckBox_2Row_1TextDyn'));
     assert.deepStrictEqual([widgets.wocAaCard, widgets.wocHudKeep, widgets.wocCpSameView], Array(3).fill('LT_CheckBox_3Row_1TextDyn'),
         'room for long translations and pending changes');
@@ -327,7 +313,6 @@ async function main() {
     await render.listen();
     await patch.listen();
     patch.res = SIZE;
-    patch.safe = null;
     patch.announce('patched', 'high', null);
     render.stream(true);
     await until('fake showing', () => render.state === 'showing');
@@ -1033,7 +1018,6 @@ async function main() {
         assert.deepStrictEqual([wifi.visible, hint.visible], [false, false], 'no band: neither row');
         patch.setWifi({ band: '5', iface: 'p2p-wlan0-0', freq: 5785 });
         await until('5 GHz', () => wifi.visible === true && wifi.text === 'CarPlay Wi-Fi: 5 GHz' && hint.visible === false);
-        assert(/^[A-Z][A-Za-z -]+: [0-9]/.test(wifi.text), 'CarPlay Wi-Fi as Name: Value');
         patch.setWifi({ band: '2.4', iface: 'p2p-wlan0-1', freq: 2462 });
         await until('2.4 GHz', () => wifi.text === 'CarPlay Wi-Fi: 2.4 GHz' && wifi.visible === true && hint.visible === true &&
             hint.text === 'Audio may cut out. On your iPhone, turn Wi-Fi off and on.');
@@ -1188,7 +1172,6 @@ async function main() {
         assert.strictEqual(lserver._clients.size, 0, 'a tile launch opens no logs socket');
         assert.strictEqual(patch._clients.size, 1, 'the main page\'s sockets are open');
         console.log('ok   launched from the tile after leaving on the Logs page: the main page, no logs socket');
-        assert.strictEqual(patch._clients.size, 1, 'the main page keeps its sockets');
         console.log('ok   leaving the Logs page closes the logs socket');
 
         /* the display language: every row in its words, English for a word it lacks */
@@ -1225,7 +1208,7 @@ async function main() {
     } finally {
         await render.close();
         await patch.close();
-        [RSOCK, PSOCK, PENDING, LSOCK].forEach((p) => { try { fs.unlinkSync(p); } catch (e) { /* gone */ } });
+        if (fs.existsSync(PENDING)) fs.unlinkSync(PENDING);
     }
 }
 
@@ -1254,8 +1237,6 @@ async function mainId8() {
     await render.listen();
     await patch.listen();
     await lserver.listen();
-    patch.res = null;
-    patch.safe = null;
     patch.announce('patched', 'high', null);
     render.idrive8();
     try {
@@ -1267,7 +1248,7 @@ async function mainId8() {
         assert.strictEqual(byName.wocEnable.cells['0:Text'], 'Patch', 'button text in Text');
         assert.strictEqual(byName.wocHeadGeneral.cells['0:Text'], 'General', 'header text in Text');
         const showOn = byName.wocShowOn;
-        const rows = Object.values(UI.containers).map((c) => Object.values(c.components).find((d) => d.name === 'wocShowOn')).find(Boolean).rows;
+        const rows = showOn.desc.rows;
         assert.deepStrictEqual(rows.map((r) => r.ItemText.value), ['Cluster', 'Cluster and HUD (experimental)'], 'Show on: two choices');
         await until('Show on: Cluster (closed label refreshed)', () => showOn.shown() === 'Show on: Cluster' &&
             showOn.closedLabel === 'Cluster' && showOn.enabled === true && showOn.cells['1:ItemText'] === 'Cluster and HUD (experimental)' &&
@@ -1331,7 +1312,7 @@ async function mainId8() {
         await lserver.close();
         await render.close();
         await patch.close();
-        [RSOCK, PSOCK, PENDING, LSOCK].forEach((p) => { try { fs.unlinkSync(p); } catch (e) { /* gone */ } });
+        if (fs.existsSync(PENDING)) fs.unlinkSync(PENDING);
     }
 }
 

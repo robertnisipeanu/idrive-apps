@@ -9,15 +9,9 @@
 #include <cstdio>
 
 #include "../kit/frame_clock.h"
+#include "test_ok.h"
 
 using namespace crk;
-
-static int failures;
-static void ok(const char *name, bool cond)
-{
-    std::printf("%-4s %s\n", cond ? "ok" : "FAIL", name);
-    if (!cond) failures++;
-}
 
 /* The clock runs a main loop at tick_ms, sending whenever a frame is due;
  * returns the sends per second after the first two seconds and the largest
@@ -73,9 +67,6 @@ static void test_clock_rate()
     ok(name, r >= 28.0 && r <= 30.5);
 }
 
-/* Deadlines are absolute: a frame sent late does not shorten the next
- * interval, and deadlines that pass with nothing to send are skipped, not
- * made up as a burst. */
 static void test_clock_absolute_and_skip()
 {
     FrameClock c;
