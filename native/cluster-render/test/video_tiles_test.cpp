@@ -191,6 +191,7 @@ static void test_limit()
 
 static void test_picture()
 {
+    char line[160];
     const uint32_t sizes[][2] = {{1088, 480}, {1920, 720}, {68, 34}, {64, 32}, {1084, 478}, {700, 242}};
     for (const auto &s : sizes) {
         const uint32_t w = s[0], h = s[1];
@@ -206,6 +207,30 @@ static void test_picture()
         std::snprintf(b, sizeof b, "%ux%u: %.1f dB in %zu bytes, %.1f dB in %zu", w, h, best, most, less, half);
         ok(b, best > 40 && (w < 100 || less > 36) && best > less);
     }
+    /* Two colours of nearly the same luma: the chroma follows it all the way. */
+    const uint32_t w = 64, h = 32;
+    Bytes route(w * h * 3 / 2);
+    for (uint32_t y = 0; y < h; y++)
+        for (uint32_t x = 0; x < w; x++)
+            route[y * w + x] = (uint8_t)(163 + std::min(2u, x % 8));
+    for (uint32_t y = 0; y < h / 2; y++)
+        for (uint32_t x = 0; x < w / 2; x++) {
+            route[(h + y) * w + x] = x % 4 ? 156 : 150;
+            route[(h + y) * w + w / 2 + x] = x % 4 ? 50 : 106;
+        }
+    size_t taken;
+    const Bytes thin = drawn(code(route, w, h, tile_data_max(w, h), true, &taken), w, h);
+    int off = 0;
+    for (uint32_t y = 0; y < h; y++)
+        for (uint32_t x = 0; x < w; x++)
+            for (int k = 0; k < 3; k++) {
+                uint8_t rgb[3];
+                atlas_rgb(route.data(), w, h, (x + 0.5) / w, (y + 0.5) / h, rgb);
+                if (x % 8 < 7)   /* the last column blends with the next quarter's first */
+                    off = std::max(off, std::abs(rgb[k] - thin[(y * w + x) * 3 + k]));
+            }
+    std::snprintf(line, sizeof line, "two colours 2 levels of luma apart: at most %d off", off);
+    ok(line, off <= 12);
     /* A flat picture takes headers alone, and comes back as it was. */
     Bytes flat(1088 * 720, 90);
     size_t n;

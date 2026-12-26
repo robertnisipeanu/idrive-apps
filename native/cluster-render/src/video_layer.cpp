@@ -872,12 +872,14 @@ int64_t VideoLayer::tile_wait_ms(int64_t now_ms) const
     if (!front_pending_ || repeated_ || !tiles_ || !blocks_shown_ || tiles_ms_ < 0)
         return 0;
     const int64_t since = std::max<int64_t>(1, now_ms - tiles_ms_);
-    const int64_t short_by = (int64_t)tiles_->fair_bytes() - (int64_t)tile_limit();
-    if (short_by <= 0 || since >= kFairWaitMs)
-        return 0;
-    /* At the rate the bytes have come in since. */
-    const int64_t in = std::max<int64_t>(1, pacer_.allowance() - tiles_left_);
-    return std::min(kFairWaitMs - since, std::max<int64_t>(1, short_by * since / in));
+    const int64_t limit = (int64_t)tile_limit(), in = std::max<int64_t>(1, pacer_.allowance() - tiles_left_);
+    /* When limit comes to bytes, at the rate they have come in since. */
+    auto until = [&](size_t bytes) {
+        const int64_t short_by = (int64_t)bytes - limit;
+        return short_by <= 0 ? 0 : std::max<int64_t>(1, short_by * since / in);
+    };
+    const int64_t least = std::max(kFullWaitMs - since, until(tiles_->least_bytes()));
+    return std::max<int64_t>(0, std::min(kMostWaitMs - since, std::min(until(tiles_->fair_bytes()), least)));
 }
 
 bool VideoLayer::tiles_held() const

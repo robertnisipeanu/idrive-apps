@@ -279,12 +279,13 @@ private:
     int64_t tiles_ms_ = -1, tiles_left_ = 0;
     size_t tile_limit() const;
     /* Milliseconds until a new picture's tiles go; 0: now. Past the frame
-     * clock a picture waits, kFairWaitMs from the last at most, until the
-     * bytes saved up make it a fair one (TileUpload::kFairPrice). */
+     * clock a picture waits until the bytes saved up make it a fair one
+     * (TileUpload::kFairPrice), or from kFullWaitMs after the last on one of
+     * kLeastPrice; kMostWaitMs at most. */
     int64_t tile_wait_ms(int64_t now_ms) const;
     /* The budget holds too little for any tiles yet. */
     bool tiles_held() const;
-    static const int kFairWaitMs = 125;
+    static const int kFullWaitMs = 1000 / 15 - 1, kMostWaitMs = 125;
     /* Whether a new picture whose exact write takes raw bytes goes packed. */
     bool goes_packed(size_t raw) const;
     bool make_block_buffers(Graph *g);

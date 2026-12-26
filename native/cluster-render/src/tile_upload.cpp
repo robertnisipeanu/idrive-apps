@@ -165,6 +165,7 @@ bool TileUpload::plan(const uint8_t *atlas, size_t limit)
     if (any) {
         data = coder_.choose(std::min(limit - head, room));
         fair_bytes_ = head + coder_.bytes_at(kFairPrice);
+        least_bytes_ = head + coder_.bytes_at(kLeastPrice);
     }
     const size_t first = coder_.count(), table = tiles() * 4;
     if (behind_ && coder_.price() <= crk::kBestTilePrice && data + table < limit) {

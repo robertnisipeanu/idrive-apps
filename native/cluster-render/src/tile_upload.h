@@ -26,9 +26,10 @@ namespace crs {
 
 class TileUpload {
 public:
-    /* The highest price (crk::TileCoder) of a picture worth showing: coded at
-     * it, moving maps look about as good as in 4x4 blocks. */
-    static constexpr float kFairPrice = 650;
+    /* The highest prices (crk::TileCoder) of a picture worth showing at the
+     * full rate, and at 15 a second: coded at them, moving maps look at least
+     * about as good as in 4x4 blocks. */
+    static constexpr float kFairPrice = 650, kLeastPrice = 850;
 
     TileUpload(uint32_t w, uint32_t h);
 
@@ -61,8 +62,9 @@ public:
 
     /* Some tile is marked still, or could be coded better. */
     bool behind() const { return behind_; }
-    /* The bytes the last picture's changed tiles take at kFairPrice. */
+    /* The bytes the last picture's changed tiles take at those prices. */
     size_t fair_bytes() const { return fair_bytes_; }
+    size_t least_bytes() const { return least_bytes_; }
 
     /* Copies the coded tiles' parts of an atlas. */
     void copy_coded(uint8_t *dst, const uint8_t *src);
@@ -93,7 +95,7 @@ private:
     std::vector<uint8_t> data_, scratch_;
     std::vector<crk::PixelRect> headers_, copied_;
     std::vector<uint32_t> coded_;
-    size_t bytes_ = 0, fair_bytes_ = 0;
+    size_t bytes_ = 0, fair_bytes_ = 0, least_bytes_ = 0;
 };
 
 }  // namespace crs

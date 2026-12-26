@@ -288,7 +288,7 @@ within one budget (`src/governor.h`, `kit/upload_pacer.h`):
   since its last one, so the budget is never in debt for tiles. At 1088x480
   a moving map takes about 70 KB a frame at 2000 KB/s and 30 a second. When
   that would make the picture worse than 4x4 blocks do, it waits for more
-  bytes, to 8 a second at the least: a dense map at 1920x720 and 2000 KB/s
+  bytes, below 15 a second only for a dense map and to 8 at the least: a dense map at 1920x720 and 2000 KB/s
   goes about 10 times a second. Only tiles that changed are written, and
   with bytes to spare those coded coarsely are written again, better. A
   write never touches what the shown picture is drawn from

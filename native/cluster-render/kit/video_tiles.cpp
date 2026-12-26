@@ -63,7 +63,7 @@ struct Weighted {
 uint8_t level(float v) { return v <= 0 ? 0 : v >= 255 ? 255 : (uint8_t)(v + 0.5f); }
 uint8_t mean2(int a, int b) { return (uint8_t)((a + b + 1) >> 1); }
 
-/* The Q15 factor taking a luma past lo to its place, 0 to n = 2^bits - 1,
+/* The Q12 factor taking a luma past lo to its place, 0 to n = 2^bits - 1,
  * between lo and hi, by their difference. */
 struct PlaceScales {
     int16_t by[4][256];
@@ -71,8 +71,7 @@ struct PlaceScales {
     {
         for (int bits = 0; bits < 4; bits++)
             for (int range = 0; range < 256; range++)
-                by[bits][range] =
-                    (int16_t)(range ? std::min(32767, (((1 << bits) - 1) * 32768 + range / 2) / range) : 0);
+                by[bits][range] = (int16_t)(range ? (((1 << bits) - 1) * 4096 + range / 2) / range : 0);
     }
 };
 const PlaceScales kScales;
@@ -141,11 +140,12 @@ struct Scalar {
         *hi = *std::max_element(p, p + count);
         *sum = std::accumulate(p, p + count, 0);
     }
-    /* The places of count lumas from lo by scale (PlaceScales), 0 to n. */
-    static void places(const uint8_t *y, int count, int lo, int scale, int n, uint8_t *k)
+    /* The places of count lumas between lo and hi, with bits bits. */
+    static void places(const uint8_t *y, int count, int lo, int hi, int bits, uint8_t *k)
     {
+        const int scale = kScales.by[bits][hi - lo];
         for (int i = 0; i < count; i++)
-            k[i] = (uint8_t)std::min(n, (std::max(0, y[i] - lo) * scale + 16384) >> 15);
+            k[i] = (uint8_t)((std::max(0, std::min(hi, (int)y[i]) - lo) * scale + 2048) >> 12);
     }
     /* An edge's weights (video_tiles.h), to kEdgeFull. */
     static void edge(int a, int c, uint8_t *k)
@@ -287,14 +287,16 @@ struct Simd {
         *hi = 255 - least(_mm_xor_si128(h, _mm_set1_epi8(-1)));
         *sum = _mm_cvtsi128_si32(_mm_add_epi32(t, _mm_unpackhi_epi64(t, t)));
     }
-    static void places(const uint8_t *y, int count, int lo, int scale, int n, uint8_t *k)
+    static void places(const uint8_t *y, int count, int lo, int hi, int bits, uint8_t *k)
     {
-        const __m128i z = _mm_setzero_si128(), l = _mm_set1_epi8((char)lo), m = _mm_set1_epi8((char)n);
-        const __m128i s = _mm_set1_epi16((short)scale);
+        const __m128i z = _mm_setzero_si128(), l = _mm_set1_epi8((char)lo), range = _mm_set1_epi8((char)(hi - lo));
+        const __m128i s = _mm_set1_epi16(kScales.by[bits][hi - lo]), half = _mm_set1_epi16(2048);
         for (int i = 0; i < count; i += 16) {
-            const __m128i x = _mm_subs_epu8(get(y + i), l);
-            put(k + i, _mm_min_epu8(_mm_packus_epi16(_mm_mulhrs_epi16(_mm_unpacklo_epi8(x, z), s),
-                                                     _mm_mulhrs_epi16(_mm_unpackhi_epi8(x, z), s)), m));
+            /* at most n * 4096 and a little: it fits 16 bits */
+            const __m128i x = _mm_min_epu8(_mm_subs_epu8(get(y + i), l), range);
+            put(k + i, _mm_packus_epi16(
+                           _mm_srli_epi16(_mm_add_epi16(_mm_mullo_epi16(_mm_unpacklo_epi8(x, z), s), half), 12),
+                           _mm_srli_epi16(_mm_add_epi16(_mm_mullo_epi16(_mm_unpackhi_epi8(x, z), s), half), 12)));
         }
     }
     static void edge(int a, int c, uint8_t *k)
@@ -501,7 +503,7 @@ void encode_quarter(Quarter &q, uint32_t kind, const uint8_t mean[3], uint8_t *o
                 Ops::part(q.c[p], i, px[p]);
             int lo, hi, sum;
             Ops::range(px[0], 16, &lo, &hi, &sum);
-            Ops::places(px[0], 16, lo, kScales.by[3][hi - lo], 7, k);
+            Ops::places(px[0], 16, lo, hi, 3, k);
             Ops::weigh(part, k, 16, &w);
             out[0] = (uint8_t)lo;
             out[3] = (uint8_t)hi;
@@ -543,13 +545,13 @@ void encode_quarter(Quarter &q, uint32_t kind, const uint8_t mean[3], uint8_t *o
     int least, most, same;
     Ops::range(c[0], 64, &least, &most, &same);
     uint8_t lo = (uint8_t)least, hi = (uint8_t)most;
-    Ops::places(c[0], 64, lo, kScales.by[bits][hi - lo], n, k);
+    Ops::places(c[0], 64, lo, hi, bits, k);
     if (bits < 3 || !samples)
         Ops::weigh(c, k, 64, &w);
     if (bits < 3) {   /* the ends least squares puts on those places, and the places between them */
         line_ends(64, sum, w, 0, n, 0, 255, &lo, &hi);
         hi = std::max(lo, hi);
-        Ops::places(c[0], 64, lo, kScales.by[bits][hi - lo], n, k);
+        Ops::places(c[0], 64, lo, hi, bits, k);
     }
     if (samples) {
         std::memcpy(out, q.samples, 32);
@@ -648,7 +650,7 @@ template <class Ops> void TileCoder::measure(const uint8_t *atlas, Tile *d) cons
         Error line[2];
         for (int b = 0; b < 2; b++) {
             const int bits = b ? fine : 1;
-            Ops::places(c[0], 64, s.lo, kScales.by[bits][s.hi - s.lo], (1 << bits) - 1, k);
+            Ops::places(c[0], 64, s.lo, s.hi, bits, k);
             Ops::weigh(c, k, 64, &w);
             line[b] = line_error(pixels, sum, w);
         }
