@@ -28,8 +28,8 @@ void MapFeeds::follow()
         fc.rect = MapRect();   /* map_rect is the cluster's */
         fc.video.fps = hud_fps_;
         /* pan_blocks as the cluster's: while the cluster's writes wait for
-         * the budget, a moving HUD frame goes packed, in fewer bytes, so with both shown neither starves the other; alone,
-         * the HUD goes exact */
+         * the budget, a moving HUD frame goes packed, in fewer bytes, so with
+         * both shown neither starves the other; alone, the HUD goes exact */
         fc.vpp_scale = false;   /* the HUD scales whole frames */
         fc.always_packed = false;   /* cluster map only */
         hud_.reset(new MapFeed(fc));
