@@ -9,12 +9,16 @@
  * - a moving map within the budget: no write past the bytes it held, the
  *   rate and the picture;
  * - a refused write, a failed flush and a scene made again;
+ * - a map of any size moves again after it came to rest, at the least
+ *   budget, and one that waits for bytes sleeps meanwhile;
  * - always_packed: only the tiles that changed go, a still picture's coarse
  *   ones are coded again, then nothing;
  * - levels drawn exact while differences the noise filter drops write
  *   nothing;
  * - the compositor: every size a video may have, several videos in one, and
  *   blocks where tiles are off or their shader refused. */
+#include <algorithm>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -282,6 +286,102 @@ static void test_held()
     }
 }
 
+/* A map comes to rest in steps too small to use up the budget, the exact
+ * picture returns, and it moves again; the loop sleeps as wake_in_ms() says.
+ * With half of the burst, as beside a HUD layer, too. */
+static void test_moves_again()
+{
+    for (const int64_t burst_ms : {250, 125})
+        for (const bool always : {false, true}) {
+            const uint32_t w = 1920, h = 720;
+            crk::UploadPacer pacer(2000 * 1024, burst_ms);
+            VideoParams vp = Play::params(always);
+            vp.w = w;
+            vp.h = h;
+            VideoLayer layer(1, 0, 1, pacer, 1, 2, vp, 1000, Packing::Tiles);
+            layer.params.rect = Rect{0, 0, w, h};
+            FakeGraph g;
+            int64_t now = 1000, wake = now;
+            size_t frames = 0, stages = 0;
+            std::string err;
+            std::vector<Bytes> map;
+            for (int i = 0; i < 4; i++)
+                map.push_back(map_picture(w, h, i));
+            auto run = [&](int ms) {
+                for (const int64_t end = now + ms; now < end; now++) {
+                    if (now < wake)
+                        continue;
+                    pacer.ready(now);
+                    stages++;
+                    const Stage s = layer.stage(now);
+                    if (s != Stage::Idle) {
+                        const bool fresh = layer.staged_frame(), went = s == Stage::Wrote && g.flush((uint64_t)now);
+                        layer.committed(went, now);
+                        frames += went && fresh;
+                    }
+                    const int64_t in = pacer.allowance() > 0 ? layer.wake_in_ms(now) : std::max<int64_t>(1, pacer.wait_ms(now));
+                    wake = in < 0 ? INT64_MAX : now + in;
+                }
+            };
+            auto offer = [&](const Bytes &f) {
+                layer.offer(f.data(), now);
+                wake = now;
+            };
+            offer(map[0]);
+            if (!layer.attach(&g, now, &err))
+                ok(err.c_str(), false);
+            layer.arrange(true, 0);
+            run(2000);
+            for (int i = 1; i <= 30; i++) {
+                offer(map[(size_t)i % 4]);
+                run(33);
+            }
+            Bytes f = map[2];
+            for (uint32_t i = 0; i < 12; i++) {   /* the last steps: a small part, the budget full */
+                for (uint32_t y = 0; y < 24; y++)
+                    std::memset(&f[(300 + y) * w + 400 + i * 4], 40, 24);
+                offer(f);
+                run(200);
+            }
+            run(3000);
+            frames = stages = 0;
+            for (int i = 0; i < 60; i++) {
+                offer(map[(size_t)i % 4]);
+                run(33);
+            }
+            char b[160];
+            std::snprintf(b, sizeof b, "%s1920x720 at rest, then moving at 2000 KB/s, %d ms of it kept: %zu writes in 2 s, %zu looks",
+                          always ? "always_packed: " : "", (int)burst_ms, frames, stages);
+            ok(b, frames >= 14 && stages < 60 * 6);
+            layer.detach(false);
+        }
+}
+
+/* always_packed: the parts of a changed tile that differ by no more than the
+ * noise filter lets pass go once the picture rests. */
+static void test_leftovers()
+{
+    Play p(5500 * 1024, true);
+    Bytes map = map_picture(W, H, 0);
+    std::memset(&map[0], 60, (size_t)W * 64);
+    p.layer.offer(map.data(), p.now);
+    p.attach(&p.g);
+    p.run(3000, &p.g);
+    for (uint32_t y = 0; y < 64; y++) {
+        std::memset(&map[(size_t)y * W], 66, 64);
+        if (y < 16)
+            std::memset(&map[(size_t)y * W], 120, 16);
+    }
+    p.layer.offer(map.data(), p.now);
+    p.run(3000, &p.g);
+    const Bytes got = Play::rgb(&p.g), want = exact_rgb(map, W, H);
+    int most = 0;
+    for (uint32_t y = 0; y < 60; y++)
+        for (uint32_t x = 0; x < 60 * 3; x++)
+            most = std::max(most, std::abs(got[(size_t)y * W * 3 + x] - want[(size_t)y * W * 3 + x]));
+    ok("always_packed: small differences beside a change settle too", most <= 3);
+}
+
 /* Moving, still, and moving again, over pictures the tiles or the atlas held
  * before: each is shown, none taken for another. */
 static void test_back_and_forth()
@@ -537,6 +637,27 @@ static void test_compositor()
         }
         ok("three large videos fit the service's memory as tiles as they do as blocks", fits[0] && fits[1]);
     }
+    {   /* a map that waits for bytes to look fair, the loop asleep meanwhile */
+        Rig r(true, "", 1);
+        const uint32_t id = r.video(1920, 720, 0, 0);
+        std::vector<Bytes> map;
+        for (int i = 0; i < 4; i++)
+            map.push_back(map_picture(1920, 720, i));
+        int looks = 0;
+        for (int i = 0; i < 90; i++) {
+            r.offer(id, map[(size_t)i % 4]);
+            for (int64_t end = r.now + 33, in; r.now < end; r.now += std::min(in < 1 ? end - r.now : in, end - r.now)) {
+                r.comp->arrange(r.now);
+                r.slots.tick(r.now);
+                r.comp->render(r.now);
+                looks += i >= 30;
+                in = r.comp->wake_in_ms(r.now);
+            }
+        }
+        char b[160];
+        std::snprintf(b, sizeof b, "1920x720 moving at 3000 KB/s: the loop runs %d times in 2 s", looks);
+        ok(b, looks < 400);
+    }
     /* Two videos in one, moving. */
     Rig r(true, "", 1);
     const uint32_t a = r.video(1088, 480, 0, 0), c = r.video(640, 400, 1100, 100);
@@ -585,6 +706,8 @@ int main(int argc, char **argv)
         test_motion();
     if (runs("pictures")) {
         test_held();
+        test_moves_again();
+        test_leftovers();
         test_back_and_forth();
         test_failures();
         test_sparse();

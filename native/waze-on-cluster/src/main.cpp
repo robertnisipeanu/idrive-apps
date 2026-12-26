@@ -557,7 +557,7 @@ int serve(Config cfg)
         log_info("hosted_vpp_scale: a host's part of the map is cropped and scaled by VPP, on the GPU");
     fc.always_packed = cfg.num("always_packed") == 1;
     if (fc.always_packed)
-        log_info("always_packed: every update of the cluster map as packed 4x4 blocks");
+        log_info("always_packed: every update of the cluster map packed");
     fc.video.w = vc.tex_width;
     fc.video.h = vc.tex_height;
     fc.video.fps = (unsigned)cfg.num("target_fps");

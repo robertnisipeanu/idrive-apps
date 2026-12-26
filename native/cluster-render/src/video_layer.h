@@ -132,8 +132,8 @@ public:
     static const char *size_error(uint32_t w, uint32_t h);
     size_t frame_bytes() const { return atlas_bytes_; }
 
-    /* A frame's atlas, frame_bytes() long; its levels are rounded on the
-     * way in. With a shared slot the mapping stays live until the frame
+    /* A frame's atlas, frame_bytes() long; without tiles its levels are
+     * rounded on the way in. With a shared slot the mapping stays live until the frame
      * is copied for use or superseded. */
     void offer(const uint8_t *atlas, int64_t now_ms, std::shared_ptr<uint32_t> slot = {});
     ~VideoLayer() override { release_slot(); }
@@ -283,8 +283,15 @@ private:
      * (TileUpload::kFairPrice), or from kFullWaitMs after the last on one of
      * kLeastPrice; kMostWaitMs at most. */
     int64_t tile_wait_ms(int64_t now_ms) const;
-    /* The budget holds too little for any tiles yet. */
-    bool tiles_held() const;
+    /* Whether the budget holds too little for any tiles yet: then none are
+     * looked at before tiles_due_ms_, when it should hold enough, unless a
+     * new picture comes. */
+    bool hold_tiles(int64_t now_ms);
+    int64_t tiles_due_ms_ = -1;
+    /* always_packed: some tile may differ from the picture within the noise
+     * filter, with nothing due to settle it. */
+    bool leftover_ = false;
+    bool unfinished() const { return tiles_ && (tiles_->behind() || leftover_); }
     static const int kFullWaitMs = 1000 / 15 - 1, kMostWaitMs = 125;
     /* Whether a new picture whose exact write takes raw bytes goes packed. */
     bool goes_packed(size_t raw) const;
@@ -309,7 +316,7 @@ private:
      * or with all, as where a picture moves or settles, in any way. */
     size_t mark_tiles(const std::vector<crk::PixelRect> &rects, bool all);
     /* Writes the tiles marked. */
-    Stage stage_tiles(bool fresh);
+    Stage stage_tiles(int64_t now_ms, bool fresh);
     bool ensure_block_resources();
     size_t write_packed(const std::vector<crk::PixelRect> &rects, bool whole, bool fill, bool *written);
     void show_blocks(bool on);

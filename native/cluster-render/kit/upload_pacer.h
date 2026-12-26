@@ -170,8 +170,10 @@ public:
             allowance_ -= int64_t(bytes);
     }
 
-private:
+    /* Bytes a second, a share pacer's source's; 0: no limit. */
     int64_t rate() const { return source_ ? source_->rate_ : rate_; }
+
+private:
     static int64_t pos(int64_t v) { return v > 0 ? v : 0; }
 
     int64_t rate_;

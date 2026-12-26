@@ -173,7 +173,6 @@ VideoLayer::VideoLayer(uint32_t id, int target, uint64_t seq, crk::UploadPacer &
     if (p_.pan_blocks && packing_ == Packing::Tiles)
         tiles_.reset(new TileUpload(p_.w, p_.h));
     planner_.round(loose_bits());
-    motion_.round(loose_bits());
     if (p_.always_packed && !tiles_)
         packed_.resize(crk::block_bytes(p_.w, p_.h));
     clock_.configure(p_.fps);
@@ -239,6 +238,7 @@ void VideoLayer::offer(const uint8_t *atlas, int64_t now_ms, std::shared_ptr<uin
         step_end(Step::Take, m);
     }
     front_pending_ = true;
+    tiles_due_ms_ = -1;
     front_ms_ = last_frame_ms_ = picture_ms_ = now_ms;
     have_ = true;
 }
@@ -314,6 +314,7 @@ void VideoLayer::canvas_changed(int64_t now_ms)
         superseded_++;
     repeated_ = front_stale_ = false;
     front_pending_ = true;
+    tiles_due_ms_ = -1;
     front_ms_ = last_frame_ms_ = picture_ms_ = now_ms;
     have_ = true;
 }
@@ -459,7 +460,8 @@ bool VideoLayer::make_block_buffers(Graph *g)
     block_bank_ = 0;
     if (tiles_) {
         tiles_->reset();
-        tiles_ms_ = -1;
+        tiles_ms_ = tiles_due_ms_ = -1;
+        leftover_ = false;
         block_buf_[0] = g->buffer(TexFormat::RGBA8, crk::kTileTexW, crk::tile_tex_h(p_.w, p_.h), Sampling::Nearest);
         return block_buf_[0] != 0;
     }
@@ -719,7 +721,7 @@ Stage VideoLayer::stage(int64_t now_ms)
     const bool settle = !front_pending_ && settle_ms >= 0 && now_ms >= settle_ms;
     const bool refine = !p_.always_packed && blocks_shown_ && !front_pending_ && now_ms >= refine_due_ms_;
     /* always_packed: tiles coded coarsely in motion are coded again. */
-    const bool finish = p_.always_packed && tiles_ && tiles_->behind() && !front_pending_ && refine_due_ms_ >= 0 &&
+    const bool finish = p_.always_packed && unfinished() && !front_pending_ && refine_due_ms_ >= 0 &&
                         now_ms >= refine_due_ms_;
     /* Held tiles no longer hidden go now, whatever the frame clock. */
     const bool uncover = uncovering();
@@ -727,10 +729,14 @@ Stage VideoLayer::stage(int64_t now_ms)
     if (!(front_pending_ || settle || refine || finish || uncover) || (!due && !parked_ && !uncover))
         return Stage::Idle;
     const bool paced = pacer_.ready(now_ms);
-    if ((!paced && !(force_ && uncover)) || (paced && !uncover && !parked_ && tile_wait_ms(now_ms))) {
+    if (!paced && !(force_ && uncover)) {
         held_budget_++;
         return Stage::Idle;
     }
+    /* Not held_budget_: the budget is open, and wake_in_ms() says when. */
+    if (paced && !uncover && (now_ms < tiles_due_ms_ || (!parked_ && tile_wait_ms(now_ms))))
+        return Stage::Idle;
+    tiles_due_ms_ = -1;
     const StageTimes::Mark m = step_start();
     const Stage s = stage_write(now_ms, paced);
     step_end(Step::Stage, m);
@@ -760,7 +766,7 @@ Stage VideoLayer::stage_write(int64_t now_ms, bool paced)
             if (!tiles_)
                 return stage_blocks(now_ms, front_pending_);
             mark_tiles({PixelRect{0, 0, p_.w, atlas_h_}}, true);
-            return stage_tiles(front_pending_);
+            return stage_tiles(now_ms, front_pending_);
         }
     }
     return stage_exact(now_ms, front_pending_);
@@ -855,12 +861,6 @@ static bool pack_now(const crk::UploadPacer &pacer, size_t raw)
     return pacer.share() ? pacer.contended() : pacer.allowance() < (int64_t)raw;
 }
 
-/* The plan's rectangles go into the one buffer in place; the compositor's
- * one flush then shows them, so the cluster never shows a frame half
- * written. setData's bytes travel raw in the flush: what the budget
- * charges. A new frame whose exact write costs more than the packed one goes
- * packed instead when pack_now() says so, except the layer's first frame in
- * a scene: that goes whole and exact, its bytes charged as debt. */
 size_t VideoLayer::tile_limit() const
 {
     const size_t most = crk::tile_data_max(p_.w, p_.h) + tiles_->tiles() * 4;
@@ -885,11 +885,14 @@ int64_t VideoLayer::tile_wait_ms(int64_t now_ms) const
     return std::max<int64_t>(0, std::min(kMostWaitMs - since, std::min(until(tiles_->fair_bytes()), least)));
 }
 
-bool VideoLayer::tiles_held() const
+bool VideoLayer::hold_tiles(int64_t now_ms)
 {
     /* The first of a moving picture is all of it. */
-    return !forced_write_ &&
-           tile_limit() < (blocks_shown_ ? tiles_->least_limit() : crk::tile_data_max(p_.w, p_.h) / 4);
+    const size_t need = blocks_shown_ ? tiles_->least_limit() : crk::tile_data_max(p_.w, p_.h) / 4, limit = tile_limit();
+    if (forced_write_ || limit >= need)
+        return false;
+    tiles_due_ms_ = now_ms + 1 + (int64_t)(need - limit) * 1000 / std::max<int64_t>(1, pacer_.rate());
+    return true;
 }
 
 bool VideoLayer::goes_packed(size_t raw) const
@@ -903,6 +906,12 @@ bool VideoLayer::goes_packed(size_t raw) const
     return raw > crk::block_bytes(p_.w, p_.h) && pack_now(pacer_, raw);
 }
 
+/* The plan's rectangles go into the one buffer in place; the compositor's
+ * one flush then shows them, so the cluster never shows a frame half
+ * written. setData's bytes travel raw in the flush: what the budget
+ * charges. A new frame whose exact write costs more than the packed one goes
+ * packed instead when pack_now() says so, except the layer's first frame in
+ * a scene: that goes whole and exact, its bytes charged as debt. */
 Stage VideoLayer::stage_exact(int64_t now_ms, bool fresh)
 {
     /* A repeat of the picture last staged: its plan would find what that
@@ -910,10 +919,8 @@ Stage VideoLayer::stage_exact(int64_t now_ms, bool fresh)
      * transient: pan_blocks' packed quad shows (with always_packed the
      * packed quad is the only one, written as the atlas would be). */
     const bool transient = blocks_shown_ && !p_.always_packed;
-    if (tiles_ && p_.always_packed && tiles_held()) {
-        held_budget_++;
+    if (tiles_ && p_.always_packed && hold_tiles(now_ms))
         return Stage::Idle;
-    }
     const int64_t settle_ms = planner_.settle_due_ms();
     const bool uncover = uncovering();
     if (fresh && repeated_ && !uncover &&
@@ -961,7 +968,7 @@ Stage VideoLayer::stage_exact(int64_t now_ms, bool fresh)
             return stage_blocks(now_ms, fresh);
         if (everywhere)
             mark_tiles(all, true);
-        return stage_tiles(fresh);
+        return stage_tiles(now_ms, fresh);
     }
     if (hidden)
         held_plan_.assign(planner_.tiles(), 0);
@@ -982,9 +989,12 @@ Stage VideoLayer::stage_exact(int64_t now_ms, bool fresh)
             tiles_->mark_all();
         staged_.settle_only = p.settled_tiles && p.settled_tiles == p.dirty_tiles;
         Stage s = Stage::Idle;
-        if (!p.rects.empty() || buffer_stale_ || (!fresh && tiles_->behind())) {
-            mark_tiles(p.rects, p.whole || p.settled_tiles);
-            s = stage_tiles(fresh);
+        const bool rest = !fresh && leftover_;
+        if (!p.rects.empty() || buffer_stale_ || (!fresh && unfinished())) {
+            const bool exact = rest || p.whole || p.settled_tiles;
+            mark_tiles(rest ? all : p.rects, exact);
+            leftover_ = !rest && (leftover_ || !exact);
+            s = stage_tiles(now_ms, fresh);
         }
         if (s == Stage::Idle) {
             if (fresh)
@@ -1030,7 +1040,7 @@ Stage VideoLayer::stage_exact(int64_t now_ms, bool fresh)
         if (!tiles_)
             return stage_blocks(now_ms, fresh);
         mark_tiles(all, everywhere);
-        return stage_tiles(fresh);
+        return stage_tiles(now_ms, fresh);
     }
     staged_.kind = Kind::Exact;
     staged_.fresh = fresh;
@@ -1100,12 +1110,10 @@ size_t VideoLayer::mark_tiles(const std::vector<PixelRect> &rects, bool all)
                                                      all ? 0 : p_.dirty_threshold);
 }
 
-Stage VideoLayer::stage_tiles(bool fresh)
+Stage VideoLayer::stage_tiles(int64_t now_ms, bool fresh)
 {
-    if (tiles_held()) {
-        held_budget_++;
+    if (hold_tiles(now_ms))
         return Stage::Idle;
-    }
     if (!ensure_block_resources()) {
         refused_++;
         return Stage::Failed;
@@ -1321,6 +1329,8 @@ void VideoLayer::committed(bool ok, int64_t now_ms)
         (s.whole ? whole_writes_ : partial_writes_)++;
         rects_ += s.rects.size();
     }
+    if (!blocks_shown_)
+        tiles_ms_ = -1;   /* the next tiles are the first of a movement */
     shown_ms_ = front_ms_;
     front_pending_ = false;
 }
@@ -1344,7 +1354,8 @@ int64_t VideoLayer::wake_in_ms(int64_t now_ms) const
     const int64_t settle_ms = planner_.settle_due_ms();
     if (!front_pending_ && settle_ms >= 0)
         at(std::max(settle_ms - now_ms, cw));
-    if ((p_.always_packed ? tiles_ && tiles_->behind() : blocks_shown_) && !front_pending_ && refine_due_ms_ >= 0)
+    at(tiles_due_ms_ - now_ms);
+    if ((p_.always_packed ? unfinished() : blocks_shown_) && !front_pending_ && refine_due_ms_ >= 0)
         at(std::max(refine_due_ms_ - now_ms, cw));
     return best;
 }
