@@ -35,7 +35,7 @@ constexpr float kSamplesLeave = 0.03f, kSplitChroma = 0.12f, kSplitLuma = 0.025f
 constexpr float kThreeBits = 60, kTwoPart = 0.15f, kThreePart = 0.45f;
 /* The highest least price: a picture after a much harder one, or a budget
  * grown again, is still coded well. */
-constexpr float kMostLeast = 100;
+constexpr float kMostLeast = 300;
 /* An edge's weights while it is fitted: 0 to this. */
 constexpr int kEdgeFull = 64;
 
@@ -522,16 +522,13 @@ void encode_quarter(Quarter &q, uint32_t kind, const uint8_t mean[3], uint8_t *o
         Ops::weigh(c, k, 64, &w);
         /* The offset that keeps the mean of two colours is a little off with a
          * third: the nearest ones are tried. */
-        for (int step = 8; step >= 4; step /= 2) {
-            const int from = off;
-            for (int o : {std::max(-127, from - step), std::min(127, from + step)}) {
-                Weighted t;
-                Ops::edge(dir, o, k);
-                Ops::weigh(c, k, 64, &t);
-                if (luma_fit(sum, t) > luma_fit(sum, w)) {
-                    w = t;
-                    off = o;
-                }
+        for (int o : {std::max(-127, off - 6), std::min(127, off + 6)}) {
+            Weighted t;
+            Ops::edge(dir, o, k);
+            Ops::weigh(c, k, 64, &t);
+            if (luma_fit(sum, t) > luma_fit(sum, w)) {
+                w = t;
+                off = o;
             }
         }
         line_ends(64, sum, w, 0, kEdgeFull, 0, 255, out, out + 3);
@@ -587,7 +584,7 @@ void TileCoder::clear(bool like_last)
     count_ = 0;
     if (!like_last)
         price_ = kBestTilePrice;
-    least_ = std::max(kBestTilePrice, std::min(price_ / 4, kMostLeast));
+    least_ = std::max(kBestTilePrice, std::min(price_ / 2, kMostLeast));
 }
 
 bool TileCoder::best(size_t i) const
@@ -645,21 +642,28 @@ template <class Ops> void TileCoder::measure(const uint8_t *atlas, Tile *d) cons
             const Error e = line_error(pixels, sum, w);
             d->error[kEdge][i] = e.luma + e.chroma;
         }
-        const int fine = least_ < kThreeBits ? 3 : 2;
-        const float own = all.chroma * kSamplesLeave;
-        Error line[2];
-        for (int b = 0; b < 2; b++) {
-            const int bits = b ? fine : 1;
+        /* The other kinds take 8 bytes more than an edge, and 8 more again
+         * than one bit a pixel: with this little error left they do not pay. */
+        if (d->error[kEdge][i] <= least_ * 8)
+            continue;
+        auto line = [&](int bits) {
             Ops::places(c[0], 64, s.lo, s.hi, bits, k);
             Ops::weigh(c, k, 64, &w);
-            line[b] = line_error(pixels, sum, w);
-        }
-        const float one = line[0].luma + line[0].chroma, other = line[1].luma + line[1].chroma;
+            return line_error(pixels, sum, w);
+        };
+        const float own = all.chroma * kSamplesLeave;
+        const Error coarse = line(1);
+        const float one = coarse.luma + coarse.chroma;
         d->error[kLine1][i] = one;
-        d->error[kLine2][i] = fine == 2 ? other : other + kTwoPart * (one - other);
-        d->error[kLine3][i] = fine == 2 ? other * kThreePart : other;
-        d->error[kChroma1][i] = line[0].luma + own;
-        d->error[kChroma3][i] = line[1].luma * (fine == 2 ? kThreePart : 1) + own;
+        if (one <= least_ * 8)
+            continue;
+        const int bits = least_ < kThreeBits ? 3 : 2;
+        const Error fine = line(bits);
+        const float other = fine.luma + fine.chroma;
+        d->error[kLine2][i] = bits == 2 ? other : other + kTwoPart * (one - other);
+        d->error[kLine3][i] = bits == 2 ? other * kThreePart : other;
+        d->error[kChroma1][i] = coarse.luma + own;
+        d->error[kChroma3][i] = fine.luma * (bits == 2 ? kThreePart : 1) + own;
         d->error[kSplit][i] = kWeight[0] * kSplitLuma * (float)s.parts + all.chroma * kSplitChroma;
     }
     for (int c = 0; c < 3; c++) {

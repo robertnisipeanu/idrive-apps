@@ -43,8 +43,8 @@ static void tile_rects(uint32_t w, uint32_t h, uint32_t across, uint32_t t, uint
     r[2] = PixelRect{w / 2 + x / 2, h + y / 2, tw / 2, th / 2};
 }
 
-void TileUpload::mark(const std::vector<PixelRect> &rects, const uint8_t *was, const uint8_t *now, unsigned level_bits,
-                      uint32_t threshold)
+size_t TileUpload::mark(const std::vector<PixelRect> &rects, const uint8_t *was, const uint8_t *now,
+                        unsigned level_bits, uint32_t threshold)
 {
     auto picture = [&](uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1) {
         for (uint32_t ty = y0 / kVideoTile; ty < crk::tiles_down(y1); ty++)
@@ -67,6 +67,7 @@ void TileUpload::mark(const std::vector<PixelRect> &rects, const uint8_t *was, c
                 picture(2 * (std::max(r.x, cw) - cw), y0, 2 * (r.x + r.w - cw), y1);
         }
     }
+    return (size_t)std::count(changed_.begin(), changed_.end(), 1);
 }
 
 void TileUpload::copy_coded(uint8_t *dst, const uint8_t *src)

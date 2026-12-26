@@ -36,8 +36,9 @@ public:
     size_t tiles() const { return changed_.size(); }
     /* Marks the tiles of the atlas rectangles whose picture differs between
      * the atlases by more than threshold in some level, rounded by level_bits.
-     * mark_all() marks every tile, as a new scene's texture needs. */
-    void mark(const std::vector<crk::PixelRect> &rects, const uint8_t *was, const uint8_t *now, unsigned level_bits,
+     * mark_all() marks every tile, as a new scene's texture needs. How many
+     * are marked. */
+    size_t mark(const std::vector<crk::PixelRect> &rects, const uint8_t *was, const uint8_t *now, unsigned level_bits,
               uint32_t threshold);
     void mark_all();
 

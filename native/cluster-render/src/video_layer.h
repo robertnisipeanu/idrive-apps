@@ -305,9 +305,11 @@ private:
     Stage stage_write(int64_t now_ms, bool paced);
     Stage stage_exact(int64_t now_ms, bool fresh);
     Stage stage_blocks(int64_t now_ms, bool fresh);
-    /* The tiles of the plan's rects that changed: past the noise filter, or
-     * with all, as where a picture moves or settles, in any way. */
-    Stage stage_tiles(const std::vector<crk::PixelRect> &rects, bool all, bool fresh);
+    /* Marks the tiles of the atlas rects that changed: past the noise filter,
+     * or with all, as where a picture moves or settles, in any way. */
+    size_t mark_tiles(const std::vector<crk::PixelRect> &rects, bool all);
+    /* Writes the tiles marked. */
+    Stage stage_tiles(bool fresh);
     bool ensure_block_resources();
     size_t write_packed(const std::vector<crk::PixelRect> &rects, bool whole, bool fill, bool *written);
     void show_blocks(bool on);

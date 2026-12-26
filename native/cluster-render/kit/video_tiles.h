@@ -84,8 +84,8 @@ public:
     /* simd: the SSE4.1 path where there is one; both give the same bytes. */
     TileCoder(uint32_t w, uint32_t h, bool simd = true);
 
-    /* Starts a picture. One like the last is priced no lower than about a
-     * quarter of its price, so what only a lower one would code is not
+    /* Starts a picture. One like the last is priced no lower than about
+     * half its price, so what only a lower one would code is not
      * measured. */
     void clear(bool like_last = true);
     /* Measures tile t (row by row, each once) of the atlas; its data's bytes

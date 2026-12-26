@@ -18,7 +18,7 @@ namespace {
 
 /* The tile's largest channel difference, of levels rounded by bits, stopping early once any byte exceeds
  * limit (when limit < 255, returns limit + 1 on early exit). */
-uint8_t tile_delta(const uint8_t *a, const uint8_t *b, size_t stride, size_t x_bytes, uint32_t y0,
+uint8_t rounded_delta(const uint8_t *a, const uint8_t *b, size_t stride, size_t x_bytes, uint32_t y0,
                    size_t w_bytes, uint32_t rows, uint32_t limit, unsigned bits)
 {
     const LevelRound round1(bits);
@@ -90,6 +90,22 @@ uint8_t tile_delta(const uint8_t *a, const uint8_t *b, size_t stride, size_t x_b
     }
     return m;
 #endif
+}
+
+/* The same, rounding only where it can matter: it moves a difference by at
+ * most 2^bits. */
+uint8_t tile_delta(const uint8_t *a, const uint8_t *b, size_t stride, size_t x_bytes, uint32_t y0,
+                   size_t w_bytes, uint32_t rows, uint32_t limit, unsigned bits)
+{
+    if (!bits)
+        return rounded_delta(a, b, stride, x_bytes, y0, w_bytes, rows, limit, 0);
+    const uint32_t most = limit + (1u << bits);
+    if (most < 255) {
+        const uint8_t d = rounded_delta(a, b, stride, x_bytes, y0, w_bytes, rows, most, 0);
+        if (d > most || !d)
+            return d ? (uint8_t)(limit + 1) : 0;
+    }
+    return rounded_delta(a, b, stride, x_bytes, y0, w_bytes, rows, limit, bits);
 }
 
 int delta_bin(uint8_t d)

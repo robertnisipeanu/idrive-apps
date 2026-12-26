@@ -756,9 +756,12 @@ Stage VideoLayer::stage_write(int64_t now_ms, bool paced)
             return Stage::Idle;
         }
         hiding_ = false;
-        if (p_.pan_blocks && !first_ && !p_.always_packed)
-            return tiles_ ? stage_tiles({PixelRect{0, 0, p_.w, atlas_h_}}, true, front_pending_)
-                          : stage_blocks(now_ms, front_pending_);
+        if (p_.pan_blocks && !first_ && !p_.always_packed) {
+            if (!tiles_)
+                return stage_blocks(now_ms, front_pending_);
+            mark_tiles({PixelRect{0, 0, p_.w, atlas_h_}}, true);
+            return stage_tiles(front_pending_);
+        }
     }
     return stage_exact(now_ms, front_pending_);
 }
@@ -928,28 +931,37 @@ Stage VideoLayer::stage_exact(int64_t now_ms, bool fresh)
     const bool refine = transient;
     const uint8_t *hidden = hiding_ ? hidden_.data() : nullptr;
     const std::vector<PixelRect> all{PixelRect{0, 0, p_.w, atlas_h_}};
-    std::vector<PixelRect> moved = all;   /* where the picture differs from the packed one */
-    bool everywhere = true;
+    bool everywhere = true;   /* the picture moves, rather than a part of it */
+    bool much = false;        /* and in more of it than an exact write may carry */
     if (transient && fresh) {
         const StageTimes::Mark tm = step_start();
-        const UploadPlan m = motion_.plan(block_src_.data(), front_.data(), now_ms, nullptr, nullptr, false);
+        size_t n = 0;
+        if (tiles_) {
+            n = mark_tiles(all, false);
+            everywhere = n * 4 >= tiles_->tiles();   /* flat ground does not show that it moves */
+            much = n * crk::kVideoTile * crk::kVideoTile * 3 / 2 > tile_limit();
+        } else {
+            n = motion_.plan(block_src_.data(), front_.data(), now_ms, nullptr, nullptr, false).rects.size();
+        }
         step_end(Step::Tiles, tm);
-        if (m.rects.empty()) {
-            (m.quiet_tiles ? quiet_ : same_)++;
+        if (!n) {
+            (motion_.quiet() ? quiet_ : same_)++;
             front_pending_ = false;
             if (!p_.map_updates || now_ms < refine_due_ms_)
                 return Stage::Idle;
             fresh = false;
         }
-        moved = m.rects;
-        everywhere = m.whole;
     }
     if (fresh)
         refined_rows_ = 0;
     if (fresh && !first_ && p_.pan_blocks && !p_.always_packed && !hidden &&
-        (buffer_stale_ || (tiles_ && transient && everywhere)) && goes_packed(front_.size())) {
+        (buffer_stale_ || much) && goes_packed(front_.size())) {
         planner_.reset();
-        return tiles_ ? stage_tiles(moved, everywhere, fresh) : stage_blocks(now_ms, fresh);
+        if (!tiles_)
+            return stage_blocks(now_ms, fresh);
+        if (everywhere)
+            mark_tiles(all, true);
+        return stage_tiles(fresh);
     }
     if (hidden)
         held_plan_.assign(planner_.tiles(), 0);
@@ -969,9 +981,11 @@ Stage VideoLayer::stage_exact(int64_t now_ms, bool fresh)
         if (buffer_stale_)
             tiles_->mark_all();
         staged_.settle_only = p.settled_tiles && p.settled_tiles == p.dirty_tiles;
-        const Stage s = p.rects.empty() && !buffer_stale_ && (fresh || !tiles_->behind())
-                            ? Stage::Idle
-                            : stage_tiles(p.rects, p.whole || p.settled_tiles, fresh);
+        Stage s = Stage::Idle;
+        if (!p.rects.empty() || buffer_stale_ || (!fresh && tiles_->behind())) {
+            mark_tiles(p.rects, p.whole || p.settled_tiles);
+            s = stage_tiles(fresh);
+        }
         if (s == Stage::Idle) {
             if (fresh)
                 (p.quiet_tiles ? quiet_ : same_)++;
@@ -1013,7 +1027,10 @@ Stage VideoLayer::stage_exact(int64_t now_ms, bool fresh)
                 held_[i] = 1;
                 held_n_++;
             }
-        return tiles_ ? stage_tiles(moved, everywhere, fresh) : stage_blocks(now_ms, fresh);
+        if (!tiles_)
+            return stage_blocks(now_ms, fresh);
+        mark_tiles(all, everywhere);
+        return stage_tiles(fresh);
     }
     staged_.kind = Kind::Exact;
     staged_.fresh = fresh;
@@ -1074,7 +1091,16 @@ Stage VideoLayer::stage_exact(int64_t now_ms, bool fresh)
     return Stage::Wrote;
 }
 
-Stage VideoLayer::stage_tiles(const std::vector<PixelRect> &rects, bool all, bool fresh)
+size_t VideoLayer::mark_tiles(const std::vector<PixelRect> &rects, bool all)
+{
+    /* What the texture's tiles were coded from: shown_ with always_packed. */
+    const std::vector<uint8_t> &was = p_.always_packed ? shown_ : block_src_;
+    return was.size() != atlas_bytes_ ? tiles_->tiles()
+                                      : tiles_->mark(rects, was.data(), front_.data(), loose_bits(),
+                                                     all ? 0 : p_.dirty_threshold);
+}
+
+Stage VideoLayer::stage_tiles(bool fresh)
 {
     if (tiles_held()) {
         held_budget_++;
@@ -1085,10 +1111,6 @@ Stage VideoLayer::stage_tiles(const std::vector<PixelRect> &rects, bool all, boo
         return Stage::Failed;
     }
     const StageTimes::Mark pack_mark = step_start();
-    /* What the texture's tiles were coded from: shown_ with always_packed. */
-    const std::vector<uint8_t> &was = p_.always_packed ? shown_ : block_src_;
-    if (was.size() == atlas_bytes_)
-        tiles_->mark(rects, was.data(), front_.data(), loose_bits(), all ? 0 : p_.dirty_threshold);
     /* A forced write goes whatever the budget holds: as half of the most. */
     const size_t limit = forced_write_ ? crk::tile_data_max(p_.w, p_.h) / 2 : tile_limit();
     const bool any = tiles_->plan(front_.data(), limit);
