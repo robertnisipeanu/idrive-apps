@@ -23,6 +23,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -679,6 +680,30 @@ int main()
         s.set_projection(false, true);
         ok("Off is distinct from the phone after a restart", !s.phone() && s.mode() == TurnCardSetting::Off);
         ok("select a position on CarPlay", s.set("phone") && s.set("top") && !s.phone() && s.mode() == TurnCardSetting::Top);
+    }
+    {
+        TurnCardSetting s("top", path);
+        ok("no layout: no compact option either", !s.set("phone-compact") && !s.compact());
+        s.set_projection(false, true);
+        ok("the compact card on CarPlay: the phone's, no overlay",
+           s.set("phone-compact") && s.phone() && s.compact() && s.mode() == TurnCardSetting::Off);
+    }
+    {
+        std::ifstream f(path);
+        const std::string saved((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        ok("saved as the phone's card, which an earlier version shows whole, and a line of its own",
+           saved == "turn_card = top\ncarplay_card = phone\ncarplay_compact = 1\n");
+        TurnCardSetting s("top", path);
+        ok("after a restart: still the compact card", s.set_projection(false, true) && s.phone() && s.compact());
+        ok("a position on Android Auto leaves CarPlay the compact card",
+           s.set_projection(true, true) && !s.compact() && s.set("bottom") && s.set_projection(false, true) && s.compact());
+        ok("the whole card in its place", s.set("phone") && s.phone() && !s.compact());
+    }
+    {
+        TurnCardSetting s("top", path);
+        ok("after a restart: still the whole card", s.set_projection(false, true) && s.phone() && !s.compact());
+        ok("a position in place of the compact card", s.set("phone-compact") && s.set("bottom") && !s.phone() && !s.compact() &&
+                                                          s.mode() == TurnCardSetting::Bottom);
     }
     {
         TurnCardSetting s("off", path);

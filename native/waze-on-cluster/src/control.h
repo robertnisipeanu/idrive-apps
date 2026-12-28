@@ -10,15 +10,17 @@
  *                  {"cmd":"hud","hud_keep_shown":"0"|"1"}  kept shown over BMW's pop-ups, or not
  *                  {"cmd":"guide","hide":0|1}  BMW's turn box hidden or not (guide_setting.h)
  *                  {"cmd":"turn_card_size","pct":75..150}  steps of 5; status turn_card_size_pct
- *                  {"cmd":"turn_card","mode":"off"|"bottom"|"top"|"phone"}  the turn card (turn_card_setting.h)
+ *                  {"cmd":"turn_card","mode":"off"|"bottom"|"top"|"phone"|"phone-compact"}
+ *                  the turn card (turn_card_setting.h)
  *                  {"cmd":"maneuver","kind":...,"distance":...,"road":...,"exit":...,"if_idle":1}  what the card shows
  *                  (turn_card.h's kinds; "exit": a roundabout's, in degrees; "if_idle": only while
  *                  the navigation does not guide, card_choice.h); kind "none": nothing
  *   tool -> owner  {"ev":"status",...,"hide_bmw_guidance":0|1,"guide_disabled":0|1,
  *                   "cluster":0|1,"hud":0|1,"hud_state":"off"|"disabled"|"idle"|"starting"|"showing"|...,
  *                   "hud_width_pct":...,"hud_max_pct":...,"hud_x":...,"hud_y":...,"hud_room_x":...,"hud_room_y":...,"hud_keep_shown":0|1,
- *                   "turn_card":"off"|"bottom"|"top","carplay_card":0|1}
- *                  carplay_card only when the phone's full layout is available; 1 turns the overlay off;
+ *                   "turn_card":"off"|"bottom"|"top","carplay_card":0|1,"carplay_compact":0|1}
+ *                  carplay_card and carplay_compact only when the phone's full layout is available;
+ *                  carplay_card 1 turns the overlay off, carplay_compact 1 with it is the compact card;
  *                  hud_max_pct, the widest HUD map size, once the cluster renderer has said which HUD it is;
  *                  hud_room_x/y, how far the HUD map can move from its centre each way, once it is placed
  *                  {"ev":"log","line":...}

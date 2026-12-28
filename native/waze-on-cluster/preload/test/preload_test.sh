@@ -447,20 +447,22 @@ lrun() {    # lrun <plan> <layouts.c's args after its folder>
     WOC_PATCH_PLAN=$p WOC_PATCH_RESULT=$W/result WOC_KEYFRAME_DIR=$keydir LD_PRELOAD=$LIB "$LAY" "$LW" "$@" 2> "$W/err"
 }
 lplan "$W/pl"
-MAPA="[1088x480+0+0 safe 8x368+534+72]" PANA="[1920x720+0+0 safe 1920x720+0+0]" PHONEA="[1088x480+0+0 safe 504x368+286+72]"
+MAPA="[1088x480+0+0 safe 8x368+534+72]" PANA="[1920x720+0+0 safe 1920x720+0+0]" PHONEA="[1088x480+0+0 safe 504x368+286+72]" COMPACTA="[1088x480+0+0 safe 400x328+338+0]"
 CAT='woclayouts 1\ngen 0123456789abcdef\nlayout zed.app/wide 1632 720 1000 560 316 80\nlayout acme/tall 960 720 400 600 280 60\nlayout acme/same 1632 720 1000 560 316 80\nlayout acme/map 1088 480 8 368 534 72\nend\n'
 CAT2='woclayouts 1\ngen fedcba9876543210\nlayout acme/tall 960 720 400 600 280 60\nend\n'
 
 out=$(lrun "$W/pl" 300)
-case "$out" in "ret 0 cb 0 0 0 sir 1 areas 3 px 1920x720 mm 244x92 init 0 adj 2 $MAPA $PANA $PHONEA uva 0 index 0 others 0 uuid -"*) ok "layouts: the built-ins declared as specified: woc/map as Edit 4 has it, woc/panel whole, woc/phone wide, 1920x720 at the same pitch, every other area adjacent";;
+case "$out" in "ret 0 cb 0 0 0 sir 1 areas 4 px 1920x720 mm 244x92 init 0 adj 3 $MAPA $PANA $PHONEA $COMPACTA uva 0 index 0 others 0 uuid -"*) ok "layouts: the built-ins declared as specified: woc/map as Edit 4 has it, woc/panel whole, woc/phone wide, woc/phone-compact low, 1920x720 at the same pitch, every other area adjacent";;
     *) bad "layouts built-ins: '$out' $(cat "$W/err")";; esac
 grep -q '^area 0 1088 480 0 0 8 368 534 72 woc/map$' "$LW/run/carplay.session" && grep -q '^area 1 1920 720 0 0 1920 720 0 0 woc/panel$' "$LW/run/carplay.session" \
-    && grep -q '^area 2 1088 480 0 0 504 368 286 72 woc/phone$' "$LW/run/carplay.session" && grep -q '^gen builtin$' "$LW/run/carplay.session" && ok "layouts: carplay.session lists the built-ins" || bad "layouts session: $(cat "$LW/run/carplay.session" "$W/err")"
-grep -q 'layouts: on: SetInitialInfoResponse slot 22, SetCallbacks slot 21, UpdateViewArea slot 31' "$W/err" && grep -q 'layouts: 3 areas declared for the cluster dd44b566' "$W/err" \
+    && grep -q '^area 2 1088 480 0 0 504 368 286 72 woc/phone$' "$LW/run/carplay.session" \
+    && grep -q '^area 3 1088 480 0 0 400 328 338 0 woc/phone-compact$' "$LW/run/carplay.session" && grep -q '^gen builtin$' "$LW/run/carplay.session" && ok "layouts: carplay.session lists the built-ins" || bad "layouts session: $(cat "$LW/run/carplay.session" "$W/err")"
+grep -q 'layouts: on: SetInitialInfoResponse slot 22, SetCallbacks slot 21, UpdateViewArea slot 31' "$W/err" && grep -q 'layouts: 4 areas declared for the cluster dd44b566' "$W/err" \
     && ok "layouts: stderr names the slots and the areas" || bad "layouts stderr: $(cat "$W/err")"
 
 mapurl='maps:/car/instrumentcluster/map'
-phoneurl='maps:/car/instrumentcluster?showETA=yes'
+phoneurl='maps:/car/instrumentcluster?showETA=yes&maneuverLayout=topaligned'
+compacturl='maps:/car/instrumentcluster?showETA=no&maneuverLayout=topaligned'
 out=$(lrun "$W/pl" 900 "50:ev=i" "100:ev=s" "150:map" "200:req=select 1 0" "300:req=select 2 2" "400:main" "500:recover" "600:map" "700:req=select 3 0" "800:map")
 [ "$(grep '^show ' "$W/err")" = "show cluster $mapurl
 show cluster $phoneurl
@@ -468,10 +470,21 @@ show other $mapurl
 show cluster $phoneurl
 show cluster $phoneurl
 show cluster $mapurl
-show cluster $mapurl" ] && echo "$out" | grep -q 'uva 3 index 0 others 2' \
+show cluster $mapurl" ] && echo "$out" | grep -q 'uva 3 index 0 others 3' \
     && ok "layouts: live full page and back, the chosen URL on recovery and stream start, the other display untouched" || bad "layouts switch: '$out' $(cat "$W/err")"
+out=$(lrun "$W/pl" 1000 "50:ev=i" "100:ev=s" "150:map" "200:req=select 1 2" "300:req=select 2 3" "400:main" "500:recover" "600:map" "700:req=select 3 2" "800:req=select 4 3" "900:req=select 5 0")
+[ "$(grep '^show ' "$W/err")" = "show cluster $mapurl
+show cluster $phoneurl
+show cluster $compacturl
+show other $mapurl
+show cluster $compacturl
+show cluster $compacturl
+show cluster $phoneurl
+show cluster $compacturl
+show cluster $mapurl" ] && echo "$out" | grep -q 'uva 5 index 0 others 3' \
+    && ok "layouts: the full page, the compact one and back live, each with its own URL, the compact one on recovery and stream start" || bad "layouts compact: '$out' $(cat "$W/err")"
 out=$(lrun "$W/pl" 850 "50:req=select 1 2" "150:ev=i" "200:ev=s" "300:map" "350:ev=v" "400:ev=f" "500:ev=i" "550:ev=s" "650:map" "750:req=select 2 1")
-echo "$out" | grep -q 'uva 4 index 1 others 2' && grep -q 'select 1: UpdateViewArea.* returned 0xd' "$W/err" \
+echo "$out" | grep -q 'uva 4 index 1 others 3' && grep -q 'select 1: UpdateViewArea.* returned 0xd' "$W/err" \
     && [ "$(grep '^show ' "$W/err")" = "show cluster $phoneurl
 show cluster $phoneurl
 show cluster $mapurl" ] \
@@ -482,10 +495,15 @@ show cluster app:/cluster
 show cluster app:/cluster" ] && ok "layouts: changing the card with another page on the cluster leaves that page alone" || bad "layouts another app: '$out' $(cat "$W/err")"
 out=$(export WOC_TEST_LAY=refuse-page; lrun "$W/pl" 500 "50:ev=i" "100:ev=s" "150:req=select 1 2" "250:map" "350:req=select 2 0")
 [ "$(grep '^show ' "$W/err")" = "show cluster $phoneurl
-show cluster $mapurl" ] && ! grep -q 'woc/phone' "$LW/run/carplay.session" && echo "$out" | grep -q 'uva 2 index 0 others 2' \
+show cluster $mapurl" ] && ! grep -q 'woc/phone' "$LW/run/carplay.session" && echo "$out" | grep -q 'uva 2 index 0 others 3' \
     && ok "layouts: the full page refused at stream start, carplay's own URL used, the render offered only the remaining areas" || bad "layouts page refused: '$out' $(cat "$W/err")"
+out=$(export WOC_TEST_LAY=refuse-page; lrun "$W/pl" 500 "50:ev=i" "100:ev=s" "150:map" "250:req=select 1 3" "350:req=select 2 2")
+[ "$(grep '^show ' "$W/err")" = "show cluster $mapurl
+show cluster $compacturl
+show cluster $mapurl" ] && ! grep -q 'woc/phone' "$LW/run/carplay.session" && echo "$out" | grep -q 'uva 1 index 3 others 3' \
+    && ok "layouts: the compact page refused live, the map alone asked again, both of the phone's areas withdrawn" || bad "layouts compact refused: '$out' $(cat "$W/err")"
 out=$(export WOC_TEST_LAY=refuse-select; lrun "$W/pl" 500 "50:ev=i" "100:ev=s" "150:map" "250:req=select 1 2" "350:req=select 2 1")
-[ "$(grep '^show ' "$W/err")" = "show cluster $mapurl" ] && ! grep -q 'woc/phone' "$LW/run/carplay.session" && echo "$out" | grep -q 'uva 2 index 1 others 2' \
+[ "$(grep '^show ' "$W/err")" = "show cluster $mapurl" ] && ! grep -q 'woc/phone' "$LW/run/carplay.session" && echo "$out" | grep -q 'uva 2 index 1 others 3' \
     && ok "layouts: the wide area refused on selection, the map kept and the panel still selectable" || bad "layouts select refused: '$out' $(cat "$W/err")"
 out=$(LNOKEY=1 lrun "$W/pl" 300)
 echo "$out" | grep -q 'areas 2 px 1920x720' && ! grep -q 'woc/phone' "$LW/run/carplay.session" \
@@ -495,7 +513,7 @@ echo "$out" | grep -q 'sir 2 areas 2 px 1920x720' && ! grep -q 'woc/phone' "$LW/
     && ok "layouts: a phone refusing the full page keeps the map and panel" || bad "layouts phone refusal: '$out' $(cat "$W/err")"
 
 out=$(lrun "$W/pl" 300 "0:cat=$CAT"; echo; cat "$LW/run/carplay.session")
-case "$out" in *"sir 2 areas 5 px 1920x720"*"$MAPA $PANA [1632x720+0+0 safe 1000x560+316+80] $PHONEA"*) \
+case "$out" in *"sir 2 areas 6 px 1920x720"*"$MAPA $PANA [1632x720+0+0 safe 1000x560+316+80] $COMPACTA"*) \
     echo "$out" | grep -q '^area 2 1632 720 0 0 1000 560 316 80 acme/same,zed.app/wide$' && echo "$out" | grep -q '^area 0 1088 480 0 0 8 368 534 72 woc/map,acme/map$' \
     && echo "$out" | grep -q '^gen 0123456789abcdef$' && ok "layouts: a catalogue written with no session declared at once: by the id of each area's first layout, one area per geometry" \
     || bad "layouts catalogue session: '$out'";;
@@ -511,7 +529,7 @@ case "$out" in "ret 0 cb 0 0 0 sir 1 areas 1 px 1088x480 mm 138x61 init 0 adj 0 
     && ok "layouts: the gate closed (an older render): carplay's info untouched, the session file says off" || bad "layouts gate session: $(cat "$LW/run/carplay.session")";;
     *) bad "layouts gate: '$out' $(cat "$W/err")";; esac
 out=$(lrun "$W/pl" 300 "0:nobind" "100:bind")
-case "$out" in *"sir 2 areas 3 px 1920x720"*) ok "layouts: the render's socket appearing with no session: the areas declared then";;
+case "$out" in *"sir 2 areas 4 px 1920x720"*) ok "layouts: the render's socket appearing with no session: the areas declared then";;
     *) bad "layouts late render: '$out' $(cat "$W/err")";; esac
 
 out=$(export WOC_TEST_LAY=refuse; lrun "$W/pl" 300)
@@ -525,31 +543,31 @@ case "$out" in "ret 0 cb 0 0 0 sir 3 areas 2 px 1920x720"*"gen builtin fallback 
     *) bad "layouts refuse catalogue: '$out' $(cat "$W/err")";; esac
 
 out=$(lrun "$W/pl" 600 "100:ev=i" "150:ev=s" "200:req=select 7 1" "400:ev=f"; echo; cat "$LW/run/carplay.active")
-case "$out" in *"cb 1 1 1"*"uva 1 index 1 others 2 uuid dd44b566-fa53-4893-b573-b6344b262958"*"active 7 1 0") ok "layouts: select calls UpdateViewArea with the cluster's uuid, the index and every other one; carplay's callbacks still called";;
+case "$out" in *"cb 1 1 1"*"uva 1 index 1 others 3 uuid dd44b566-fa53-4893-b573-b6344b262958"*"active 7 1 0") ok "layouts: select calls UpdateViewArea with the cluster's uuid, the index and every other one; carplay's callbacks still called";;
     *) bad "layouts select: '$out' $(cat "$W/err")";; esac
 out=$(lrun "$W/pl" 600 "0:cat=$CAT" "100:ev=i" "150:ev=s" "200:req=select 8 3"; echo; cat "$LW/run/carplay.active")
-case "$out" in *"uva 1 index 3 others 4 uuid dd44"*"active 8 3 0") ok "layouts: a high index of a larger set: every other index adjacent";;
+case "$out" in *"uva 1 index 3 others 5 uuid dd44"*"active 8 3 0") ok "layouts: a high index of a larger set: every other index adjacent";;
     *) bad "layouts select high: '$out' $(cat "$W/err")";; esac
 out=$(lrun "$W/pl" 600 "100:req=select 9 1" "200:ev=i" "300:ev=s"; echo; cat "$LW/run/carplay.active")
-case "$out" in *"uva 2 index 1 others 2"*"active 9 1 0") grep -q 'select 9: UpdateViewArea.* returned 0xd' "$W/err" \
+case "$out" in *"uva 2 index 1 others 3"*"active 9 1 0") grep -q 'select 9: UpdateViewArea.* returned 0xd' "$W/err" \
     && ok "layouts: 0xd (no session) tried again when the session starts" || bad "layouts 0xd stderr: $(cat "$W/err")";;
     *) bad "layouts 0xd: '$out' $(cat "$W/err")";; esac
 out=$(lrun "$W/pl" 800 "100:req=select 9 1" "200:cat=$CAT" "400:ev=i" "500:ev=s"; echo; cat "$LW/run/carplay.active")
-case "$out" in *"sir 2 areas 5"*"uva 1 index 1"*"active 9 1 13") ok "layouts: a select of the table before (0xd) not tried again once the catalogue's areas are declared";;
+case "$out" in *"sir 2 areas 6"*"uva 1 index 1"*"active 9 1 13") ok "layouts: a select of the table before (0xd) not tried again once the catalogue's areas are declared";;
     *) bad "layouts pending across tables: '$out' $(cat "$W/err")";; esac
 out=$(export WOC_TEST_LAY=adj; LNOACTIVE=1 lrun "$W/pl" 700 "0:req=select 1 1" "100:req=select 2 1" "200:cat=$CAT" "300:req=select 3 1" "400:cat=-" "500:req=select 4 1")
-[ "$(grep '^adj ' "$W/err")" = "adj 1 2 first
-adj 1 2 first
-adj 1 4 other
-adj 1 2 first" ] \
+[ "$(grep '^adj ' "$W/err")" = "adj 1 3 first
+adj 1 3 first
+adj 1 5 other
+adj 1 3 first" ] \
     && ok "layouts: selecting after a catalogue round trip reuses the same adjacency list" || bad "layouts adjacency: '$out' $(cat "$W/err")"
 [ "$(grep -c 'carplay.active cannot be written' "$W/err")" = 3 ] \
     && ok "layouts: one warning per run of write failures, reset by each successful session write" || bad "layouts write warnings: $(cat "$W/err")"
 out=$(lrun "$W/pl" 700 "0:cat=$CAT" "100:ev=i" "150:ev=s" "200:req=select 7 2" "300:ev=f" "400:ev=i" "450:ev=s"; echo; cat "$LW/run/carplay.active")
-case "$out" in *"uva 2 index 2 others 4"*"active 7 2 0") ok "layouts: the next session of the same table: the area last taken asked again at its start";;
+case "$out" in *"uva 2 index 2 others 5"*"active 7 2 0") ok "layouts: the next session of the same table: the area last taken asked again at its start";;
     *) bad "layouts replay: '$out' $(cat "$W/err")";; esac
 out=$(lrun "$W/pl" 900 "100:ev=i" "150:ev=s" "200:req=select 7 1" "300:ev=f" "400:cat=$CAT" "600:ev=i" "650:ev=s")
-case "$out" in *"sir 2 areas 5"*"uva 1 index 1 "*) ok "layouts: another table declared: the area taken in the one before not asked again";;
+case "$out" in *"sir 2 areas 6"*"uva 1 index 1 "*) ok "layouts: another table declared: the area taken in the one before not asked again";;
     *) bad "layouts replay other table: '$out' $(cat "$W/err")";; esac
 out=$(lrun "$W/pl" 600 "100:sirt" "200:cat=$CAT" "300:ev=i" "350:ev=f")
 case "$out" in *"sir 2 areas 1 px 1088x480"*) grep -q 'off: carplay hands Cinemo its info off its main thread' "$W/err" \
@@ -560,7 +578,7 @@ case "$out" in *"sir 2 areas 1 px 1088x480"*"uva 1 index 1 "*"active 7 1 -1"*"ar
     ok "layouts: carplay's info handed off its main thread after the areas were declared: forwarded untouched, no UpdateViewArea from then (the replay at the next session not called either)";;
     *) bad "layouts off-main after on-main: '$out' $(cat "$W/err")";; esac
 out=$(lrun "$W/pl" 300 "0:cat="; cat "$LW/run/carplay.session")
-case "$out" in *"sir 1 areas 3"*"gen builtin fallback -"*) ok "layouts: an empty catalogue: the built-ins alone, in place of one not read";;
+case "$out" in *"sir 1 areas 4"*"gen builtin fallback -"*) ok "layouts: an empty catalogue: the built-ins alone, in place of one not read";;
     *) bad "layouts empty catalogue: '$out' $(cat "$W/err")";; esac
 out=$(lrun "$W/pl" 300 "100:req=select 3 5"; echo; cat "$LW/run/carplay.active")
 case "$out" in *"uva 0 "*"active 3 5 -1") ok "layouts: an index not declared: nothing called, -1";; *) bad "layouts bad index: '$out' $(cat "$W/err")";; esac
@@ -582,20 +600,20 @@ case "$out" in *"sir 4 areas 1 px 1088x480"*) grep -q 'refused the catalogue 012
     && ok "layouts: the catalogue refused, then the built-ins too: the built-ins, then carplay's one area" || bad "layouts refusal stderr: $(cat "$W/err")";;
     *) bad "layouts refusal: '$out' $(cat "$W/err")";; esac
 out=$(lrun "$W/pl" 700 "0:cat=$CAT" "100:ev=i" "150:ev=f" "200:ev=i" "220:ev=s" "240:ev=v" "250:ev=f" "300:ev=i" "350:ev=f")
-case "$out" in *"sir 2 areas 5 px 1920x720"*) ! grep -q 'refused the catalogue' "$W/err" \
+case "$out" in *"sir 2 areas 6 px 1920x720"*) ! grep -q 'refused the catalogue' "$W/err" \
     && ok "layouts: a session with a cluster picture between two short ones: no refusal" || bad "layouts refusal reset stderr: $(cat "$W/err")";;
     *) bad "layouts refusal reset: '$out' $(cat "$W/err")";; esac
 out=$(lrun "$W/pl" 700 "0:cat=$CAT" "100:ev=i" "150:ev=f" "300:ev=i" "350:ev=f" "500:cat=$CAT2")
 case "$out" in *"sir 4 areas 3 px 1920x720"*"[960x720+0+0 safe 400x600+280+60]"*) ok "layouts: a refused catalogue left out until it changes";;
     *) bad "layouts refused then changed: '$out' $(cat "$W/err")";; esac
 out=$(lrun "$W/pl" 600 "100:ev=i" "150:ev=s" "200:ev=v" "300:ev=f" "400:ev=i" "450:ev=s" "460:ev=v" "500:ev=f")
-case "$out" in *"sir 1 areas 3"*) ! grep -q 'no cluster picture' "$W/err" && ok "layouts: sessions with a cluster picture: no refusal, nothing declared again" || bad "layouts good sessions: $(cat "$W/err")";;
+case "$out" in *"sir 1 areas 4"*) ! grep -q 'no cluster picture' "$W/err" && ok "layouts: sessions with a cluster picture: no refusal, nothing declared again" || bad "layouts good sessions: $(cat "$W/err")";;
     *) bad "layouts good sessions: '$out' $(cat "$W/err")";; esac
 out=$(lrun "$W/pl" 600 "100:ev=i" "150:ev=s" "200:cat=$CAT" "400:ev=f")
-case "$out" in *"sir 2 areas 5"*) ok "layouts: a catalogue written during a session declared when it ends";; *) bad "layouts during session: '$out' $(cat "$W/err")";; esac
+case "$out" in *"sir 2 areas 6"*) ok "layouts: a catalogue written during a session declared when it ends";; *) bad "layouts during session: '$out' $(cat "$W/err")";; esac
 
 out=$(lrun "$W/pl" 1200 "100:ev=i" "200:cat=$CAT" "300:ev=F")
-case "$out" in *"sir 2 areas 5"*) grep -q 'Cinemo is busy with a session (0xd): the areas again in 250 ms' "$W/err" \
+case "$out" in *"sir 2 areas 6"*) grep -q 'Cinemo is busy with a session (0xd): the areas again in 250 ms' "$W/err" \
     && ok "layouts: a session ending before it started, Cinemo still busy (0xd) at its end: the areas again a moment later" || bad "layouts busy stderr: $(cat "$W/err")";;
     *) bad "layouts busy: '$out' $(cat "$W/err")";; esac
 out=$(export WOC_TEST_LAY=nouva; lrun "$W/pl" 300)
@@ -626,12 +644,12 @@ out=$(lrun "$W/plb" 100)
 grep -q 'bad cp-layouts line' "$W/err" && ok "layouts: a relative view socket refuses the plan" || bad "layouts relative path: $(cat "$W/err")"
 for c in "Acme/x 1632 720 1000 560 316 80" "-acme/x 1632 720 1000 560 316 80" "ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo/x 1632 720 1000 560 316 80" "acme/x 1634 720 1000 560 316 80"; do
     out=$(lrun "$W/pl" 300 "0:cat=woclayouts 1\ngen 0123456789abcdef\nlayout $c\nend\n")
-    case "$out" in *"sir 1 areas 3"*) ok "layouts: a catalogue layout '$c' refused: the built-ins alone";; *) bad "layouts id/width '$c': '$out' $(cat "$W/err")";; esac
+    case "$out" in *"sir 1 areas 4"*) ok "layouts: a catalogue layout '$c' refused: the built-ins alone";; *) bad "layouts id/width '$c': '$out' $(cat "$W/err")";; esac
 done
 out=$(lrun "$W/pl" 300 "0:cat=woclayouts 1\ngen 0123456789abcdef\nlayout oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo/x-1 1632 720 1000 560 316 80\nend\n")
-case "$out" in *"sir 2 areas 4"*) ok "layouts: a 64-character owner taken";; *) bad "layouts 64-character owner: '$out' $(cat "$W/err")";; esac
+case "$out" in *"sir 2 areas 5"*) ok "layouts: a 64-character owner taken";; *) bad "layouts 64-character owner: '$out' $(cat "$W/err")";; esac
 out=$(lrun "$W/pl" 300 "0:cat=woclayouts 1\ngen 0123456789abcdef\nlayout acme/x 63 720 8 16 0 0\nend\n"; cat "$LW/run/carplay.session")
-case "$out" in *"sir 1 areas 3"*"gen builtin fallback 0123456789abcdef"*) grep -q 'not a layout: the built-in layouts alone' "$W/err" && ok "layouts: a catalogue that does not check: the built-ins alone, the session file says in place of which" || bad "layouts bad cat: $(cat "$W/err")";;
+case "$out" in *"sir 1 areas 4"*"gen builtin fallback 0123456789abcdef"*) grep -q 'not a layout: the built-in layouts alone' "$W/err" && ok "layouts: a catalogue that does not check: the built-ins alone, the session file says in place of which" || bad "layouts bad cat: $(cat "$W/err")";;
     *) bad "layouts bad catalogue: '$out' $(cat "$W/err")";; esac
 
 # Android Auto's cluster map layouts: aapd's ICinemoAndroidAuto and its

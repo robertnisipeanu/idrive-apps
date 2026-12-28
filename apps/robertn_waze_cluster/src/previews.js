@@ -30,7 +30,8 @@ const MAIN = {
     wocTurnCardSize: { image: TURN_CARD.image, text: 'Resize our turn card. When no directions are active, an example appears for 10 seconds.' },
     wocTurnCardCp: Object.assign({}, TURN_CARD, {
         choices: TURN_CARD.choices.concat(
-            { label: 'From map app (CarPlay)', image: 'card-carplay', text: 'Let the iPhone app draw directions on a wider map. Some apps show no turn card.' })
+            { label: 'From map app (CarPlay)', image: 'card-carplay', text: 'Let the iPhone app draw directions on a wider map. Some apps show no turn card.' },
+            { label: 'From map app (compact)', image: 'card-carplay-compact', text: "Show the iPhone app's next turn and distance on one line, without the arrival time." })
     }),
     wocTurnCardShow: { image: 'example', text: 'Preview a turn on the cluster for 10 seconds to check the card position.' },
     wocLogs: { image: 'logs', text: 'Save a report to help diagnose a map problem, then download it on your phone.' },

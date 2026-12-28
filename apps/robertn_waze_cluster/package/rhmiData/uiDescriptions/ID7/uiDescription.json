@@ -348,6 +348,16 @@
                 "value": "From map app (CarPlay)",
                 "type": "Text"
               }
+            },
+            {
+              "ItemText": {
+                "value": "From map app (compact)",
+                "type": "Text"
+              },
+              "ItemSelectionText": {
+                "value": "From map app (compact)",
+                "type": "Text"
+              }
             }
           ]
         },

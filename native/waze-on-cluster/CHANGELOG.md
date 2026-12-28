@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+With **Turn card → From map app (CarPlay)**, the iPhone draws the turn card
+of apps such as Waze and Google Maps at the top of the map.
+
+**From map app (compact)** has the iPhone draw it on one line, the next turn
+and the distance, without the arrival time. Restart the head unit once after
+the update.
+
 ## 0.21.6
 
 For steadier map colours on iDrive 7, install the Cluster renderer update too.

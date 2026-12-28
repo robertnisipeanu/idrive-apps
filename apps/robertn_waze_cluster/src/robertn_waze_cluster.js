@@ -663,7 +663,7 @@ class WazeClusterApp extends OnlineApp {
             this._setEnabled(TURN_CARD_SIZE_NAME, c.canSetTurnCardSize());
         }
         this._write(TURN_CARD_SHOW_NAME, t('Show an example'));
-        this._setVisibleComp(TURN_CARD_SHOW_NAME, !this._id8() && c.turnCard() !== 'phone');
+        this._setVisibleComp(TURN_CARD_SHOW_NAME, !this._id8() && !c.phoneCard());
         this._setEnabled(TURN_CARD_SHOW_NAME, c.canShowTurnCardExample());
         const cardHint = c.turnCardHint();
         this._write(TURN_CARD_HINT_NAME, cardHint);

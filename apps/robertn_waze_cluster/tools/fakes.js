@@ -158,6 +158,7 @@ class FakeRender extends LineServer {
         this.hudRoom = null;   /* [hud_room_x, hud_room_y]; null: a tool before them */
         this.turnCard = 'top';   /* as shipped; null: a tool without the turn card */
         this.carplayCard = undefined;   /* 0 or 1 where the phone can draw the card */
+        this.carplayCompact = 0;        /* 1: its compact one; null: a tool before it */
         this.turnCardBlocked = null;   /* the cluster setting that keeps the card empty: 'off' or 'assisted_driving_view' */
         this._showTimer = null;
     }
@@ -204,6 +205,7 @@ class FakeRender extends LineServer {
         if (this.turnCard !== null && this.turnCard !== undefined) s.turn_card = this.carplayCard ? 'off' : this.turnCard;
         if (this.turnCardSize !== null) s.turn_card_size_pct = this.turnCardSize || 100;
         if (this.carplayCard !== undefined) s.carplay_card = this.carplayCard;
+        if (this.carplayCard !== undefined && this.carplayCompact !== null) s.carplay_compact = this.carplayCard && this.carplayCompact;
         if (this.turnCardBlocked) s.turn_card_blocked = this.turnCardBlocked;
         /* BMW's own route guides: the tool's feeds off, the settings kept */
         if (this.bmwRoute) Object.assign(s, { state: 'off', reason: '', hud_state: 'off', bmw_route: 1 });
@@ -250,8 +252,10 @@ class FakeRender extends LineServer {
             this.turnCard = msg.mode;
             this._broadcast(this._status());
         }
-        if (msg.cmd === 'turn_card' && msg.mode === 'phone' && this.carplayCard !== undefined) {
+        if (msg.cmd === 'turn_card' && (msg.mode === 'phone' || (msg.mode === 'phone-compact' && this.carplayCompact !== null)) &&
+            this.carplayCard !== undefined) {
             this.carplayCard = 1;
+            if (this.carplayCompact !== null) this.carplayCompact = msg.mode === 'phone-compact' ? 1 : 0;
             this._broadcast(this._status());
         }
         if (msg.cmd === 'turn_card_size' && Number.isInteger(msg.pct) && msg.pct >= 75 && msg.pct <= 150 && msg.pct % 5 === 0) {

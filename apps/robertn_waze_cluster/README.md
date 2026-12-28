@@ -106,9 +106,11 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   choose a place.
 - On supported CarPlay setups, **From map app (CarPlay)** gives the phone
   a wider area and lets the app draw its own directions. Each app decides
-  what to show. The card can cover more of the map, Waze may omit it and
-  Yandex may put the arrow to the left. Pick any of the other three choices
-  to return to the centred layout. The Android Auto setting is preserved.
+  what to show. The card can cover more of the map, and Yandex may put the
+  arrow to the left. Pick **Off** or one of our two positions to return to
+  the centred layout. The Android Auto setting is preserved.
+- **From map app (compact)** asks the phone for less: the next turn and the
+  distance on one line at the top of the map, without the arrival time.
 - **Size** scales our card from 75% to 150%. Without directions, moving
   it shows an example for 10 seconds. It does not resize directions drawn
   by the phone.
@@ -260,8 +262,8 @@ disconnected to keep the private download address out of the image.
 Each focusable setting has an entry in `src/previews.js`. Keep the choices
 in the same order as the native value list. The header and the initial
 highlight show the saved choice with its own caption and picture. Keep the
-three-choice and four-choice Turn card lists in sync. Only the latter
-includes the CarPlay map app, and the head unit shows one list at a time.
+three-choice and five-choice Turn card lists in sync. Only the latter
+includes the CarPlay map app's two, and the head unit shows one list at a time.
 The Logs page uses the download address to generate its QR code on demand.
 
 - Translate captions in `locales/` and run `node tools/gen_locales.js`.

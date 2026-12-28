@@ -69,15 +69,18 @@ def arrow(x, y, dx, dy):
     line(x+dx-u+v, y+dy-v-u, x+dx, y+dy, x+dx-u-v, y+dy-v+u, colour=RED, width=9)
 
 
-def card(x, y, compact=False, colour=RED):
-    rect(x-125, y-32, 250, 64 if compact else 85, 10, colour)
-    line(x-95, y+15, x-95, y-5, x-71, y-5, width=5)
-    line(x-83, y-17, x-71, y-5, x-83, y+7, width=5)
-    line(x-44, y-3, x+42, y-3)
-    circle(x+86, y-3, 14, colour, None, 3)
-    line(x+86, y-12, x+86, y-3, x+93, y, width=3)
+def card(x, y, compact=False, colour=RED, arrival=True):
+    width = 250 if arrival else 172
+    x -= width/2
+    rect(x, y-32, width, 64 if compact else 85, 10, colour)
+    line(x+30, y+15, x+30, y-5, x+54, y-5, width=5)
+    line(x+42, y-17, x+54, y-5, x+42, y+7, width=5)
+    line(x+81, y-3, x+(167 if arrival else 142), y-3)
+    if arrival:
+        circle(x+211, y-3, 14, colour, None, 3)
+        line(x+211, y-12, x+211, y-3, x+218, y, width=3)
     if not compact:
-        line(x-94, y+27, x+98, y+27, colour=DIM, width=4)
+        line(x+31, y+27, x+223, y+27, colour=DIM, width=4)
 
 
 def draw_preview(name):
@@ -127,13 +130,16 @@ def draw_preview(name):
             line(453, 280, 453, 182, 539, 182, width=12)
             line(503, 146, 539, 182, 503, 218, width=12)
             line(325, 360, 631, 60, colour=RED, width=12)
-    elif name == 'card-carplay':
+    elif name in ('card-carplay', 'card-carplay-compact'):
         rect(139, 73, 139, 274, 18, WHITE, PANEL, 7)
         line(184, 96, 235, 96, colour=DIM)
         car(209, 210, 71)
         arrow(309, 210, 63, 0)
         route(617, 210, 416, 274)
-        card(592, 121, colour=WHITE)
+        if name == 'card-carplay':
+            card(592, 121, colour=WHITE)
+        else:
+            card(617, 121, True, WHITE, arrival=False)
     elif name.startswith('card-') or name == 'phone-card':
         route(478, 210, 386, 314)
         if name in ('card-bottom', 'phone-card'):
@@ -176,7 +182,7 @@ def draw_preview(name):
 
 
 # Supersample the strokes. A small palette keeps the shipped PNGs compact.
-for name in ('both cluster hud off profile turn-box card-off card-bottom card-top card-carplay example logs '
+for name in ('both cluster hud off profile turn-box card-off card-bottom card-top card-carplay card-carplay-compact example logs '
              'hud-keep hud-size hud-left hud-right hud-up hud-down hud-centre phone-patch phone-unpatch '
              'day night auto same-view zoom phone-card restart').split():
     layer = Image.new('RGBA', (W*S, H*S))

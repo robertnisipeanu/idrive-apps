@@ -103,7 +103,8 @@ std::string status_line(const FeedStatus &s, const TurnCardSetting &card, const 
            ",\"hud_keep_shown\":" + (s.hud_keep_shown ? "1" : "0") +
            (s.state == "native" ? std::string() : ",\"turn_card\":" + json_escape(card.name()) +
             ",\"turn_card_size_pct\":" + std::to_string(card.size_pct())) +
-           (card.offers_phone() ? (card.phone() ? ",\"carplay_card\":1" : ",\"carplay_card\":0") : "") +
+           (card.offers_phone() ? std::string(",\"carplay_card\":") + (card.phone() ? "1" : "0") +
+            ",\"carplay_compact\":" + (card.compact() ? "1" : "0") : std::string()) +
            /* only while a cluster setting keeps the card's manoeuvres away */
            (*turn_card_blocked ? ",\"turn_card_blocked\":" + json_escape(turn_card_blocked) : std::string()) +
            /* only while BMW's own route keeps the map away */
@@ -354,7 +355,14 @@ public:
 
     bool has_phone_layout() const { return p_[kCarPlay].state.has_phone_layout(); }
 
-    void tick(int64_t now, const std::string &wanted, bool phone, VideoProducer *producer)
+    /* CarPlay's layout of the phone's card chosen. */
+    const char *phone_layout(bool compact) const
+    {
+        return compact && p_[kCarPlay].state.has_compact_layout() ? kCompactLayout : kPhoneLayout;
+    }
+
+    /* phone: CarPlay's layout while no host names one, or null. */
+    void tick(int64_t now, const std::string &wanted, const char *phone, VideoProducer *producer)
     {
         if (now - read_ms_ >= kReadMs) {
             read_ms_ = now;
@@ -411,7 +419,7 @@ public:
         }
         for (int k = 0; k < kProjections; k++) {
             Projection &p = p_[k];
-            p.state.set_desired(k == kCarPlay && phone && wanted.empty() ? kPhoneLayout : wanted);
+            p.state.set_desired(k == kCarPlay && phone && wanted.empty() ? phone : wanted);
             std::string text, err;
             if (p.state.request(now, &text)) {
                 if (write_request(p.request_file, text, &err))
@@ -707,7 +715,8 @@ int serve(Config cfg)
         server.tick(now, guided && guidance.guiding() == 1);
         feed.set_bmw_route(guided && guidance.bmw_route());
         /* Hosts choose their own layout. A HUD on its own keeps the map alone. */
-        const bool phone = card.phone() && feed.cluster() && !feed.cluster()->hosted();
+        const char *phone = card.phone() && feed.cluster() && !feed.cluster()->hosted()
+                                ? layouts.phone_layout(card.compact()) : nullptr;
         if (!id8) layouts.tick(now, server.test_layout().empty() ? feed.host_layout() : server.test_layout(), phone, &producer);
         uint64_t id = 0;
         bool same = false;
@@ -755,7 +764,8 @@ int serve(Config cfg)
         else if (producer.sequence(&seq_w, &seq_h))
             map_aa = alt_state != AltScreen::Connected && ((seq_w == 1280 && seq_h == 720) || (seq_w == 1920 && seq_h == 1080));
         if (!id8 && card.set_projection(map_aa, layouts.has_phone_layout())) {
-            log_info("turn card: %s on %s", card.phone() ? "phone" : card.name(), map_aa ? "Android Auto" : "CarPlay");
+            log_info("turn card: %s on %s", card.compact() ? "phone-compact" : card.phone() ? "phone" : card.name(),
+                     map_aa ? "Android Auto" : "CarPlay");
             feed.set_turn_card(card.mode() != TurnCardSetting::Off, card.mode() == TurnCardSetting::Top);
         }
         /* Stream 15 is shared. Only mirror known CarPlay cluster pictures. */

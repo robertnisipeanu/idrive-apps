@@ -29,6 +29,7 @@ const char *const kAapdUser = "cia_13006";
 const char *const kCatalogueFile = "/var/opt/waze-on-cluster/layouts";
 const char *const kMapLayout = "woc/map";
 const char *const kPhoneLayout = "woc/phone";
+const char *const kCompactLayout = "woc/phone-compact";
 const char *const kPanelLayout = "woc/panel";
 
 namespace {
@@ -258,6 +259,7 @@ void LayoutState::set_session(const LayoutSession &s, int64_t written_ms)
     const bool keep = have_notice_ && written_ms >= 0 && last_notice_.ms >= written_ms;
     session_ = s;
     phone_layout_ = s.declared && s.asks && area_of(kPhoneLayout) >= 0;
+    compact_layout_ = phone_layout_ && area_of(kCompactLayout) >= 0;
     session_ms_ = written_ms;
     have_notice_ = false;
     requested_ = -1;
@@ -420,7 +422,7 @@ void LayoutState::update(int64_t notice_ms)
         } else {
             s.id = a.ids[0];
         }
-        if (s.id == kMapLayout || s.id == kPhoneLayout) {
+        if (s.id == kMapLayout || s.id == kPhoneLayout || s.id == kCompactLayout) {
             s.crop.out_w = map_w_;
             s.crop.out_h = map_h_;
         } else if (from_panel) {

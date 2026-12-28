@@ -37,7 +37,8 @@
  *     A notice older than the session or than the last one taken is stale,
  *     and one whose rect no area has is ignored;
  *   - the wanted layout (set_desired), chosen by the map's host or, for
- *     the unhosted cluster map, woc/map or CarPlay's woc/phone.
+ *     the unhosted cluster map, woc/map or CarPlay's woc/phone or
+ *     woc/phone-compact.
  * And gives:
  *   - the select request (request(); kLayoutRequest or kAaRequest): the
  *     index of the area
@@ -48,7 +49,7 @@
  *     (a phone that connects again starts at the first area), not again
  *     until a notice shows it on the one asked: the latest only;
  *   - what the decoder serves (serve()): the active area's rect of the
- *     stream, made at the map's texture size for woc/map and woc/phone
+ *     stream, made at the map's texture size for woc/map and CarPlay's two
  *     and at the area's own size for any other; for
  *     a wanted layout only the catalogue has, while woc/panel is active, the
  *     largest rect of its shape in the middle of the panel, made at its size.
@@ -86,6 +87,7 @@ extern const char *const kCatalogueFile;
 /* The built-in layouts. */
 extern const char *const kMapLayout;
 extern const char *const kPhoneLayout;
+extern const char *const kCompactLayout;
 extern const char *const kPanelLayout;
 
 /* A safe area: where the phone keeps what matters of its map, in the
@@ -182,6 +184,9 @@ public:
      * written (the notice came before the table was read). */
     void set_session(const LayoutSession &s, int64_t written_ms);
     bool has_phone_layout() const { return phone_layout_; }
+    /* carplay runs the library of its own start: until the restart after an
+     * update it may declare woc/phone alone. */
+    bool has_compact_layout() const { return compact_layout_; }
     void set_catalogue(const std::vector<CatalogueLayout> &c);
     void set_desired(const std::string &id);
     /* A view notice: null when taken, else why it is not. */
@@ -204,7 +209,7 @@ private:
 
     uint32_t map_w_, map_h_;
     LayoutSession session_;
-    bool phone_layout_ = false;
+    bool phone_layout_ = false, compact_layout_ = false;
     int64_t session_ms_ = -1;
     std::vector<CatalogueLayout> catalogue_;
     std::string desired_ = "woc/map";

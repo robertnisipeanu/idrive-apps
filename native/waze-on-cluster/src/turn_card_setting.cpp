@@ -14,6 +14,7 @@ namespace {
 
 const char kKey[] = "turn_card";
 const char kPhone[] = "carplay_card = phone";
+const char kCompact[] = "carplay_compact = 1";
 
 const char *position(TurnCardSetting::Mode m)
 {
@@ -91,6 +92,8 @@ TurnCardSetting::TurnCardSetting(const std::string &conf, const std::string &sta
     while (std::getline(f, line)) {
         if (line == kPhone)
             phone_ = true;
+        if (line == kCompact)
+            compact_ = true;
         if (line.compare(0, prefix.size(), prefix) == 0) {
             value = line.substr(prefix.size());
             saved_ = true;
@@ -152,10 +155,11 @@ bool TurnCardSetting::set_projection(bool aa, bool phone_layout)
 
 bool TurnCardSetting::set(const std::string &value)
 {
-    if (value == "phone") {
+    if (value == "phone" || value == "phone-compact") {
         if (!offers_phone())
             return false;
         phone_ = true;
+        compact_ = value != "phone";
     } else {
         if (!known(value, &saved_mode_))
             return false;
@@ -168,6 +172,8 @@ bool TurnCardSetting::set(const std::string &value)
         text = std::string(kKey) + " = " + position(saved_mode_) + "\n";
     if (phone_)
         text += std::string(kPhone) + "\n";
+    if (phone_ && compact_)
+        text += std::string(kCompact) + "\n";
     if (!write_whole(path_, text))
         log_warn("turn card: cannot write %s; the choice (%s) lasts until the service stops", path_.c_str(), value.c_str());
     return true;

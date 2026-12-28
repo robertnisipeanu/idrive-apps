@@ -1519,12 +1519,12 @@ afresh.
 
 The cluster map has several layouts: `woc/map`, the map this tool shows
 (Edit 4's 1088x480 with its safe area), `woc/panel`, the whole 1920x720
-cluster, `woc/phone` for the map app's own turn card where supported, and
-those apps and tools register (the catalogue below). CarPlay
-carries them as view areas of one 1920x720 cluster stream: the phone learns
-them once, at its connection, and switches between them live, without a
-reconnect, when carplay calls `UpdateViewArea`. The render (`src/`) crops
-the active area out of the stream.
+cluster, `woc/phone` and `woc/phone-compact` for the map app's own turn
+card where supported, and those apps and tools register (the catalogue
+below). CarPlay carries them as view areas of one 1920x720 cluster stream:
+the phone learns them once, at its connection, and switches between them
+live, without a reconnect, when carplay calls `UpdateViewArea`. The render
+(`src/`) crops the active area out of the stream.
 
 **The plan's line.** Where the plan advertises the map's geometry (the high
 panel at 1088x480, any safe area) and Cinemo's CarPlay library is located,
@@ -1581,9 +1581,9 @@ is used unless the library loaded is the build the line names.
   every other area adjacent, the pixel size 1920x720 and a physical size
   at the same pitch (244x92 mm). The info's displays pointer points at the
   copy for the call, as Cinemo copies everything during it, and is put
-  back. If Cinemo refuses a table with `woc/phone`, it gets the same
-  layouts without that area. When Cinemo refuses the catalogue's areas, the
-  built-ins go to it at once, until the catalogue changes; for the
+  back. If Cinemo refuses a table with the phone's two layouts, it gets
+  the same table without them. When Cinemo refuses the catalogue's areas,
+  the built-ins go to it at once, until the catalogue changes; for the
   built-ins, carplay's info goes to it again as it is, and carplay gets
   that result; the areas stay off for the rest of carplay's run. Each call
   writes `/run/waze-on-cluster/layouts/carplay.session`.
@@ -1611,7 +1611,7 @@ is used unless the library loaded is the build the line names.
   info while a session runs keeps that session's areas.
 - A refusal: two sessions in a row of the areas declared each end within
   30 s before any cluster view notice. The next connection gets the map
-  and panel alone. This leaves out `woc/phone` for the rest of carplay's
+  and panel alone. This leaves out the phone's two for the rest of carplay's
   run and the catalogue's layouts until the catalogue changes. A refusal
   with only the map and panel leaves carplay's own area for the rest of
   its run. Nothing is retried in a loop.
@@ -1705,12 +1705,41 @@ area and ShowUI available on the same display controller, a free slot
 after the catalogue gets a 1088x480 area with a 504x368 safe area at
 (286,72). It has a separate index even if a host asks for the same geometry.
 Once the phone accepts that area, its cluster page is
-`maps:/car/instrumentcluster?showETA=yes`. Returning to any other area
-restores `maps:/car/instrumentcluster/map`. The selection applies to a
-live map, the cluster's first ShowUI and a replay for stream recovery.
-Other displays and other URLs pass through. If Cinemo refuses the page
-the map URL is tried immediately. A refusal of the area or the page
-other than no session withdraws the choice for the rest of carplay's run.
+`maps:/car/instrumentcluster?showETA=yes&maneuverLayout=topaligned`.
+Returning to any other area restores `maps:/car/instrumentcluster/map`.
+The selection applies to a live map, the cluster's first ShowUI and a
+replay for stream recovery. Other displays and other URLs pass through. If
+Cinemo refuses the page the map URL is tried immediately. A refusal of the
+area or the page other than no session withdraws the choice, and the
+compact one below, for the rest of carplay's run.
+
+`maneuverLayout` is there for the turn card of a navigation app such as
+Waze or Google Maps. iOS draws that card itself, from the manoeuvres the
+app gives it, and picks its place by size. Read in iOS 27.2.1
+(CarPlaySupport, `CPSInstrumentClusterCardLayout`): with the display's
+width in mm over its width in pixels as p, and s = 0.153 / p, the card goes
+to the side in a safe area at least 660 s wide, else to the centre when 0.3
+of the safe area's height is more than 115 s; else the layout is undefined
+and no card shows. Here s is 1.204 (244 mm over 1920 pixels): 504 is less
+than 795, and 110 less than 138, so there would be none, as an owner saw
+with Waze's beta before the parameter (#169). `maneuverLayout`
+(`topaligned`, `leftaligned` or `rightaligned`) takes the place of that
+choice. On a car (iDrive 7, carplay 22.28.3, a fork's 0.14.15 with one
+1088x480 area at 138x61 mm, so the same pitch, this safe area and this URL)
+the cards of Waze and Google Maps showed at the top of the safe area,
+Waze's at y 72 to 205 with its arrival time at the foot. Whether Apple
+Maps, which draws its cluster page itself, takes the parameter is not known.
+
+**From map app (compact)** uses `woc/phone-compact`, one more area of the
+same size at the next index: a 400x328 safe area at (338,0) and the page
+`maps:/car/instrumentcluster?showETA=no&maneuverLayout=topaligned`. At the
+top iOS makes the card 0.41 as high as the safe area, and draws it on one
+line where two do not fit. On the car above the card had the road under the
+distance in 400x368, and the arrow and the distance alone in 400x320 and
+400x328; a taller area brings the road back. The arrival time goes at the
+foot of the area, here the middle of the map, so the page leaves it out.
+Waze's card came like this on the car, also when changed from the whole one
+while connected. Everything else is as for `woc/phone`.
 
 **The catalogue** (`/var/opt/waze-on-cluster/layouts`, patchd's):
 `woclayouts 1`, `gen <16 hex>`, lines `layout <owner>/<name> <w> <h>

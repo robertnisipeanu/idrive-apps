@@ -185,11 +185,19 @@ shown only while the navigation does not guide, ended once it does.
 
 **From map app (CarPlay)** selects the full cluster page with a 504x368
 safe area and turns off the overlay. The phone decides which directions
-to include. This choice (`carplay_card = phone`) leaves the overlay
-position for Android Auto and for builds without that layout intact.
-Off and either overlay position on CarPlay restore the map alone. The HUD
-shares the cluster's picture when both are on. A HUD on its own keeps
-the map alone.
+to include; it is asked to put a navigation app's turn card at the top of
+that area (PATCH.md, "From map app (CarPlay)"). This choice
+(`carplay_card = phone`) leaves the overlay position for Android Auto and
+for builds without that layout intact. Off and either overlay position on
+CarPlay restore the map alone. The HUD shares the cluster's picture when
+both are on. A HUD on its own keeps the map alone.
+
+**From map app (compact)** is the same choice with a 400x328 safe area at
+the top of the map, where the phone draws the card on one line, and without
+the arrival time. The state file has it as `carplay_card = phone` and
+`carplay_compact = 1`, so an earlier version shows the whole card. So does
+this one while carplay still runs the library of before an update, until
+the head unit's next start.
 
 The overlay's arrows follow BMW's own: a
 heavy white way to go, the roads not taken (a fork's other branch, the
@@ -442,7 +450,8 @@ which is all its OAP package holds), a tool in its installed version folder
 
 - The layout's id is `<component id>/<name>`; `name` matches
   `^[a-z0-9][a-z0-9_-]{0,31}$`. The `woc/` prefix is reserved for the
-  built-in map and panel and CarPlay's optional `woc/phone`.
+  built-in map and panel and CarPlay's optional `woc/phone` and
+  `woc/phone-compact`.
 - A layout is a `w` x `h` area at (0,0) of the phone's 1920x720 cluster
   stream: `w` 64-1920 and a multiple of 4, `h` an even 32-720 (the sizes
   of the cluster renderer's video layers). `safe` is where the phone
@@ -460,10 +469,10 @@ after the phone connected, or registered again at another size or safe
 area) as the largest rect of its shape in the middle of `woc/panel`, made
 at its size, until the next phone connection; none,
 an unknown one or the host hiding the map: `woc/map`. The unhosted cluster
-uses `woc/map` or, for the map app's own CarPlay card, `woc/phone`. With
-a host's custom layout, the HUD shows the 1088x480 part of it
-around its safe area's centre (or the largest part of that shape it has),
-scaled as `woc/map` is, so the HUD looks the same.
+uses `woc/map` or, for the map app's own CarPlay card, `woc/phone` or
+`woc/phone-compact`. With a host's custom layout, the HUD shows the
+1088x480 part of it around its safe area's centre (or the largest part of
+that shape it has), scaled as `woc/map` is, so the HUD looks the same.
 
 **Registering at runtime.** Layouts that depend on the app's settings go
 through `cluster_map_layouts.js` (shipped in this tool's folder; copy it
@@ -544,7 +553,8 @@ end
 
 Catalogue layouts with the same size and safe area share an area, including
 matches for `woc/map` and `woc/panel`. The phone takes at most 2000 areas.
-CarPlay adds `woc/phone` only if a slot remains after the catalogue.
+CarPlay adds `woc/phone` and `woc/phone-compact` only while slots remain
+after the catalogue.
 The preloads read at most 8192 layouts in 1 MiB:
 layouts are taken in the file's order and the rest are refused, each
 layout with its reason ("the phone takes at most 2000 layouts", "the
@@ -572,8 +582,9 @@ map (`src/layout_state.h`):
   the stream, safe area and the layouts each serves, and carplay's process
   id: the render takes it only while that process runs as carplay. `woc/map`
   (1088x480 at 0,0) is index 0 and the area the phone starts at;
-  `woc/panel` is the whole 1920x720. Where present, `woc/phone` has the
-  same rect as `woc/map` with the full page's safe area and its own index.
+  `woc/panel` is the whole 1920x720. Where present, `woc/phone` and
+  `woc/phone-compact` have the same rect as `woc/map`, each with the safe
+  area of its page and its own index.
 - carplay sends `view <w> <h> <x> <y> <monotonic ms>` to the datagram socket
   `/run/waze-on-cluster/view.sock` (the render binds it under another name
   and renames it into place once carplay's group may write to it) the
@@ -590,8 +601,8 @@ map (`src/layout_state.h`):
   notice's timing picks: the first IDR within three frame intervals of the
   notice, else the first frame arriving a frame interval after it. No
   decoder restart and no keyframe request.
-- `woc/map` and `woc/phone` go out exactly as without layouts: 1088x480, the map's layer
-  and upload. Any other layout goes out at its own size, in a layer of that
+- `woc/map` and CarPlay's two go out exactly as without layouts: 1088x480,
+  the map's layer and upload. Any other layout goes out at its own size, in a layer of that
   size: in the rect of the app hosting the map, or fitted in the map slot.
 
 On Android Auto (aapd's plan with an `aa-layouts` line, PATCH.md

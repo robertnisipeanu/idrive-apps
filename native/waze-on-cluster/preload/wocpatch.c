@@ -1553,10 +1553,19 @@ static unsigned kf_calls;
  * last ForceKeyframe and the URL of a ShowUI to that uuid before it. */
 static int kf_lock;
 static char kf_show_url[KF_STR], kf_show_uuid[KF_STR], kf_uuid[KF_STR], kf_url[KF_STR];
-/* The cluster's full page belongs to its wide safe area. Keep carplay's
- * own URL for both a return to the map and a replay on stream recovery. */
+/* The cluster's full page belongs to the phone's safe areas: the page of
+ * each, the map's own first. Keep carplay's own URL for both a return to
+ * the map and a replay on stream recovery. maneuverLayout: iOS picks the
+ * place of a navigation app's turn card by the safe area's size, finds none
+ * in these and draws no card; asked for the top, it draws it there
+ * (PATCH.md, "From map app (CarPlay)"). */
 static const char map_url[] = "maps:/car/instrumentcluster/map";
-static const char phone_url[] = "maps:/car/instrumentcluster?showETA=yes";
+enum { PAGE_MAP, PAGE_PHONE, PAGE_COMPACT };
+static const char *const page_url[] = {
+    map_url,
+    "maps:/car/instrumentcluster?showETA=yes&maneuverLayout=topaligned",
+    "maps:/car/instrumentcluster?showETA=no&maneuverLayout=topaligned",
+};
 static char lay_uuid[KF_STR];   /* under kf_lock while the cluster's areas are declared */
 static int lay_map_started, lay_phone_page;
 
@@ -1610,9 +1619,9 @@ static int kf_uuid_shaped(const char *s) {
 static void lay_event(char c);
 /* carplay can throw on a ShowUI error. Give its own URL the same chance
  * it would have had without the optional page. */
-static int show_page(kf_show_fn show, void *self, const char *url, const char *uuid, int full) {
-    if (full) {
-        int r = show(self, phone_url, uuid);
+static int show_page(kf_show_fn show, void *self, const char *url, const char *uuid, int page) {
+    if (page != PAGE_MAP) {
+        int r = show(self, page_url[page], uuid);
         if (!r) return 0;
         kf_say("ShowUI for the phone's card returned 0x%x: using the map alone", (unsigned)r);
         if (r != 0xd) lay_event('p');
@@ -1623,18 +1632,18 @@ static int show_page(kf_show_fn show, void *self, const char *url, const char *u
 /* ICinemoCarPlay's ShowUI and ForceKeyframe, as carplay calls them. */
 static int kf_show_call(void *self, const char *url, const char *uuid) {
     char u[KF_STR], id[KF_STR];
-    int full = 0;
+    int page = PAGE_MAP;
     if (kf_take(u, url) == 0 && kf_take(id, uuid) == 0 && kf_uuid_shaped(id)) {
         lock(&kf_lock);
         memcpy(kf_show_url, u, sizeof u);
         memcpy(kf_show_uuid, id, sizeof id);
         if (!strcmp(id, lay_uuid)) {
             lay_map_started = !strcmp(u, map_url);
-            full = lay_map_started && lay_phone_page;
+            if (lay_map_started) page = lay_phone_page;
         }
         unlock(&kf_lock);
     }
-    return show_page((kf_show_fn)orig_of(*(void ***)self)[kf_show], self, url, uuid, full);
+    return show_page((kf_show_fn)orig_of(*(void ***)self)[kf_show], self, url, uuid, page);
 }
 static int kf_force_call(void *self, const char *uuid) {
     char id[KF_STR];
@@ -1806,7 +1815,7 @@ static void kf_request(void) {
     lock(&kf_lock);
     memcpy(uuid, kf_uuid, sizeof uuid);
     memcpy(url, kf_url, sizeof url);
-    int full = lay_phone_page && !strcmp(uuid, lay_uuid) && !strcmp(url, map_url);
+    int page = !strcmp(uuid, lay_uuid) && !strcmp(url, map_url) ? lay_phone_page : PAGE_MAP;
     unlock(&kf_lock);
     if (!orig || !uuid[0]) {
         if (!said_kf_none) kf_say("request %lu: carplay has not started the cluster stream: nothing asked", seq);
@@ -1816,10 +1825,10 @@ static void kf_request(void) {
     said_kf_none = 0;
     long now = kf_now();
     if (showui && url[0] && (!kf_shown || now - kf_show_at >= KF_SHOWUI_MS)) {
-        int r = show_page((kf_show_fn)orig[kf_show], obj, url, uuid, full);
+        int r = show_page((kf_show_fn)orig[kf_show], obj, url, uuid, page);
         kf_shown = 1;
         kf_show_at = now;
-        kf_say("request %lu: ShowUI(\"%s\", \"%s\") returned 0x%x", seq, full ? phone_url : url, uuid, (unsigned)r);
+        kf_say("request %lu: ShowUI(\"%s\", \"%s\") returned 0x%x", seq, page != PAGE_MAP ? page_url[page] : url, uuid, (unsigned)r);
     }
     if (kf_forced && now - kf_force_at < KF_FORCE_MS) return;
     int r = ((kf_force_fn)orig[kf_force])(obj, uuid);
@@ -1921,7 +1930,7 @@ static void kf_watch_start(void) {
  *     with the plan's safe area, no adjacent areas), the uuid carplay last
  *     started the cluster stream with where it has. It hands Cinemo a copy
  *     of the displays whose cluster entry has the layouts' areas (the
- *     map, panel, catalogue, then woc/phone if available), the first initial,
+ *     map, panel, catalogue, then the phone's if available), the first initial,
  *     every other one adjacent, a pixel size of 1920x720 and a physical size
  *     at the same pixel pitch: the info's displays pointer points at the
  *     copy for the call (Cinemo copies everything during it) and is put
@@ -1953,7 +1962,7 @@ static void kf_watch_start(void) {
  *   - a refusal: two sessions in a row of the areas declared each end
  *     within LAY_SHORT_MS of their start before any cluster view notice.
  *     Without a picture the cause is unknown, so the next sessions omit
- *     woc/phone and the catalogue's layouts together. A refusal of the
+ *     the phone's and the catalogue's layouts together. A refusal of the
  *     map and panel leaves carplay's own area for the rest of its run.
  *     Cinemo refusing the catalogue's areas gets the built-ins at once,
  *     until the catalogue changes; refusing the built-ins, carplay's own
@@ -2015,7 +2024,14 @@ static char lay_fell[24];                 /* the built-ins in place of this cata
 static char lay_fell_said[24];            /* lay_fell as the session file says it */
 static char lay_refused_gen[24];          /* a catalogue the phone or Cinemo refused */
 static int lay_builtins_refused, lay_cinemo_refused, lay_phone_refused;
-static const char lay_phone[] = "woc/phone";
+/* The phone's layouts, last in the table and withdrawn together, each with
+ * its page: the whole turn card with the arrival time at the foot, and the
+ * card's one line, which iOS picks by itself in an area this low. */
+static const struct { const char *id; int page; uint32_t sw, sh, sx, sy; } lay_phone[] = {
+    { "woc/phone", PAGE_PHONE, 504, 368, 286, 72 },
+    { "woc/phone-compact", PAGE_COMPACT, 400, 328, 338, 0 },
+};
+#define LAY_PHONES ((int)(sizeof lay_phone / sizeof lay_phone[0]))
 static void *lay_info, *lay_self;         /* carplay's last info and object */
 static int lay_ino = -1, lay_wd_run = -1, lay_wd_view = -1, lay_wd_cat = -1, lay_main, lay_main_bad;
 static int lay_session, lay_saw;
@@ -2129,10 +2145,18 @@ static void lay_drop_table(void) {
     lay_reset_page("");
 }
 
-/* Cinemo keeps all the indices until disconnect, even if the last area
- * has to be withdrawn from the render during this connection. */
+/* The page an area's layouts take: the map's, or the phone's own. */
+static int lay_page_of(const struct lay_area *a) {
+    for (int i = 0; i < LAY_PHONES; i++) if (!strcmp(a->ids, lay_phone[i].id)) return lay_phone[i].page;
+    return PAGE_MAP;
+}
+
+/* Cinemo keeps all the indices until disconnect, even if the phone's areas
+ * have to be withdrawn from the render during this connection. */
 static int lay_available(void) {
-    return lay_phone_refused && lay_n && !strcmp(lay_tab[lay_n - 1].ids, lay_phone) ? lay_n - 1 : lay_n;
+    int n = lay_n;
+    while (lay_phone_refused && n && lay_page_of(&lay_tab[n - 1]) != PAGE_MAP) n--;
+    return n;
 }
 
 static void lay_session_file(const char *why) {
@@ -2313,7 +2337,7 @@ static struct lay_area *lay_build(int *n, int *kind, char *gen, size_t gcap) {
     else if (got == 0) snprintf(lay_fell, sizeof lay_fell, "%s", gen);
     else if (got == -1 && strncmp(why, "no catalogue", 12) != 0) snprintf(lay_fell, sizeof lay_fell, "%s", gen[0] ? gen : "-");
     if (got == -1) { static char said[160]; if (strcmp(said, why) != 0) { snprintf(said, sizeof said, "%s", why); lay_say("%s: the built-in layouts alone", why); } }
-    struct lay_area *t = calloc((size_t)(*kind == 2 ? ne : 0) + 3, sizeof *t);
+    struct lay_area *t = calloc((size_t)(*kind == 2 ? ne : 0) + 2 + LAY_PHONES, sizeof *t);
     if (!t) { free(e); return NULL; }
     t[0] = (struct lay_area){ g[LG_W], g[LG_H], g[LG_SW], g[LG_SH], g[LG_SX], g[LG_SY], strdup("woc/map") };
     t[1] = (struct lay_area){ LAY_PANEL_W, LAY_PANEL_H, LAY_PANEL_W, LAY_PANEL_H, 0, 0, strdup("woc/panel") };
@@ -2335,14 +2359,17 @@ static struct lay_area *lay_build(int *n, int *kind, char *gen, size_t gcap) {
     }
     free(e);
     if (oom) { lay_free(t, k); return NULL; }
-    /* Only the standard map-alone layout (safe_area.js) needs a second
-     * page. Give it its own index after the catalogue: a host can use
+    /* Only the standard map-alone layout (safe_area.js) needs the phone's
+     * pages. Give each its own index after the catalogue: a host can use
      * this same geometry with the map alone, and keeps its place. */
-    if (!lay_phone_refused && k < LAY_MAX && g[LG_W] == 1088 && g[LG_H] == 480 &&
+    if (!lay_phone_refused && g[LG_W] == 1088 && g[LG_H] == 480 &&
         g[LG_SW] == 8 && g[LG_SH] == 368 && g[LG_SX] == 534 && g[LG_SY] == 72 &&
         __atomic_load_n(&kf_obj, __ATOMIC_ACQUIRE) == lay_self) {
-        char *id = strdup(lay_phone);
-        if (id) t[k++] = (struct lay_area){ 1088, 480, 504, 368, 286, 72, id };
+        for (int i = 0; i < LAY_PHONES && k < LAY_MAX; i++) {
+            char *id = strdup(lay_phone[i].id);
+            if (!id) break;
+            t[k++] = (struct lay_area){ 1088, 480, lay_phone[i].sw, lay_phone[i].sh, lay_phone[i].sx, lay_phone[i].sy, id };
+        }
     }
     if (dropped) lay_say("the catalogue %s: %d layouts left out, %d areas at most", gen, dropped, LAY_MAX);
     *n = k;
@@ -2543,14 +2570,14 @@ static int lay_declare(void *self, void *info, int ours) {
     *slot = was;
     free(areas); free(safes); free(adj); free(disp);
     if (r != 0) {
-        int phone = !strcmp(t[n - 1].ids, lay_phone);
+        int phone = lay_page_of(&t[n - 1]) != PAGE_MAP;
         lay_free(t, n);
         /* busy with a session (0xd): Cinemo keeps what it had; ours wait
          * for the session's end, carplay's own call gets carplay's info */
         if (r == 0xd && ours) { lay_busy(); return r; }
         if (r != 0xd && phone) {
             lay_phone_refused = 1;
-            lay_say("Cinemo refused the areas (0x%x): trying without the phone's card", (unsigned)r);
+            lay_say("Cinemo refused the areas (0x%x): trying without the phone's cards", (unsigned)r);
             return lay_declare(self, info, 0);
         }
         /* the catalogue's areas refused: the built-ins alone, once, until
@@ -2683,15 +2710,15 @@ static void lay_active(unsigned long seq, unsigned index, int r) {
 
 /* A live switch needs ShowUI as well as UpdateViewArea. Before carplay
  * starts the stream, its first ShowUI will supply the selected page. */
-static void lay_page(void *obj, void **orig, const char *uuid, int phone) {
+static void lay_page(void *obj, void **orig, const char *uuid, int page) {
     if (obj != __atomic_load_n(&kf_obj, __ATOMIC_ACQUIRE)) return;
     lock(&kf_lock);
-    int send = lay_map_started && lay_phone_page != phone;
-    lay_phone_page = phone;
+    int send = lay_map_started && lay_phone_page != page;
+    lay_phone_page = page;
     unlock(&kf_lock);
     if (send) {
-        int r = show_page((kf_show_fn)orig[kf_show], obj, map_url, uuid, phone);
-        lay_say("ShowUI(\"%s\", \"%s\") returned 0x%x", phone ? phone_url : map_url, uuid, (unsigned)r);
+        int r = show_page((kf_show_fn)orig[kf_show], obj, map_url, uuid, page);
+        lay_say("ShowUI(\"%s\", \"%s\") returned 0x%x", page_url[page], uuid, (unsigned)r);
     }
 }
 
@@ -2727,13 +2754,13 @@ static void lay_select(unsigned long seq, unsigned index) {
     if (lay_calls <= 3 || r != lay_last_r || lay_calls % 20 == 0)
         lay_say("select %lu: UpdateViewArea(\"%s\", 0, %u, %u others) returned 0x%x (%u calls)", seq, uuid, index, k, (unsigned)r, lay_calls);
     lay_last_r = r;
-    int phone = !strcmp(lay_tab[index].ids, lay_phone);
+    int page = lay_page_of(&lay_tab[index]);
     if (r == 0xd) { lay_pending = 1; lay_pend_seq = seq; lay_pend_index = index; }
-    else if (r && phone) lay_event('p');
+    else if (r && page != PAGE_MAP) lay_event('p');
     else if (r == 0) {
         lay_took_index = index;
         lay_took_seq = seq;
-        lay_page(obj, orig, uuid, phone);
+        lay_page(obj, orig, uuid, page);
     }
 }
 
@@ -2797,9 +2824,9 @@ static void lay_events(const char *b, ssize_t n) {
             lay_say("a session ended after %ld ms with no cluster picture (%d)", now - lay_t0, ++lay_refusals);
             if (lay_refusals < 2) break;
             lay_refusals = 0;
-            if (!strcmp(lay_tab[lay_n - 1].ids, lay_phone)) {
+            if (lay_page_of(&lay_tab[lay_n - 1]) != PAGE_MAP) {
                 lay_phone_refused = 1;
-                lay_say("the phone refused the areas: leaving out the phone's card");
+                lay_say("the phone refused the areas: leaving out the phone's cards");
                 if (lay_kind != 2) break;
             }
             if (lay_kind == 2) {

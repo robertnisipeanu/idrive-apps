@@ -1333,7 +1333,7 @@ test('the turn card: a pick shown at once, then as the render says; the one show
     c.setTurnCard('off');
     assert.strictEqual(c.turnCard(), 'off', 'at once');
     await until('the render has it', () => render.turnCard === 'off' && c.renderStatus.turn_card === 'off' && c.turnCard() === 'off');
-    ['off', 'left', 'phone', undefined].forEach((mode) => c.setTurnCard(mode));
+    ['off', 'left', 'phone', 'phone-compact', undefined].forEach((mode) => c.setTurnCard(mode));
     c.setTurnCard('bottom');
     await until('below the arrow', () => render.turnCard === 'bottom' && c.turnCard() === 'bottom');
     assert.deepStrictEqual(render.received.filter((m) => m.cmd === 'turn_card'), [{ cmd: 'turn_card', mode: 'off' }, { cmd: 'turn_card', mode: 'bottom' }],
@@ -1373,6 +1373,35 @@ test('a CarPlay card has no overlay, example or manoeuvre hint; a phone switch c
     c._onRender({ ev: 'status', turn_card: 'bottom', cluster: 1 });
     assert(!c.hasPhoneCard());
     assert.strictEqual(c.turnCard(), 'bottom');
+    c.close();
+});
+
+test('the compact CarPlay card is a choice of its own beside the whole one; a tool before it is not asked for it', async (render) => {
+    const c = control();
+    render.carplayCard = 0;
+    render.turnCardBlocked = 'off';
+    c.open();
+    await until('CarPlay ready', () => c.hasPhoneCard() && c.turnCard() === 'top');
+    assert(!c.phoneCard());
+    c.setTurnCard('phone-compact');
+    assert.strictEqual(c.turnCard(), 'phone-compact', 'at once');
+    await until('the compact card', () => c.renderStatus.carplay_compact === 1 && c._turnCardAsked === null);
+    assert.deepStrictEqual([c.turnCard(), c.phoneCard(), c.turnCardHint(), c.canShowTurnCardExample()], ['phone-compact', true, '', false]);
+    c.setTurnCard('phone');
+    await until('the whole card', () => c.renderStatus.carplay_card === 1 && c.renderStatus.carplay_compact === 0 && c._turnCardAsked === null);
+    assert.deepStrictEqual([c.turnCard(), c.phoneCard()], ['phone', true]);
+    c.setTurnCard('phone-compact');
+    c.setTurnCard('bottom');
+    await until('a position', () => c.renderStatus.carplay_card === 0 && c.renderStatus.turn_card === 'bottom' && c.turnCard() === 'bottom');
+    const sent = render.count('turn_card');
+    render.carplayCompact = null;
+    render.announce(render.state, render.reason);
+    await until('an older tool', () => c.renderStatus.carplay_compact === undefined);
+    c.setTurnCard('phone-compact');
+    assert.deepStrictEqual([c.turnCard(), c.hasPhoneCard()], ['bottom', true]);
+    c.setTurnCard('phone');
+    await until('its whole card', () => c.renderStatus.carplay_card === 1 && c._turnCardAsked === null);
+    assert.deepStrictEqual([c.turnCard(), render.count('turn_card')], ['phone', sent + 1]);
     c.close();
 });
 

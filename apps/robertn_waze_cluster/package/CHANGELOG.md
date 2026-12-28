@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+**Turn card** can show the iPhone app's directions on one line. Choose
+**From map app (compact)** for the next turn and the distance, without the
+arrival time, and more of the map.
+
 ## 0.11.7
 
 - Keep the turn box, head-up display settings and log capture controls in sync across reconnections and driver changes.

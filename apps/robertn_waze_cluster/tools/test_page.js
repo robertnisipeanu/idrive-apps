@@ -283,7 +283,7 @@ async function main() {
     }
     assert.deepStrictEqual([widgets.wocHudSize, widgets.wocAaZoom], Array(2).fill('LT_Slider_LeftJustified_Fill_Steps'));
     assert.deepStrictEqual([components['40'].name, components['40'].rows.map((r) => r.ItemText.value)], ['wocTurnCard', ['Off', 'Below the arrow', 'At the top']]);
-    assert.deepStrictEqual(components['74'].rows.map((r) => r.ItemText.value), ['Off', 'Below the arrow', 'At the top', 'From map app (CarPlay)']);
+    assert.deepStrictEqual(components['74'].rows.map((r) => r.ItemText.value), ['Off', 'Below the arrow', 'At the top', 'From map app (CarPlay)', 'From map app (compact)']);
     assert(/<component id="74" type="valueList" widget="LT_ValueList_Regular">\s*<property id="2" value="0"\/>/.test(XML));
     assert.deepStrictEqual(components['62'].rows.map((r) => r.ItemText.value), ['Cluster', 'HUD (experimental)', 'Cluster and HUD (experimental)', 'Off']);
     assert.deepStrictEqual([components['95'].name, components['95'].rows.map((r) => r.ItemText.value)], ['wocCpColours', ['Auto', 'Light', 'Dark']]);
@@ -581,8 +581,8 @@ async function main() {
             await until('at the top', () => card.shown() === 'Turn card: At the top' && card.enabled === true);
             render.carplayCard = 0;
             render.announce(render.state, render.reason);
-            await until('CarPlay offers a fourth choice', () => phone.visible && !card.visible);
-            assert.deepStrictEqual(items(phone), ['Off', 'Below the arrow', 'At the top', 'From map app (CarPlay)']);
+            await until('CarPlay offers its two choices', () => phone.visible && !card.visible);
+            assert.deepStrictEqual(items(phone), ['Off', 'Below the arrow', 'At the top', 'From map app (CarPlay)', 'From map app (compact)']);
             assert.strictEqual(phone.shown(), 'Turn card: At the top');
             phone.emit('focus', { row: 0xffffffff });
             expectPreview(MAIN.wocTurnCardCp.choices[2]);
@@ -592,6 +592,18 @@ async function main() {
             phone.pick(3);
             assert.strictEqual(phone.shown(), 'Turn card: From map app (CarPlay)');
             await until('phone draws the card', () => render.carplayCard === 1 && !show.visible && !show.enabled);
+            phone.emit('focus', { row: 0xffffffff });
+            expectPreview(MAIN.wocTurnCardCp.choices[3]);
+            await sleep(450);
+            phone.pick(4);
+            assert.strictEqual(phone.shown(), 'Turn card: From map app (compact)');
+            await until('on one line', () => render.carplayCompact === 1 && !show.visible && !show.enabled);
+            assert.strictEqual(phone.shown(), 'Turn card: From map app (compact)');
+            phone.emit('focus', { row: 0xffffffff });
+            expectPreview(MAIN.wocTurnCardCp.choices[4]);
+            await sleep(450);
+            phone.pick(3);
+            await until('whole again', () => render.carplayCard === 1 && render.carplayCompact === 0);
             phone.emit('focus', { row: 0xffffffff });
             expectPreview(MAIN.wocTurnCardCp.choices[3]);
             phone.emit('focus', { row: 3 });
@@ -617,7 +629,7 @@ async function main() {
                 assert.strictEqual(png.toString('ascii', 1, 4), 'PNG');
                 assert.deepStrictEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [957, 639], file);
             }
-            console.log('ok   From map app (CarPlay) only when available, the example only for the overlay, the menu follows a phone change');
+            console.log('ok   From map app, whole and compact, only when available, the example only for the overlay, the menu follows a phone change');
             render.received = render.received.filter((m) => m.cmd !== 'turn_card' && m.cmd !== 'maneuver');
             console.log('ok   all bundled illustrations, turn card positions and example; ' +
                 'a dash and greyed for a render without it; Show an example sends one, greyed while off');
