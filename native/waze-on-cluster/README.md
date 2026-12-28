@@ -185,11 +185,12 @@ shown only while the navigation does not guide, ended once it does.
 
 **From map app (CarPlay)** selects the full cluster page with a 504x368
 safe area and turns off the overlay. The phone decides which directions
-to include. This choice (`carplay_card = phone`) leaves the overlay
-position for Android Auto and for builds without that layout intact.
-Off and either overlay position on CarPlay restore the map alone. The HUD
-shares the cluster's picture when both are on. A HUD on its own keeps
-the map alone.
+to include; it is asked to put a navigation app's turn card at the top of
+that area (PATCH.md, "From map app (CarPlay)"). This choice
+(`carplay_card = phone`) leaves the overlay position for Android Auto and
+for builds without that layout intact. Off and either overlay position on
+CarPlay restore the map alone. The HUD shares the cluster's picture when
+both are on. A HUD on its own keeps the map alone.
 
 The overlay's arrows follow BMW's own: a
 heavy white way to go, the roads not taken (a fork's other branch, the

@@ -460,7 +460,7 @@ grep -q 'layouts: on: SetInitialInfoResponse slot 22, SetCallbacks slot 21, Upda
     && ok "layouts: stderr names the slots and the areas" || bad "layouts stderr: $(cat "$W/err")"
 
 mapurl='maps:/car/instrumentcluster/map'
-phoneurl='maps:/car/instrumentcluster?showETA=yes'
+phoneurl='maps:/car/instrumentcluster?showETA=yes&maneuverLayout=topaligned'
 out=$(lrun "$W/pl" 900 "50:ev=i" "100:ev=s" "150:map" "200:req=select 1 0" "300:req=select 2 2" "400:main" "500:recover" "600:map" "700:req=select 3 0" "800:map")
 [ "$(grep '^show ' "$W/err")" = "show cluster $mapurl
 show cluster $phoneurl

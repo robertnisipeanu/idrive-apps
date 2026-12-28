@@ -1705,12 +1705,30 @@ area and ShowUI available on the same display controller, a free slot
 after the catalogue gets a 1088x480 area with a 504x368 safe area at
 (286,72). It has a separate index even if a host asks for the same geometry.
 Once the phone accepts that area, its cluster page is
-`maps:/car/instrumentcluster?showETA=yes`. Returning to any other area
-restores `maps:/car/instrumentcluster/map`. The selection applies to a
-live map, the cluster's first ShowUI and a replay for stream recovery.
-Other displays and other URLs pass through. If Cinemo refuses the page
-the map URL is tried immediately. A refusal of the area or the page
-other than no session withdraws the choice for the rest of carplay's run.
+`maps:/car/instrumentcluster?showETA=yes&maneuverLayout=topaligned`.
+Returning to any other area restores `maps:/car/instrumentcluster/map`.
+The selection applies to a live map, the cluster's first ShowUI and a
+replay for stream recovery. Other displays and other URLs pass through. If
+Cinemo refuses the page the map URL is tried immediately. A refusal of the
+area or the page other than no session withdraws the choice for the rest
+of carplay's run.
+
+`maneuverLayout` is there for the turn card of a navigation app such as
+Waze or Google Maps. iOS draws that card itself, from the manoeuvres the
+app gives it, and picks its place by size. Read in iOS 27.2.1
+(CarPlaySupport, `CPSInstrumentClusterCardLayout`): with the display's
+width in mm over its width in pixels as p, and s = 0.153 / p, the card goes
+to the side in a safe area at least 660 s wide, else to the centre when 0.3
+of the safe area's height is more than 115 s; else the layout is undefined
+and no card shows. Here s is 1.204 (244 mm over 1920 pixels): 504 is less
+than 795, and 110 less than 138, so there would be none, as an owner saw
+with Waze's beta before the parameter (#169). `maneuverLayout`
+(`topaligned`, `leftaligned` or `rightaligned`) takes the place of that
+choice. On a car (iDrive 7, carplay 22.28.3, a fork's 0.14.15 with one
+1088x480 area at 138x61 mm, so the same pitch, this safe area and this URL)
+the cards of Waze and Google Maps showed at the top of the safe area,
+Waze's at y 72 to 205 with its arrival time at the foot. Whether Apple
+Maps, which draws its cluster page itself, takes the parameter is not known.
 
 **The catalogue** (`/var/opt/waze-on-cluster/layouts`, patchd's):
 `woclayouts 1`, `gen <16 hex>`, lines `layout <owner>/<name> <w> <h>

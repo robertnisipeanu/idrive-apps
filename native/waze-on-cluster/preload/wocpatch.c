@@ -1554,9 +1554,12 @@ static unsigned kf_calls;
 static int kf_lock;
 static char kf_show_url[KF_STR], kf_show_uuid[KF_STR], kf_uuid[KF_STR], kf_url[KF_STR];
 /* The cluster's full page belongs to its wide safe area. Keep carplay's
- * own URL for both a return to the map and a replay on stream recovery. */
+ * own URL for both a return to the map and a replay on stream recovery.
+ * maneuverLayout: iOS picks the place of a navigation app's turn card by
+ * the safe area's size, finds none in this one and draws no card; asked
+ * for the top, it draws it there (PATCH.md, "From map app (CarPlay)"). */
 static const char map_url[] = "maps:/car/instrumentcluster/map";
-static const char phone_url[] = "maps:/car/instrumentcluster?showETA=yes";
+static const char phone_url[] = "maps:/car/instrumentcluster?showETA=yes&maneuverLayout=topaligned";
 static char lay_uuid[KF_STR];   /* under kf_lock while the cluster's areas are declared */
 static int lay_map_started, lay_phone_page;
 
