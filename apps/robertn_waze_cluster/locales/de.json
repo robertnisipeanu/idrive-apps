@@ -162,6 +162,14 @@
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "Aktualisieren Sie den Kombi-Renderer im Store. Die Karte im Kombi bleibt verfügbar.",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "Unter Android Auto zuerst „Patchen“ wählen. Dann lassen sich Zoom und Abbiegekarte einstellen.",
     "These settings need a compatible Android Auto patch. Check the status above.": "Diese Einstellungen erfordern einen kompatiblen Android Auto-Patch. Den Status oben prüfen.",
-    "Shown by the cluster": "Vom Kombi angezeigt"
+    "Shown by the cluster": "Vom Kombi angezeigt",
+    "Multitouch": "Multitouch",
+    "Changing multitouch…": "Multitouch wird geändert…",
+    "Multitouch setting could not be saved": "Multitouch-Einstellung konnte nicht gespeichert werden",
+    "Multitouch starting…": "Multitouch startet…",
+    "Multitouch unavailable on this CarPlay version": "Multitouch ist in dieser CarPlay-Version nicht verfügbar",
+    "Multitouch suspended. Turn on to retry.": "Multitouch pausiert. Zum erneuten Versuch einschalten.",
+    "Multitouch could not start": "Multitouch konnte nicht starten",
+    "Pinch with two fingers to zoom CarPlay apps. Applies when CarPlay next starts.": "Mit zwei Fingern in CarPlay-Apps zoomen. Gilt ab dem nächsten Start von CarPlay."
   }
 }

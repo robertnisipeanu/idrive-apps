@@ -164,6 +164,14 @@
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "Werk Instrumentpaneel-renderer bij in de Store. De kaart op het paneel blijft beschikbaar.",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "Kies eerst Patchen onder Android Auto om de zoom en de afslagkaart in te stellen.",
     "These settings need a compatible Android Auto patch. Check the status above.": "Deze instellingen vereisen een geschikte Android Auto-patch. Controleer hierboven de status.",
-    "Shown by the cluster": "Weergegeven door het instrumentenpaneel"
+    "Shown by the cluster": "Weergegeven door het instrumentenpaneel",
+    "Multitouch": "Multitouch",
+    "Changing multitouch…": "Multitouch wijzigen…",
+    "Multitouch setting could not be saved": "Multitouch-instelling kon niet worden opgeslagen",
+    "Multitouch starting…": "Multitouch start…",
+    "Multitouch unavailable on this CarPlay version": "Multitouch niet beschikbaar in deze CarPlay-versie",
+    "Multitouch suspended. Turn on to retry.": "Multitouch onderbroken. Zet aan om het opnieuw te proberen.",
+    "Multitouch could not start": "Multitouch kon niet starten",
+    "Pinch with two fingers to zoom CarPlay apps. Applies when CarPlay next starts.": "Knijp met twee vingers om te zoomen in CarPlay-apps. Geldt vanaf de volgende start van CarPlay."
   }
 }

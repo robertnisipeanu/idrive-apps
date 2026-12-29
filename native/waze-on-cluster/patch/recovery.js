@@ -1457,6 +1457,16 @@ Recovery.prototype._onCrash = function (info, cb) {
         next();
         return;
     }
+    /* A start with the multitouch hooks that touch-stop recorded as failed
+     * (carplay-touch.failed names its run): multitouch is suspended, so the
+     * next start runs factory touch and the patch is not to blame (PATCH.md
+     * "CarPlay multitouch"). */
+    if (t.name === 'carplay' && /^[0-9a-f]{32}$/.test(info.run || '') && !/^0+$/.test(info.run) &&
+        readText(path.join(inmem.RUN_DIR, 'carplay-touch.failed')) === info.run) {
+        this._log('carplay multitouch suspended: restarting with factory touch');
+        next();
+        return;
+    }
     this._crashes++;
     var st = this._load();
     if (this._armed(st)) {

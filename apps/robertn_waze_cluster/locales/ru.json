@@ -162,6 +162,14 @@
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "Обновите «Рендерер приборной панели» в Store. Карта на панели по-прежнему доступна.",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "Выберите «Применить патч» в разделе Android Auto, чтобы настроить масштаб и карточку манёвра.",
     "These settings need a compatible Android Auto patch. Check the status above.": "Для этих настроек нужен совместимый патч Android Auto. Проверьте статус выше.",
-    "Shown by the cluster": "Показывает приборная панель"
+    "Shown by the cluster": "Показывает приборная панель",
+    "Multitouch": "Мультитач",
+    "Changing multitouch…": "Изменение мультитача…",
+    "Multitouch setting could not be saved": "Не удалось сохранить настройку мультитача",
+    "Multitouch starting…": "Запуск мультитача…",
+    "Multitouch unavailable on this CarPlay version": "Мультитач недоступен в этой версии CarPlay",
+    "Multitouch suspended. Turn on to retry.": "Мультитач приостановлен. Включите, чтобы повторить.",
+    "Multitouch could not start": "Не удалось запустить мультитач",
+    "Pinch with two fingers to zoom CarPlay apps. Applies when CarPlay next starts.": "Сводите и разводите два пальца для масштаба в приложениях CarPlay. Со следующего запуска CarPlay."
   }
 }

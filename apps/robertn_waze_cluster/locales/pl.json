@@ -162,6 +162,14 @@
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "Zaktualizuj Renderer zestawu wskaźników w aplikacji Store. Mapa na zegarach jest nadal dostępna.",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "W sekcji Android Auto wybierz Zastosuj poprawkę, aby ustawić powiększenie i kartę manewru.",
     "These settings need a compatible Android Auto patch. Check the status above.": "Te ustawienia wymagają zgodnej poprawki Android Auto. Sprawdź stan powyżej.",
-    "Shown by the cluster": "Wyświetla zestaw wskaźników"
+    "Shown by the cluster": "Wyświetla zestaw wskaźników",
+    "Multitouch": "Multidotyk",
+    "Changing multitouch…": "Zmiana multidotyku…",
+    "Multitouch setting could not be saved": "Nie można zapisać ustawienia multidotyku",
+    "Multitouch starting…": "Uruchamianie multidotyku…",
+    "Multitouch unavailable on this CarPlay version": "Multidotyk niedostępny w tej wersji CarPlay",
+    "Multitouch suspended. Turn on to retry.": "Multidotyk wstrzymany. Włącz, aby spróbować ponownie.",
+    "Multitouch could not start": "Nie można uruchomić multidotyku",
+    "Pinch with two fingers to zoom CarPlay apps. Applies when CarPlay next starts.": "Zsuń lub rozsuń dwa palce, aby powiększać w aplikacjach CarPlay. Działa od następnego startu CarPlay."
   }
 }

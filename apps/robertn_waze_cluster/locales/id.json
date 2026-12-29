@@ -162,6 +162,14 @@
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "Perbarui Perender panel instrumen di Store. Peta di panel instrumen tetap dapat digunakan.",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "Pilih Terapkan patch di bagian Android Auto untuk mengatur zoom dan kartu belokan.",
     "These settings need a compatible Android Auto patch. Check the status above.": "Pengaturan ini memerlukan patch Android Auto yang sesuai. Periksa status di atas.",
-    "Shown by the cluster": "Ditampilkan oleh panel instrumen"
+    "Shown by the cluster": "Ditampilkan oleh panel instrumen",
+    "Multitouch": "Multisentuh",
+    "Changing multitouch…": "Mengubah multisentuh…",
+    "Multitouch setting could not be saved": "Pengaturan multisentuh tidak dapat disimpan",
+    "Multitouch starting…": "Multisentuh dimulai…",
+    "Multitouch unavailable on this CarPlay version": "Multisentuh tidak tersedia di versi CarPlay ini",
+    "Multitouch suspended. Turn on to retry.": "Multisentuh ditangguhkan. Aktifkan untuk mencoba lagi.",
+    "Multitouch could not start": "Multisentuh tidak dapat dimulai",
+    "Pinch with two fingers to zoom CarPlay apps. Applies when CarPlay next starts.": "Cubit dengan dua jari untuk zoom di aplikasi CarPlay. Berlaku saat CarPlay dimulai berikutnya."
   }
 }

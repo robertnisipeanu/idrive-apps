@@ -448,7 +448,7 @@ pub enum Arm {
 
 /// unitProps: (LD_PRELOAD, User) the unit sets itself, None when systemctl
 /// cannot be read
-fn unit_props(systemctl: &str, unit: &str) -> Option<(String, Option<String>)> {
+pub(crate) fn unit_props(systemctl: &str, unit: &str) -> Option<(String, Option<String>)> {
     let (code, out) = run_sync(systemctl, &["show", unit, "-p", "Environment", "-p", "User"], None, 10000, libc::SIGTERM, true)?;
     if code != Some(0) {
         return None;
@@ -461,7 +461,7 @@ fn unit_props(systemctl: &str, unit: &str) -> Option<(String, Option<String>)> {
 
 /// uidOf: the user's uid and gid in the passwd file, each as parseInt reads
 /// it (None: NaN)
-fn uid_of(passwd: &str, user: &str) -> Option<(Option<i64>, Option<i64>)> {
+pub(crate) fn uid_of(passwd: &str, user: &str) -> Option<(Option<i64>, Option<i64>)> {
     for l in read_text(passwd).split('\n') {
         let f: Vec<&str> = l.split(':').collect();
         if f[0] == user && f.len() > 3 {
@@ -472,7 +472,7 @@ fn uid_of(passwd: &str, user: &str) -> Option<(Option<i64>, Option<i64>)> {
 }
 
 /// an id fs.chownSync takes (Node 8: an unsigned 32-bit int), or its error
-fn chown_id(v: Option<i64>, what: &str) -> Result<u32, String> {
+pub(crate) fn chown_id(v: Option<i64>, what: &str) -> Result<u32, String> {
     v.filter(|n| (0..=u32::MAX as i64).contains(n)).map(|n| n as u32).ok_or_else(|| format!("{} must be an unsigned int", what))
 }
 

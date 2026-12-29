@@ -28,6 +28,7 @@ const WIFI_HINT_NAME = 'wocWifiHint';
 const CP_COLOURS_NAME = 'wocCpColours';
 const CP_SAME_VIEW_NAME = 'wocCpSameView';
 const CP_SAME_VIEW_OFF_NAME = 'wocCpSameViewOff';
+const TOUCH_NAME = 'wocMultitouch';
 const LAYOUTS_PENDING_NAME = 'wocLayoutsPending';
 const AA_STATUS_NAME = 'wocAaStatus';
 const AA_ENABLE_NAME = 'wocAaEnable';
@@ -190,7 +191,8 @@ class WazeClusterApp extends OnlineApp {
             HEAD_GENERAL_NAME, HEAD_HUD_NAME, SHOW_ON_NAME, PROFILE_NAME, PROFILE_STATUS_NAME, HUD_NAME, HUD_KEEP_NAME, HUD_SIZE_NAME, HUD_POS_NAME]
             .concat(Object.values(HUD_MOVE_NAMES), [HUD_CENTRE_NAME, CAPTURE_NAME, CAPTURE_STATUS,
                 LOGS_NAME, LOGS_SAVE, LOGS_STATUS, LOGS_PREVIEW, LOGS_URL], LOGS_ROW_NAMES);
-        if (!this._id8()) names.push(PREVIEW_NAME, CP_TURN_CARD_NAME, TURN_CARD_SIZE_NAME);
+        /* multitouch's hooks are for one iDrive 7 CarPlay build: no row on iDrive 8 */
+        if (!this._id8()) names.push(PREVIEW_NAME, CP_TURN_CARD_NAME, TURN_CARD_SIZE_NAME, TOUCH_NAME);
         names.forEach((name) => { this._components[name] = rhmi.getByName(name); });
         const missing = names.filter((name) => !this._components[name]);
         if (missing.length) {
@@ -210,6 +212,13 @@ class WazeClusterApp extends OnlineApp {
             delete this._written[`cell:${CP_SAME_VIEW_NAME}:0:eParam_RowSelected`];
             this._control.toggleSameView();
         });
+        if (!this._id8()) {
+            this._bind(TOUCH_NAME, () => {
+                /* as for the turn box: patchd's answer decides the tick */
+                delete this._written[`cell:${TOUCH_NAME}:0:eParam_RowSelected`];
+                if (!this._control.toggleMultitouch()) this._render();
+            });
+        }
         this._bind(RESTART_NAME, () => this._control.requestRestart());
         this._bind(GUIDE_NAME, () => {
             /* the HMI ticks or unticks the box itself; the render's answer
@@ -618,6 +627,15 @@ class WazeClusterApp extends OnlineApp {
         const sameViewOff = c.sameViewDroppedText();
         this._write(CP_SAME_VIEW_OFF_NAME, sameViewOff);
         this._setVisibleComp(CP_SAME_VIEW_OFF_NAME, sameViewOff !== '');
+        /* multitouch: shown while patchd reports it (a patchd without it
+         * has no field) */
+        if (!this._id8()) {
+            const touch = c.multitouch();
+            this._setVisibleComp(TOUCH_NAME, !!touch);
+            this._write(TOUCH_NAME, c.multitouchText());
+            this._setSelected(TOUCH_NAME, !!(touch && touch.enabled));
+            this._setEnabled(TOUCH_NAME, c.canToggleMultitouch());
+        }
         this._write(CAPTURE_NAME, c.captureButtonText());
         this._write(CAPTURE_STATUS, c.captureText());
         [[ENABLE_NAME, c.canEnable()], [DISABLE_NAME, c.canDisable()],

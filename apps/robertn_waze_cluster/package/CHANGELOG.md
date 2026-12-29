@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+Turn CarPlay multitouch on or off from the CarPlay section. It starts on for supported firmware and remembers the setting across starts.
+
 ## 0.11.7
 
 - Keep the turn box, head-up display settings and log capture controls in sync across reconnections and driver changes.

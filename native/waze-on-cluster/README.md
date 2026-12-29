@@ -56,7 +56,22 @@ a video pipeline:
    [cluster-render](../cluster-render), as a video layer (`src/map_feed.*`)
    on its `map` target, and on `hud` when the map is shown there.
 
+### CarPlay multitouch
+
+The app's CarPlay section (iDrive 7) has a **Multitouch** setting, on by
+default, that lets CarPlay apps take two fingers, so maps pinch to zoom.
+It works with or without the cluster map, on carplay 22.28.3 only
+(SHA-256 `ddb33e33…3e50`); on another build the setting reads unavailable
+and CarPlay keeps its factory touch. A change takes effect when CarPlay
+next starts: the app restarts CarPlay when the restart guard allows it,
+and otherwise shows the change as pending a head-unit restart. If
+CarPlay crashes with multitouch on, the setting is suspended and CarPlay
+starts again with factory touch; turn it on in the app to try again
+(PATCH.md "CarPlay multitouch").
+
 ### Install and remove
+
+#### Store installation
 
 The Store installs it with the app `robertn_waze_cluster`; it requires
 `cluster-render` and `mgu-deploy` (`component.json`, `"requires"`).

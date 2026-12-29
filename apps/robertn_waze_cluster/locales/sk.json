@@ -162,6 +162,14 @@
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "V aplikácii Store aktualizujte Vykresľovanie prístrojovej dosky. Mapa na nej zostáva dostupná.",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "V časti Android Auto vyberte Použiť opravu. Potom môžete nastaviť priblíženie a kartu odbočenia.",
     "These settings need a compatible Android Auto patch. Check the status above.": "Tieto nastavenia vyžadujú podporovanú opravu Android Auto. Skontrolujte stav vyššie.",
-    "Shown by the cluster": "Zobrazuje prístrojový panel"
+    "Shown by the cluster": "Zobrazuje prístrojový panel",
+    "Multitouch": "Multidotyk",
+    "Changing multitouch…": "Mení sa multidotyk…",
+    "Multitouch setting could not be saved": "Nastavenie multidotyku sa nepodarilo uložiť",
+    "Multitouch starting…": "Spúšťa sa multidotyk…",
+    "Multitouch unavailable on this CarPlay version": "Multidotyk nie je v tejto verzii CarPlay dostupný",
+    "Multitouch suspended. Turn on to retry.": "Multidotyk pozastavený. Zapnite ho a skúste znova.",
+    "Multitouch could not start": "Multidotyk sa nepodarilo spustiť",
+    "Pinch with two fingers to zoom CarPlay apps. Applies when CarPlay next starts.": "Stiahnutím dvoch prstov meníte priblíženie v aplikáciách CarPlay. Platí od ďalšieho spustenia CarPlay."
   }
 }

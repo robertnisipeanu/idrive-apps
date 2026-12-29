@@ -1005,6 +1005,13 @@ fn on_crash(w: &mut W, lp: &mut Lp<W>, i: usize, info: Info) {
         log(&format!("{} ran the file a change replaced: not counted; the start runs {} as it is now", r.t.name, r.t.target));
         return next(r);
     }
+    /* a start with the multitouch hooks that touch-stop recorded as failed:
+     * multitouch is suspended, so the next start runs factory touch and the
+     * patch is not to blame (PATCH.md "CarPlay multitouch") */
+    if !r.t.aapd && crate::touch::failed_run(&info.run) {
+        log("carplay multitouch suspended: restarting with factory touch");
+        return next(r);
+    }
     r.crashes += 1.0;
     let mut st = r.load(&cfg);
     let mut saved = true;

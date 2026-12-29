@@ -140,6 +140,11 @@
       "mode": "0644"
     },
     {
+      "path": "LICENSE-multitouch.txt",
+      "from": "preload/LICENSE-multitouch.txt",
+      "mode": "0644"
+    },
+    {
       "path": "patch_record.js",
       "from": "patch/patch_record.js",
       "mode": "0644"

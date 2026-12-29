@@ -162,6 +162,14 @@
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "Frissítse a Műszerfal-megjelenítőt a Store-ban. A térkép továbbra is elérhető a műszerfalon.",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "A nagyítás és a kártya beállításához válassza az Android Auto alatt a Javítás alkalmazása lehetőséget.",
     "These settings need a compatible Android Auto patch. Check the status above.": "A beállításokhoz kompatibilis Android Auto-javítás kell. Ellenőrizze fent az állapotot.",
-    "Shown by the cluster": "A műszerfal jeleníti meg"
+    "Shown by the cluster": "A műszerfal jeleníti meg",
+    "Multitouch": "Többujjas érintés",
+    "Changing multitouch…": "Többujjas érintés módosítása…",
+    "Multitouch setting could not be saved": "A többujjas érintés beállítása nem menthető",
+    "Multitouch starting…": "Többujjas érintés indul…",
+    "Multitouch unavailable on this CarPlay version": "A többujjas érintés nem érhető el ebben a CarPlay-verzióban",
+    "Multitouch suspended. Turn on to retry.": "Többujjas érintés felfüggesztve. Kapcsolja be újra.",
+    "Multitouch could not start": "A többujjas érintés nem indult el",
+    "Pinch with two fingers to zoom CarPlay apps. Applies when CarPlay next starts.": "Két ujjal csippentve nagyíthat a CarPlay-appokban. A CarPlay következő indításától érvényes."
   }
 }

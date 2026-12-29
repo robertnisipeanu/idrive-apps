@@ -144,6 +144,10 @@
                 <property id="2" value="0"/>
                 <property id="3" value="0"/>
             </component>
+            <component id="31" type="checkBox" widget="LT_CheckBox_3Row_1TextDyn">
+                <property id="2" value="0"/>
+                <property id="3" value="3"/>
+            </component>
             <component id="29" type="label" widget="LT_Label_2Row_1TextDyn">
                 <property id="2" value="0"/>
                 <property id="3" value="0"/>

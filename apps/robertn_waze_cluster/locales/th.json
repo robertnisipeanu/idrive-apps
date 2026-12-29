@@ -162,6 +162,14 @@
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "อัปเดตตัวเรนเดอร์หน้าปัดใน Store แผนที่หน้าปัดยังใช้ได้",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "เลือกใช้แพตช์ใน Android Auto เพื่อตั้งค่าซูมและการ์ดเลี้ยว",
     "These settings need a compatible Android Auto patch. Check the status above.": "ต้องใช้แพตช์ Android Auto ที่รองรับ ตรวจสอบสถานะด้านบน",
-    "Shown by the cluster": "แสดงโดยแผงหน้าปัด"
+    "Shown by the cluster": "แสดงโดยแผงหน้าปัด",
+    "Multitouch": "มัลติทัช",
+    "Changing multitouch…": "กำลังเปลี่ยนมัลติทัช…",
+    "Multitouch setting could not be saved": "บันทึกการตั้งค่ามัลติทัชไม่ได้",
+    "Multitouch starting…": "กำลังเริ่มมัลติทัช…",
+    "Multitouch unavailable on this CarPlay version": "มัลติทัชใช้ไม่ได้กับ CarPlay เวอร์ชันนี้",
+    "Multitouch suspended. Turn on to retry.": "มัลติทัชถูกระงับ เปิดเพื่อลองอีกครั้ง",
+    "Multitouch could not start": "เริ่มมัลติทัชไม่ได้",
+    "Pinch with two fingers to zoom CarPlay apps. Applies when CarPlay next starts.": "ใช้สองนิ้วถ่างหรือบีบเพื่อซูมในแอป CarPlay มีผลเมื่อ CarPlay เริ่มครั้งถัดไป"
   }
 }

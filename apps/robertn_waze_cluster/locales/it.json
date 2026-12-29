@@ -162,6 +162,14 @@
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "Aggiorna Renderer del quadro nello Store. La mappa nel quadro resta disponibile.",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "Seleziona Applica patch in Android Auto per regolare lo zoom e la scheda di svolta.",
     "These settings need a compatible Android Auto patch. Check the status above.": "Queste impostazioni richiedono una patch Android Auto compatibile. Controlla lo stato sopra.",
-    "Shown by the cluster": "Mostrata dal quadro strumenti"
+    "Shown by the cluster": "Mostrata dal quadro strumenti",
+    "Multitouch": "Multitouch",
+    "Changing multitouch…": "Modifica multitouch…",
+    "Multitouch setting could not be saved": "Impossibile salvare l’impostazione multitouch",
+    "Multitouch starting…": "Avvio multitouch…",
+    "Multitouch unavailable on this CarPlay version": "Multitouch non disponibile in questa versione di CarPlay",
+    "Multitouch suspended. Turn on to retry.": "Multitouch sospeso. Attivalo per riprovare.",
+    "Multitouch could not start": "Impossibile avviare il multitouch",
+    "Pinch with two fingers to zoom CarPlay apps. Applies when CarPlay next starts.": "Pizzica con due dita per lo zoom nelle app CarPlay. Vale dal prossimo avvio di CarPlay."
   }
 }

@@ -293,6 +293,7 @@ class FakePatch extends LineServer {
         this.reboots = 0;     /* reboot commands honoured */
         this.restart = { state: 'idle' };
         this.wifi = null;          /* CarPlay's Wi-Fi band: { band: '5' | '2.4', iface, freq } or null */
+        this.multitouch = undefined;   /* CarPlay multitouch: { enabled, state }; undefined: a patchd without it (no field) */
         this.rebootFails = null;   /* 'refused' | 'stayed' | 'error': the restart fails so */
         this.mute = false;         /* commands received and not answered */
         this.holdAa = false;       /* an Android Auto change stays busy until releaseAa(failure) */
@@ -357,7 +358,7 @@ class FakePatch extends LineServer {
             pending: this.pending, conflict: this.conflict, recovered: this.recovered, removed: this.removed, aa: this.aa,
             removable: this.removable !== null ? this.removable : this.pending === 'apply' || (!this.pending && ['patched', 'unknown', 'error'].includes(this.state)),
             busy: this.busy ? 'carplay' : this.aa.state === 'busy' ? 'aa' : this._rebooting ? 'restart' : null,
-            restart: this.restart, wifi: this.wifi, own_settings: this._ownSettings(),
+            restart: this.restart, wifi: this.wifi, multitouch: this.multitouch, own_settings: this._ownSettings(),
             ...(this.carplayView !== undefined ? { carplay_view: this.carplayView } : {}) };
         /* undefined: a tool before map layouts (no field) */
         if (this.layoutsPending !== undefined) s.layouts_pending = this.layoutsPending;
@@ -428,6 +429,11 @@ class FakePatch extends LineServer {
         this._broadcast(this._status());
     }
 
+    setMultitouch(multitouch) {
+        this.multitouch = multitouch;
+        this._broadcast(this._status());
+    }
+
     _onConnect(socket) {
         this.backlog.forEach((line) => this._send(socket, { ev: 'log', line }));
         this._send(socket, this._status());
@@ -441,6 +447,11 @@ class FakePatch extends LineServer {
         }
         if (msg.cmd === 'status') {
             this._broadcast(this._status());
+            return;
+        }
+        if (msg.cmd === 'multitouch') {
+            this._send(socket, { ev: 'multitouch-reply', ok: true });
+            this.setMultitouch({ enabled: !!msg.on, state: 'pending' });
             return;
         }
         if (msg.cmd === 'profile' || msg.cmd === 'profile-own') {

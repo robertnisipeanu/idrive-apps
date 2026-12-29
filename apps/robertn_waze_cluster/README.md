@@ -148,6 +148,10 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   If CarPlay keeps disconnecting with it, it turns itself off and says so
   under the row.
 - **CarPlay Wi-Fi** (CarPlay only): the Wi-Fi band your iPhone uses.
+- **Multitouch** (CarPlay only): enabled by default on the supported CarPlay
+  build. The setting is shared by all drivers and takes effect when CarPlay
+  starts again. Changing it can briefly disconnect CarPlay. If multitouch is
+  suspended after a CarPlay crash, turn it on again to retry.
 - **Zoom** (Android Auto only): a slider; to the left shows more map, to
   the right bigger text.
 - **Hide phone's turn card** (Android Auto only): hides Google Maps' own

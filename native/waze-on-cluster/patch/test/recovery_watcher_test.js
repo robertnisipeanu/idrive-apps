@@ -337,6 +337,41 @@ test('a proven patch: the first crash starts carplay again, the second in the sa
     assert(rec.by === 'recovery' && rec.fails === 2 && rec.why === 'boot', JSON.stringify(rec));
 });
 
+/* A crash with the multitouch hooks in (PATCH.md "CarPlay multitouch"):
+ * woc-recovery touch-stop names the run in carplay-touch.failed, and the
+ * watcher starts CarPlay again with factory touch without counting the
+ * crash against the Maps patch. */
+test('a CarPlay multitouch crash: started again, the Maps patch keeps its crash count', async (w) => {
+    const trial = 'a'.repeat(32);
+    const probes = () => w.calls().filter((c) => /^show carplay\.service .*InvocationID/.test(c)).length;
+    /* the count-th start, its run and pid observed */
+    async function restarted(run, pid, count, timeout) {
+        await until(() => w.started().length === count, timeout, 'CarPlay to be started');
+        const before = probes();
+        w.runs('carplay', run, pid);
+        await until(() => probes() > before, 6500, 'the new run to be probed');
+        await sleep(200);
+    }
+    w.inmem({ proven: true, trial: false });
+    w.runs('carplay', 'run-1', 4001);
+    w.start();
+    await w.probed();
+    await sleep(200);
+    w.ends('carplay', 'run-1', 4001, 'crash');
+    await restarted(trial, 4002, 1, 9000);
+    assert.strictEqual(w.state('carplay').arm.crashes, 1);
+    fs.writeFileSync(w.p('run', 'carplay-touch.failed'), trial);
+    w.ends('carplay', trial, 4002, 'crash');
+    await until(() => w.out.includes('carplay multitouch suspended'), 5000, 'the multitouch crash');
+    await restarted('run-3', 4003, 2, 19000);
+    assert(w.armed() && w.record().enabled === true, 'the Maps patch stays enabled');
+    assert.strictEqual(w.state('carplay').arm.crashes, 1);
+    w.ends('carplay', 'run-3', 4003, 'crash');
+    await until(() => w.record().enabled === false, 5000, 'the second Maps crash turns the patch off');
+    assert.strictEqual(w.record().fails, 2);
+    assert.deepStrictEqual(await w.stop(), { code: 0, signal: null });
+});
+
 test('a patch in carplay\'s file crashing: the JavaScript restore writes the original back, / read-only again', async (w) => {
     w.filePatch();
     w.runs('carplay', 'run-1', 4001);

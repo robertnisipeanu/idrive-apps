@@ -53,6 +53,7 @@ const MAIN = {
         ]
     },
     wocCpSameView: { image: 'same-view', text: 'Match Apple Maps to the centre screen when your iPhone next connects.' },
+    wocMultitouch: { image: 'multitouch', text: 'Pinch with two fingers to zoom CarPlay apps. Applies when CarPlay next starts.' },
     wocAaEnable: { image: 'phone-patch', text: 'Enable the Android Auto map. Set zoom and turn card preferences before restarting iDrive.' },
     wocAaDisable: { image: 'phone-unpatch', text: 'The Android Auto map stays off after updates until you choose Patch again.' },
     wocAaZoom: { image: 'zoom', text: 'Move left for more map or right for larger text. Restart iDrive to apply the change.' },

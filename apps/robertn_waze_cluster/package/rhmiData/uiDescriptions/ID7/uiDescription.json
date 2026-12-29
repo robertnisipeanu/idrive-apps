@@ -883,6 +883,32 @@
             }
           ]
         },
+        "31": {
+          "type": "checkBox",
+          "name": "wocMultitouch",
+          "properties": {
+            "Visible": {
+              "value": 0,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "Multitouch",
+                "type": "Text"
+              },
+              "eParam_RowSelected": {
+                "value": false,
+                "type": "Bool"
+              }
+            }
+          ]
+        },
         "29": {
           "type": "label",
           "name": "wocWifi",

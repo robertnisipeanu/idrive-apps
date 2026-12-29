@@ -164,6 +164,14 @@
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "請在 Store 中更新「儀表板繪製器」。儀表板地圖仍可使用。",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "在 Android Auto 下選取「套用修補」，即可調整縮放和轉彎卡片。",
     "These settings need a compatible Android Auto patch. Check the status above.": "這些設定需要相容的 Android Auto 修補程式。請查看上方的狀態。",
-    "Shown by the cluster": "由儀表板顯示"
+    "Shown by the cluster": "由儀表板顯示",
+    "Multitouch": "多點觸控",
+    "Changing multitouch…": "正在變更多點觸控…",
+    "Multitouch setting could not be saved": "無法儲存多點觸控設定",
+    "Multitouch starting…": "正在啟動多點觸控…",
+    "Multitouch unavailable on this CarPlay version": "此 CarPlay 版本不支援多點觸控",
+    "Multitouch suspended. Turn on to retry.": "多點觸控已暫停。開啟以重試。",
+    "Multitouch could not start": "多點觸控無法啟動",
+    "Pinch with two fingers to zoom CarPlay apps. Applies when CarPlay next starts.": "在 CarPlay 應用程式中以雙指捏合縮放。下次 CarPlay 啟動時生效。"
   }
 }

@@ -2642,6 +2642,238 @@ came of it, once per scheduled start. It links the unit's
 (`../cluster-render/dcsm/DCSM.md`, "Build and ABI"). The boot steps do
 not run it.
 
+## CarPlay multitouch
+
+Factory carplay tells the phone the iDrive touchscreen is a one-finger
+touchscreen and reports one contact per frame, so CarPlay apps never see
+a second finger: no pinch to zoom. At each start the Multitouch setting
+arms, the same `libwocpatch.so` makes carplay describe a two-finger
+digitizer and report both contacts. It needs no Maps plan and edits no
+file: it is applied in carplay's memory with the Maps edits ("In memory")
+when there is a plan, and alone when there is none. The report format
+is MareXcodemaster's file patch for this build
+(`preload/multitouch.c`, MIT, `LICENSE-multitouch.txt`), which wrote
+the binary on disk.
+
+**The build.** Only this one:
+
+| | |
+|---|---|
+| package | `carplay 22.28.3+gitr624+993efc1-r0.14` |
+| file | `/usr/bin/carplay`, ELF x86-64 PIE, stripped |
+| size | 3 484 912 bytes |
+| sha256 | `ddb33e33161387c6479c391684b3d019b0de54ecfcee8d6877eca94aa62f3e50` |
+| build-id | `5de62156575d737391ea42254e778a97dbbb51f8` |
+
+There is no locator: the four sites, the routines they reach and every
+field offset below were read by hand in this build. `woc-recovery
+touch-supported` answers yes only for a `/usr/bin/carplay` of exactly this
+size and SHA-256; on any other the setting reads unavailable and carplay
+keeps its factory touch.
+
+### What factory carplay does
+
+**Registration.** carplay registers its HID devices with Cinemo's
+CarPlay control through `0x226e30`. The touchscreen, device index 1, is
+registered at `0x20d0c9`, in the routine `0x20cf80`–`0x20d1a5`, with a
+copy of the 62-byte descriptor template at `0x2a4e20`: a Digitizer
+Touch Screen application collection (`05 0d 09 04 a1 01`) with one
+contact, whose X and Y Logical Maximum (tag `0x26` at `0x26` and `0x33`)
+hold the display's width (`0x27`) and height (`0x34`), little-endian.
+The registration copies the descriptor before it returns.
+
+**Publication.** The registered devices reach Cinemo in carplay's info
+("CarPlay's cluster map layouts", "carplay's info"). Both places that
+hand it over, `ApplicationPrivate::execute`'s lambda at `0x87948` and
+`reconfigureCarplay` at `0x85df5`, run the same 14 bytes:
+
+```
+e8 xx xx xx xx   call getCinemoCarPlayInfoPtr (0x2263c0)
+48 89 c6         mov rsi, rax       ; the info
+4c 89 e7         mov rdi, r12       ; Cinemo's connection
+41 ff d5         call r13           ; SetInitialInfoResponse
+```
+
+In the info, `+0x88` points to the HID entries and `+0x90` counts them;
+each entry is `0x38` bytes, with the descriptor at `+0x10`, its size at
+`+0x18` and the device index at `+0x30`.
+
+**Reports.** BMW's touch input arrives as a frame (`struct touch_event`,
+`preload/multitouch.h`): a time, then a vector of 12-byte contacts, each
+an id, x, y, pressure and gesture (1 is a lift; 0 and 2 keep the contact
+down). The factory reporter, `0x9f9a0`, entered by the `jmp` at
+`0xa003f`, takes the touch object (the sink below) and the frame and
+reports one contact. The fields of the sink it reads and writes:
+
+| offset | field |
+|---|---|
+| `+0x18` | Cinemo's connection the reports go to |
+| `+0x20` | the last contact (12 bytes) |
+| `+0x2c` | a contact was seen (byte) |
+| `+0x40`, `+0x42` | the display's origin in BMW's coordinates (16-bit) |
+| `+0x4a` | a contact is down (byte) |
+
+A report goes to the connection's `send report` method, the vtable slot
+at `+0xc0`: `(connection, device index, report, length)`, returning 0
+on success.
+
+### The hooks
+
+| edit | offset | stock | becomes |
+|---|---|---|---|
+| `multitouch-report` | `0xa003f` | `e9 5c f9 ff ff` → `jmp 0x9f9a0` | `jmp` to the report stub |
+| `multitouch-register` | `0x20d0c9` | `e8 62 9d 01 00` → `call 0x226e30` | `call` to the registration stub |
+| `multitouch-publish-start` | `0x87948` | `e8 73 ea 19 00 48 89 c6 4c 89 e7 41 ff d5` | `call` to the publication stub, 9 × `90` |
+| `multitouch-publish-update` | `0x85df5` | `e8 c6 05 1a 00 48 89 c6 4c 89 e7 41 ff d5` | the same |
+
+The stubs share one anonymous page, asked for 16 MiB to 1 GiB past the
+report site (a page no rel32 of the four reaches is not used), and made
+read and execute once written: at `+0` and `+14` an absolute `jmp` to `mt_report` and
+`mt_register`; at `+28` `mov rsi, r12; mov rdx, r13` and an absolute
+`jmp` to `mt_publish`, which so gets the wrapper, the connection and
+SetInitialInfoResponse. The factory routines are read from the stock
+rel32s, and each must land in carplay's read and execute `PT_LOAD`.
+
+Before anything is written the library checks:
+
+- the main program's GNU build-id is the one `touch-start` verified
+  (`WOC_TOUCH_BUILD_ID`), and with a plan, the plan's too;
+- each site lies in the read and execute `PT_LOAD` and reads its stock
+  bytes, and both publication sites call the same function;
+- no Maps edit overlaps the routines read for these hooks: `0x85ddf`–`0x85e03`,
+  `0x87932`–`0x87956`, `0x9ea60`–`0x9ee56`, `0x9ee60`–`0x9ef6a`,
+  `0x9f9a0`–`0xa0062`, `0x1fe4e0`–`0x1fe513`, `0x20cf80`–`0x20d1a5`,
+  `0x226300`–`0x2263fb`, `0x226e30`–`0x22704b` and the template
+  `0x2a4e20`–`0x2a4e5e`.
+
+The four edits then join the plan's own (or make the whole plan without
+one) and are applied in the same all-or-none step ("In memory"); the Maps
+result, when there is a plan, adds `"multitouch":true` (its `edits` list
+only the plan's). Should they not apply,
+the library frees the page, writes `wocpatch: multitouch hooks refused;
+keeping factory touch` and applies the Maps edits alone, as without
+multitouch.
+
+**Registration** (`mt_register`). For device index 1 with the factory
+descriptor (62 bytes, the Touch Screen header, both Logical Maximum
+tags, a width and height not 0), it registers instead a 129-byte one:
+the Touch Screen collection holding two Finger collections, each a
+Transducer Index (8 bits), Touch (1 bit), 7 bits of padding and X and Y
+(16 bits each), their Logical Maximum the factory width and height.
+Anything else is registered as it came, and carplay keeps factory touch.
+
+**Publication** (`mt_publish`). It reads the info with
+getCinemoCarPlayInfoPtr, finds device index 1 and accepts the connection
+for multitouch only when that entry is exactly the two-finger descriptor
+for its width and height. It then calls SetInitialInfoResponse as carplay
+would. When Cinemo takes the info with the two-finger descriptor, that
+connection gets the two-finger reports and the result reads `active`;
+when it takes another descriptor, or refuses the info for a connection
+not yet accepted, `descriptor-refused`.
+Touch frames for the connection that arrive during the call are dropped,
+so no frame goes out in a format the phone has not been given.
+
+**Reports** (`mt_report`). A frame for the connection accepted above
+gets the two-finger report; any other goes to the factory reporter
+unchanged. The report is 12 bytes, a 6-byte slot per finger: the slot
+number, down (1) or up (0), X and Y. Each of BMW's contacts takes a slot
+by its id, the first free one for a new id:
+
+- X and Y are BMW's coordinates less the sink's origin (`+0x40`,
+  `+0x42`), clamped to 0 through the width and height;
+- a lift (gesture 1) sends the slot up at its position and frees it once
+  that report was accepted; a contact that was down and is missing from a
+  frame is lifted the same way, as BMW can leave a lifting finger out of
+  its last frame;
+- a third or later finger gets no slot and does not reach the phone; a
+  new finger in a frame where another lifts takes the freed slot in a
+  second report, after the lift went out;
+- a contact with another gesture is skipped, and a frame of more than 32
+  contacts or a vector that is not whole contacts is left out;
+- a report the same as the last accepted one is not sent again.
+
+It keeps the sink as the factory reporter does: `+0x4a` whether a finger
+is down, and from a frame with contacts the first at `+0x20` and `+0x2c`
+set. Each outcome is logged once per run in carplay's journal (`wocpatch:
+multitouch ...`): the registration kept or replaced, the descriptor
+published or refused, the first frame, the first frame with several
+contacts, the first report accepted or refused by the SDK, the first frame
+handed to the factory reporter.
+
+### Arming and recovery
+
+The carplay drop-in (`systemd/carplay.service.d/50-waze-on-cluster.conf`)
+runs `woc-recovery touch-start` as root before each start
+(`ExecStartPre=-+`) and reads its `/run/woc-preload/carplay-touch.env`
+before Maps' `carplay.env`. `touch-start` removes the env file and
+`carplay-touch.result`, then writes them again only when:
+
+- the policy (below) is on and there is no `carplay-touch.failed`;
+- `/usr/bin/carplay` is the build above, by size and SHA-256;
+- systemd gave the start an `INVOCATION_ID`;
+- `libwocpatch.so` lies beside `woc-recovery`, and `/run/woc-preload`
+  is ours and not writable by group or others.
+
+The result file is made for carplay's user (`User=`), and the env names
+`LD_PRELOAD` (the unit's own, then `libwocpatch.so`), `WOC_TOUCH_RESULT`
+and `WOC_TOUCH_BUILD_ID`, the verified file's GNU build-id. A start
+Maps also arms takes Maps' `LD_PRELOAD`, the same library; the touch
+variables stay. Any error goes to the journal and carplay starts with
+factory touch.
+
+The library writes the start's state to the result file (one JSON line,
+`{"pid":…,"run":"<INVOCATION_ID>","state":"…"}`):
+
+| state | when |
+|---|---|
+| `applying` | written before the hooks, so a crash while they are written is recorded |
+| `starting` | the hooks are in; no descriptor published yet |
+| `active` | Cinemo took the two-finger descriptor |
+| `descriptor-refused` | Cinemo has no two-finger descriptor for the connection; factory reports |
+| `hooks-refused` | the checks above failed; factory touch |
+
+**A crash.** `woc-recovery touch-stop` runs after each stop
+(`ExecStopPost=-+`). When the run did not succeed (a patchd SIGKILL is a
+success, "Activation") and its result names this run in `applying`,
+`starting`, `active` or `descriptor-refused`, it writes the run's id to
+`carplay-touch.failed` and sets the policy to `suspended`. The watcher
+does not count that crash against the Maps patch: it logs `carplay
+multitouch suspended: restarting with factory touch` and starts carplay,
+which `touch-start` now leaves unhooked. `suspended` stays across head-unit
+restarts until the setting is turned on again.
+
+**The setting.** `/var/opt/waze-on-cluster/carplay-touch` holds `on`,
+`off` or `suspended`; no file is on. patchd reports `multitouch:
+{enabled, state}` in its status and sends `multitouch-status` when the
+policy, result or receipt changes. A result counts only while the process
+it names runs with its `INVOCATION_ID`.
+
+| state | meaning | the app's row |
+|---|---|---|
+| `unsupported` | not the build above | Multitouch unavailable on this CarPlay version |
+| `off` | turned off and not running | Multitouch |
+| `pending` | the policy and the running carplay disagree | Multitouch (after restart) |
+| `starting` | `applying` or `starting` | Multitouch starting… |
+| `active` | two-finger reports | Multitouch |
+| `failed` | `hooks-refused` or `descriptor-refused` | Multitouch could not start |
+| `suspended` | carplay crashed with the hooks in | Multitouch suspended. Turn on to retry. |
+
+The row is a checkbox on iDrive 7 only. `{"cmd":"multitouch","on":0|1}`
+writes the policy (turning on removes `carplay-touch.failed`) under the
+operation lock, then restarts carplay as a patch change does
+("Activation"): `deferred` while a CarPlay patch change waits for a
+head-unit restart or the restart guard holds, else `restarted`; a
+carplay without an invocation ID is not restarted. The reply is
+`multitouch-reply` with `ok`, `reason` and `activation`. A `pending`
+state lets Restart head unit run.
+
+**Other builds.** Every check is exact: the file's SHA-256, the build-id,
+each site's stock bytes and the offsets of the sink, the vtable slot and
+the info's HID table. Another build needs a locator, as `carplay_locate.js`
+is for the Maps edits, finding the four sites by their code and deriving
+the offsets from the routines that use them, and a car on that build to
+prove it.
+
 ## Boot recovery
 
 The boot steps (`waze-on-cluster-boot.service`, `waze-on-cluster-aa-boot.service`)
@@ -3118,3 +3350,14 @@ firmware) and `CINEMO_AA_LIBS` (other builds of it, separated by `:`).
 a process run the native one, built for the host (`WOC_WATCHER`);
 `recovery_watcher_test.js` runs each of its cases on both watchers and
 requires the same files, starts and log from each.
+
+CarPlay multitouch ("CarPlay multitouch" above) needs no BMW binary:
+`make test-preload` builds the library against the multitouch fixture
+(`preload/test/multitouch_target.c`, whose sites stand in for the four),
+and runs it alone and with a Maps plan, with the factory reporter for
+another connection, with the result's states for the start's invocation
+and with hooks it must refuse. `patchd_patch_test.js` covers the setting:
+on by default, off, a suspension and turning it on again, and a refused
+restart. `recovery_watcher_test.js` covers a crash with the hooks in,
+started again without counting against the Maps patch, on the native
+watcher only.

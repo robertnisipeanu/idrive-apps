@@ -170,6 +170,15 @@ def draw_preview(name):
         line(517, 250, 615, 348, width=17)
         line(387, 178, 503, 178, colour=RED, width=9)
         line(445, 120, 445, 236, colour=RED, width=9)
+    elif name == 'multitouch':
+        rect(285, 73, 386, 274, 12, DIM, PANEL, 3)
+        for k in (-1, 1):
+            line(478+k*100, 78, 478+k*58, 342, colour=ROAD, width=4)
+            line(290, 210+k*66, 666, 210+k*36, colour=ROAD, width=4)
+        for k in (-1, 1):
+            x, y = 478+k*52, 210-k*36
+            circle(x, y, 27, WHITE, WHITE)
+            arrow(x+k*34, y-k*24, k*78, -k*55)
     elif name == 'restart':
         draw.arc(box(356, 88, 244, 244), -52, 270, WHITE, 11*S)
         line(416, 50, 479, 88, 416, 126, colour=RED, width=11)
@@ -178,7 +187,7 @@ def draw_preview(name):
 # Supersample the strokes. A small palette keeps the shipped PNGs compact.
 for name in ('both cluster hud off profile turn-box card-off card-bottom card-top card-carplay example logs '
              'hud-keep hud-size hud-left hud-right hud-up hud-down hud-centre phone-patch phone-unpatch '
-             'day night auto same-view zoom phone-card restart').split():
+             'day night auto same-view multitouch zoom phone-card restart').split():
     layer = Image.new('RGBA', (W*S, H*S))
     draw = ImageDraw.Draw(layer)
     draw_preview(name)

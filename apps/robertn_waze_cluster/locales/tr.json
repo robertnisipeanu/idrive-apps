@@ -162,6 +162,14 @@
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "Store’da Gösterge oluşturucu bileşenini güncelleyin. Gösterge haritası hâlâ kullanılabilir.",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "Yakınlaştırma ve dönüş kartını ayarlamak için önce Android Auto altında Yamala seçeneğini belirleyin.",
     "These settings need a compatible Android Auto patch. Check the status above.": "Bu ayarlar uyumlu bir Android Auto yaması gerektirir. Yukarıdaki durumu kontrol edin.",
-    "Shown by the cluster": "Gösterge paneli gösteriyor"
+    "Shown by the cluster": "Gösterge paneli gösteriyor",
+    "Multitouch": "Çoklu dokunma",
+    "Changing multitouch…": "Çoklu dokunma değiştiriliyor…",
+    "Multitouch setting could not be saved": "Çoklu dokunma ayarı kaydedilemedi",
+    "Multitouch starting…": "Çoklu dokunma başlatılıyor…",
+    "Multitouch unavailable on this CarPlay version": "Çoklu dokunma bu CarPlay sürümünde kullanılamıyor",
+    "Multitouch suspended. Turn on to retry.": "Çoklu dokunma askıya alındı. Yeniden denemek için açın.",
+    "Multitouch could not start": "Çoklu dokunma başlatılamadı",
+    "Pinch with two fingers to zoom CarPlay apps. Applies when CarPlay next starts.": "CarPlay uygulamalarında yakınlaştırmak için iki parmakla sıkıştırın. CarPlay bir sonraki açılışta uygular."
   }
 }

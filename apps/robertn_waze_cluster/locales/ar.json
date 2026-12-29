@@ -162,6 +162,14 @@
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "حدّث «عارض لوحة العدادات» في تطبيق Store. تظل خريطة العدادات متاحة.",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "اختر «تطبيق التصحيح» ضمن Android Auto لتتمكن من ضبط التكبير وبطاقة المنعطف.",
     "These settings need a compatible Android Auto patch. Check the status above.": "تحتاج هذه الإعدادات إلى تصحيح متوافق مع Android Auto. تحقّق من الحالة أعلاه.",
-    "Shown by the cluster": "يعرضها لوحة العدادات"
+    "Shown by the cluster": "يعرضها لوحة العدادات",
+    "Multitouch": "اللمس المتعدد",
+    "Changing multitouch…": "جارٍ تغيير اللمس المتعدد…",
+    "Multitouch setting could not be saved": "تعذّر حفظ إعداد اللمس المتعدد",
+    "Multitouch starting…": "جارٍ بدء اللمس المتعدد…",
+    "Multitouch unavailable on this CarPlay version": "اللمس المتعدد غير متاح في إصدار CarPlay هذا",
+    "Multitouch suspended. Turn on to retry.": "اللمس المتعدد معلّق. شغّله للمحاولة مجددًا.",
+    "Multitouch could not start": "تعذّر بدء اللمس المتعدد",
+    "Pinch with two fingers to zoom CarPlay apps. Applies when CarPlay next starts.": "اقرص بإصبعين للتكبير في تطبيقات CarPlay. يُطبَّق عند بدء CarPlay التالي."
   }
 }

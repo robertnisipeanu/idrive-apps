@@ -321,12 +321,14 @@ daemons-target:
 PRELOAD_FLAGS = -std=gnu99 -Os -msse4.2 -mpopcnt -mtune=intel -Wall -Wextra -Werror -fPIC -fvisibility=hidden -D_FORTIFY_SOURCE=2 -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables
 PRELOAD_LINK = -shared -Wl,-z,now -Wl,-z,relro -Wl,--no-undefined -Wl,--gc-sections
 # dlsym (the redirects' next open functions) is in libdl on glibc 2.27, the
-# cluster view's thread and mutex calls in libpthread
+# cluster view's and the touch hooks' thread and mutex calls in libpthread
 PRELOAD_LIBS = -ldl -lpthread
+PRELOAD_SRC = preload/wocpatch.c preload/multitouch.c
+PRELOAD_DEPS = $(PRELOAD_SRC) preload/multitouch.h
 
-$(T)/libwocpatch.so: preload/wocpatch.c
+$(T)/libwocpatch.so: $(PRELOAD_DEPS)
 	@mkdir -p $(@D)
-	gcc $(PRELOAD_FLAGS) -g0 $(PRELOAD_LINK) -o $@ $< $(PRELOAD_LIBS)
+	gcc $(PRELOAD_FLAGS) -g0 $(PRELOAD_LINK) -o $@ $(PRELOAD_SRC) $(PRELOAD_LIBS)
 	strip --strip-unneeded $@
 
 # The library against a test program, in the unit's toolchain image.
@@ -337,9 +339,10 @@ test-preload:
 
 PRELOAD_FIXTURES = target libthread.so libthreadfail.so libfstatfail.so ifstream libcinemo.so guide libkfcinemo.so bare/libkfcinemo.so libkfloop.so \
     keyframe liblaycinemo.so layouts libaalcinemo.so aal libvsomeip-standin.so someip libcinemocp.so view view-kf
-test-preload-in-docker: $(BUILD)/preload/libwocpatch.so $(BUILD)/preload/libwocpatch-crash.so \
+test-preload-in-docker: $(BUILD)/preload/libwocpatch.so $(BUILD)/preload/libwocpatch-crash.so $(BUILD)/preload/libwocpatch-multitouch.so \
     $(addprefix $(BUILD)/preload/,$(PRELOAD_FIXTURES))
 	sh preload/test/preload_test.sh $(abspath $(BUILD)/preload/libwocpatch.so) $(abspath $(BUILD)/preload/target) $(abspath $(BUILD)/preload/work)
+	sh preload/test/multitouch_test.sh $(abspath $(BUILD)/preload/libwocpatch-multitouch.so) $(abspath $(BUILD)/preload/multitouch-target) $(abspath $(BUILD)/preload/work-multitouch)
 
 $(BUILD)/preload/target: preload/test/target.c Makefile
 	@mkdir -p $(@D)
@@ -429,13 +432,25 @@ $(BUILD)/preload/view-kf: preload/test/view.c $(BUILD)/preload/libcinemocp.so $(
 		-L$(BUILD)/preload -lcinemocp -Wl,--no-as-needed -lkfloop -Wl,--as-needed -lstdc++ -Wl,-rpath,'$$ORIGIN'
 
 # A test build that aborts once it has applied: an armed start that crashes.
-$(BUILD)/preload/libwocpatch-crash.so: preload/wocpatch.c
+$(BUILD)/preload/libwocpatch-crash.so: $(PRELOAD_DEPS)
 	@mkdir -p $(@D)
-	gcc $(PRELOAD_FLAGS) -DWOC_TEST_CRASH $(PRELOAD_LINK) -o $@ $< $(PRELOAD_LIBS)
+	gcc $(PRELOAD_FLAGS) -DWOC_TEST_CRASH $(PRELOAD_LINK) -o $@ $(PRELOAD_SRC) $(PRELOAD_LIBS)
 
-$(BUILD)/preload/libwocpatch.so: preload/wocpatch.c
+$(BUILD)/preload/libwocpatch.so: $(PRELOAD_DEPS)
 	@mkdir -p $(@D)
-	gcc $(PRELOAD_FLAGS) $(PRELOAD_LINK) -o $@ $< $(PRELOAD_LIBS)
+	gcc $(PRELOAD_FLAGS) $(PRELOAD_LINK) -o $@ $(PRELOAD_SRC) $(PRELOAD_LIBS)
+
+# The touch hooks' test build: carplay's sites and stock bytes replaced by
+# the fixture's (WOC_MULTITOUCH_TEST_PROFILE), which reports them itself.
+$(BUILD)/preload/multitouch-target: preload/test/multitouch_target.c preload/test/multitouch_targets.S preload/multitouch.h
+	@mkdir -p $(@D)
+	gcc -std=gnu99 -Wall -Wextra -Werror -O2 -fPIE -pie -Wl,--build-id=sha1 -Ipreload -o $@ $(filter %.c %.S,$^)
+
+$(BUILD)/preload/multitouch_profile.h: $(BUILD)/preload/multitouch-target preload/test/multitouch_test.sh
+	sh preload/test/multitouch_test.sh profile $< > $@.tmp && mv $@.tmp $@
+
+$(BUILD)/preload/libwocpatch-multitouch.so: $(PRELOAD_DEPS) $(BUILD)/preload/multitouch_profile.h
+	gcc $(PRELOAD_FLAGS) $(PRELOAD_LINK) -I$(@D) -DWOC_MULTITOUCH_TEST_PROFILE='"multitouch_profile.h"' -o $@ $(PRELOAD_SRC) $(PRELOAD_LIBS)
 
 # Link-only stubs exporting the unit libraries' symbols. Each carries the real
 # SONAME, so the binary records the right DT_NEEDED.

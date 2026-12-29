@@ -229,12 +229,13 @@ function runSource() {
 
 /* ---- scenario ----------------------------------------------------------------- */
 
-function checkBindings() {
+/* id8: iDrive 8's page, which has no multitouch row. */
+function checkBindings(id8 = false) {
     const bound = Object.values(byName).filter((c) => ['button', 'checkBox'].includes(c.desc.type) && c.listenerCount('action') > 0)
         .map((c) => c.desc.name).sort();
     assert.deepStrictEqual(bound, ['wocAaCard', 'wocAaDisable', 'wocAaEnable', 'wocCapture', 'wocCpSameView', 'wocDisable', 'wocEnable',
-        'wocGuide', 'wocHudCentre', 'wocHudDown', 'wocHudKeep', 'wocHudLeft', 'wocHudRight', 'wocHudUp', 'wocLogs', 'wocLogsSave', 'wocProfile',
-        'wocRestart', 'wocTurnCardShow'],
+        'wocGuide', 'wocHudCentre', 'wocHudDown', 'wocHudKeep', 'wocHudLeft', 'wocHudRight', 'wocHudUp', 'wocLogs', 'wocLogsSave', 'wocMultitouch',
+        'wocProfile', 'wocRestart', 'wocTurnCardShow'].filter((name) => !id8 || name !== 'wocMultitouch'),
         'bound buttons and checkboxes');
 }
 
@@ -252,7 +253,7 @@ async function main() {
         'wocHeadHud Head-up display', 'wocHud HUD map: \u2014', "wocHudKeep Keep HUD map over BMW's pop-ups", 'wocHudSize Size: \u2014', 'wocHudPos Position: \u2014', 'wocHudLeft Move left',
         'wocHudRight Move right', 'wocHudUp Move up', 'wocHudDown Move down', 'wocHudCentre Centre',
         'wocHeadCarPlay CarPlay', 'wocStatus Status: Connecting…', 'wocEnable Patch', 'wocDisable Remove patch', 'wocCpColours Cluster map colours: Auto',
-        'wocCpSameView Same Apple Maps view on both screens', 'wocCpSameViewOff ', 'wocWifi ', 'wocWifiHint ',
+        'wocCpSameView Same Apple Maps view on both screens', 'wocCpSameViewOff ', 'wocMultitouch Multitouch', 'wocWifi ', 'wocWifiHint ',
         'wocHeadAa Android Auto', 'wocAaStatus Status: Connecting…', 'wocAaEnable Patch', 'wocAaDisable Remove patch',
         'wocAaZoom Zoom: —', "wocAaCard Hide phone's turn card",
         'wocRestart Restart head unit', 'wocRestartStatus '],
@@ -271,7 +272,7 @@ async function main() {
         .find((id) => components[id].name === n)].properties.Focusable.value]), Array(4).fill(['0', 0]), 'the section headers take no focus');
     assert.strictEqual(main.find(([, , name]) => focus[name] === '3')[2], 'wocShowOn', 'the first row the controller stops on: Show on');
     assert.deepStrictEqual([widgets.wocGuide, widgets.wocProfile], Array(2).fill('LT_CheckBox_2Row_1TextDyn'));
-    assert.deepStrictEqual([widgets.wocAaCard, widgets.wocHudKeep, widgets.wocCpSameView], Array(3).fill('LT_CheckBox_3Row_1TextDyn'),
+    assert.deepStrictEqual([widgets.wocAaCard, widgets.wocHudKeep, widgets.wocCpSameView, widgets.wocMultitouch], Array(4).fill('LT_CheckBox_3Row_1TextDyn'),
         'room for long translations and pending changes');
     // A native value list can hide the state's preview unless it names the pane itself.
     for (const id of ['62', '40', '74', '95']) {
@@ -295,7 +296,7 @@ async function main() {
     assert(main.filter(([, type, name]) => type === 'label' && !/^wocHead|^(wocProfileStatus|wocRestartStatus|wocWifi|wocWifiHint|wocTurnCardHint|wocCpSameViewOff|wocLayoutsPending)$/.test(name))
         .every(([, , , text]) => /^[A-Z][A-Za-z ]+: [A-Z\u2014]/.test(text)), 'info rows as Name: Value');
     const hidden = Object.values(components).filter((d) => d.properties && d.properties.Visible.value !== 1).map((d) => d.name);
-    assert.deepStrictEqual(hidden.sort(), ['wocCpSameViewOff', 'wocLayoutsPending', 'wocProfileStatus', 'wocRestart', 'wocRestartStatus',
+    assert.deepStrictEqual(hidden.sort(), ['wocCpSameViewOff', 'wocLayoutsPending', 'wocMultitouch', 'wocProfileStatus', 'wocRestart', 'wocRestartStatus',
         'wocTurnCardCp', 'wocTurnCardHint', 'wocTurnCardSize', 'wocWifi', 'wocWifiHint']);
     assert(/<component id="34" type="button" widget="LT_Button_2Row_1TextDyn">\s*<property id="2" value="0"\/>/.test(XML), 'application.xml: the restart, hidden');
     ['29', '30', '64', '94', '97', '98'].forEach((id) => assert(new RegExp(`<component id="${id}" type="label" widget="LT_Label_[23]Row_1TextDyn">\\s*<property id="2" value="0"\\/>\\s*` +
@@ -422,6 +423,31 @@ async function main() {
         assert.strictEqual(rhmi.handles.size, 0, 'no QR PNG generated before the Logs page opens');
         assert(!Object.keys(require.cache).some((k) => /\/src\/qr\.js$/.test(k)), 'qr.js not loaded before the Logs page opens');
         console.log('ok   a page opened while the map is up shows it');
+
+        /* CarPlay multitouch: unavailable on another build, the tick from
+         * patchd, a change waiting for CarPlay's next start, a suspension
+         * ticked again, and no row from a patchd without it. */
+        const touch = byName.wocMultitouch;
+        patch.setMultitouch({ enabled: false, state: 'unsupported' });
+        await until('unsupported multitouch', () => touch.visible && !touch.enabled && /unavailable/.test(touch.text));
+        patch.setMultitouch({ enabled: true, state: 'active' });
+        await until('multitouch on', () => touch.visible && touch.enabled && touch.ticks.slice(-1)[0] === true);
+        touch.emit('focus', { value: 1 });
+        expectPreview(MAIN.wocMultitouch);
+        touch.emit('action');
+        await until('multitouch off pending', () => patch.count('multitouch') === 1 &&
+            touch.ticks.slice(-1)[0] === false && /after restart/.test(touch.text));
+        assert.deepStrictEqual(patch.received.filter((m) => m.cmd === 'multitouch'), [{ cmd: 'multitouch', on: 0 }]);
+        patch.setMultitouch({ enabled: false, state: 'suspended' });
+        await until('multitouch suspended', () => touch.enabled && /suspended/.test(touch.text));
+        await sleep(450);
+        touch.emit('action');
+        await until('multitouch reenabled', () => patch.count('multitouch') === 2 &&
+            touch.ticks.slice(-1)[0] === true && /after restart/.test(touch.text));
+        patch.setMultitouch(undefined);
+        await until('a patchd without multitouch hides the row', () => !touch.visible);
+        console.log('ok   multitouch: the row follows patchd');
+
         assert.deepStrictEqual(tileCalls, ['init', 'availability ENABLED'],
             'the tile: enabled, its name and icon left to the app manager');
         console.log('ok   the tile keeps the name and icon the app manager gave it');
@@ -1099,9 +1125,9 @@ async function main() {
         await until('applied', () => layoutsLine.visible === false);
         console.log('ok   map layouts: the line only while one waits for the next phone connection');
 
-        assert.deepStrictEqual([...shownOrHidden].filter((n) => !n.startsWith('wocLogsRow')).sort(), ['wocCpSameViewOff', 'wocLayoutsPending', 'wocProfileStatus', 'wocRestart', 'wocRestartStatus',
+        assert.deepStrictEqual([...shownOrHidden].filter((n) => !n.startsWith('wocLogsRow')).sort(), ['wocCpSameViewOff', 'wocLayoutsPending', 'wocMultitouch', 'wocProfileStatus', 'wocRestart', 'wocRestartStatus',
             'wocTurnCard', 'wocTurnCardCp', 'wocTurnCardHint', 'wocTurnCardShow', 'wocTurnCardSize', 'wocWifi', 'wocWifiHint'], 'only the conditional rows are shown and hidden');
-        Object.values(components).filter((d) => !/^(wocRestart|wocWifi|wocProfileStatus|wocTurnCard|wocCpSameViewOff|wocLayoutsPending)/.test(d.name) && d.type !== 'title' && d.type !== 'preview')
+        Object.values(components).filter((d) => !/^(wocRestart|wocWifi|wocProfileStatus|wocTurnCard|wocCpSameViewOff|wocLayoutsPending|wocMultitouch)/.test(d.name) && d.type !== 'title' && d.type !== 'preview')
             .forEach((d) => assert.strictEqual(byName[d.name].visible, true, `${d.name} stays on the page`));
         ['wocEnable', 'wocDisable', 'wocAaEnable', 'wocAaDisable', 'wocAaZoom', 'wocAaCard', 'wocGuide', 'wocTurnCard', 'wocShowOn', 'wocProfile', 'wocHudSize',
             'wocHudLeft', 'wocHudCentre', 'wocHudKeep', 'wocCpColours', 'wocCpSameView']
@@ -1306,7 +1332,7 @@ async function mainId8() {
         await until('page shows the cluster\'s own map', () => byName.wocMap.cells['0:Text'] === 'Cluster map: Shown by the cluster' &&
             byName.wocStatus.cells['0:Text'] === 'Status: Patched');
         assert(!logs.some((l) => /^error/.test(l)), logs.filter((l) => /^error/.test(l)).join('\n'));
-        checkBindings();
+        checkBindings(true);
         assert.strictEqual(byName.wocEnable.cells['0:Text'], 'Patch', 'button text in Text');
         assert.strictEqual(byName.wocHeadGeneral.cells['0:Text'], 'General', 'header text in Text');
         const showOn = byName.wocShowOn;
