@@ -9,6 +9,8 @@
 
 namespace woc {
 
+constexpr int64_t MapFeeds::kSportHoldMs;
+
 MapFeeds::MapFeeds(const FeedConfig &base, bool cluster, bool hud, unsigned hud_fps)
     : base_(base), hud_fps_(hud_fps), cluster_on_(cluster), hud_on_(hud), frame_w_(base.video.w),
       frame_h_(base.video.h)
@@ -21,7 +23,7 @@ void MapFeeds::follow()
 {
     /* A feed made while the other is there starts from its newest picture:
      * the HUD's is made first, so it can still take the cluster's. */
-    const bool cluster_on = cluster_on_ && !bmw_route_, hud_on = hud_on_ && !bmw_route_;
+    const bool cluster_on = cluster_on_ && !bmw_route_, hud_on = hud_wanted();
     if (hud_on && !hud_) {
         FeedConfig fc = base_;
         fc.target = "hud";
@@ -61,7 +63,7 @@ void MapFeeds::follow()
          * HUD's slot go */
         hud_.reset();
         copy_ = std::vector<uint8_t>();
-        log_info("hud: off");
+        log_info(!hud_on_ ? "hud: off" : bmw_route_ ? "hud: hidden, BMW's own route guides" : "hud: hidden, the car is in a Sport mode");
     }
 }
 
@@ -126,6 +128,19 @@ void MapFeeds::set_hud_keep_shown(bool keep)
     base_.hud_keep_shown = keep;
     if (hud_)
         hud_->set_hud_keep_shown(keep);
+}
+
+void MapFeeds::set_hud_hide_sport(bool hide)
+{
+    hud_hide_sport_ = hide;
+    follow();
+}
+
+void MapFeeds::set_sport(bool sport, int64_t now_ms)
+{
+    sport_ = sport;
+    sport_at_ms_ = now_ms;
+    follow();
 }
 
 void MapFeeds::set_turn_card(bool on, bool top)
@@ -203,6 +218,11 @@ bool MapFeeds::scaling_busy() const
 
 void MapFeeds::poll(int64_t now_ms)
 {
+    if (sport_ && now_ms - sport_at_ms_ >= kSportHoldMs) {
+        log_info("hud: the Sport mode was not reported again for %lld s; it counts no longer", (long long)(kSportHoldMs / 1000));
+        sport_ = false;
+        follow();
+    }
     if (cluster_)
         cluster_->poll(now_ms);
     if (hud_)
@@ -340,7 +360,7 @@ FeedStatus MapFeeds::status(const std::string &decode, const std::string &stream
     s.hud = hud_on_;
     s.bmw_route = bmw_route_;
     if (!hud_) {
-        s.hud_state = "off";
+        s.hud_state = hud_on_ && hidden_for_sport() ? "sport" : "off";
     } else {
         const FeedStatus h = hud_->status(decode, stream);
         s.hud_state = h.disabled ? "disabled" : h.state;
@@ -356,6 +376,7 @@ FeedStatus MapFeeds::status(const std::string &decode, const std::string &stream
     /* as shown: held to the widest once the renderer says it */
     s.hud_width_pct = s.hud_max_pct && base_.hud_width_pct > s.hud_max_pct ? s.hud_max_pct : base_.hud_width_pct;
     s.hud_keep_shown = base_.hud_keep_shown;
+    s.hud_hide_sport = hud_hide_sport_;
     s.hud_offset_x = hud_ ? hud_->hud_offset_x() : base_.hud_offset_x;
     s.hud_offset_y = hud_ ? hud_->hud_offset_y() : base_.hud_offset_y;
     return s;

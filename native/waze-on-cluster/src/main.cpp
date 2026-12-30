@@ -101,6 +101,7 @@ std::string status_line(const FeedStatus &s, const TurnCardSetting &card, const 
            (s.hud_room_x >= 0 ? ",\"hud_room_x\":" + std::to_string(s.hud_room_x) + ",\"hud_room_y\":" + std::to_string(s.hud_room_y)
                               : std::string()) +
            ",\"hud_keep_shown\":" + (s.hud_keep_shown ? "1" : "0") +
+           ",\"hud_hide_sport\":" + (s.hud_hide_sport ? "1" : "0") +
            (s.state == "native" ? std::string() : ",\"turn_card\":" + json_escape(card.name()) +
             ",\"turn_card_size_pct\":" + std::to_string(card.size_pct())) +
            (card.offers_phone() ? (card.phone() ? ",\"carplay_card\":1" : ",\"carplay_card\":0") : "") +
@@ -121,7 +122,9 @@ public:
 
     /* cluster and hud turn the map on each off or on ("on"), hud also sizes
      * and places the HUD's; the map itself comes and goes with the stream.
-     * guide is the app's switch for BMW's turn box (guide_setting.h). */
+     * guide is the app's switch for BMW's turn box (guide_setting.h).
+     * drive is the car's driving mode as the app reads it: the HUD's map is
+     * hidden in a Sport mode while hud_hide_sport is on (map_feeds.h). */
     void on_command(const std::map<std::string, std::string> &msg) override
     {
         const std::string &cmd = msg.at("cmd");
@@ -129,6 +132,7 @@ public:
         auto pct = msg.find("hud_width_pct");
         auto hx = msg.find("hud_x"), hy = msg.find("hud_y"), on = msg.find("on");
         auto keep = msg.find("hud_keep_shown");
+        auto hide_sport = msg.find("hud_hide_sport"), sport = msg.find("sport");
         if (id8_ && cmd != "hud" && cmd != "cluster") return;
         if (cmd == "guide" && hide != msg.end() && guide_->set(hide->second)) {
             log_info("guide: BMW's turn box %s while the map shows", guide_->hide() ? "hidden" : "shown");
@@ -166,8 +170,14 @@ public:
                 feeds_->set_cluster(on->second == "1");
             else if (on->second == "0")
                 log_warn("cluster: iDrive 8's cluster draws the map itself; it stays on");
+        } else if (cmd == "drive" && sport != msg.end() && (sport->second == "0" || sport->second == "1")) {
+            const bool is_sport = sport->second == "1";
+            if (is_sport != sport_)
+                log_info("drive: the car is %s a Sport mode", is_sport ? "in" : "not in");
+            sport_ = is_sport;
+            feeds_->set_sport(is_sport, now_ms());
         } else if (cmd == "hud" && (on != msg.end() || pct != msg.end() || hx != msg.end() || hy != msg.end() ||
-                                    keep != msg.end())) {
+                                    keep != msg.end() || hide_sport != msg.end())) {
             if (on != msg.end()) {
                 if (on->second == "0" || on->second == "1")
                     feeds_->set_hud(on->second == "1");
@@ -201,6 +211,15 @@ public:
                     feeds_->set_hud_keep_shown(keep->second == "1");
                 else
                     log_warn("hud: hud_keep_shown must be 0 or 1, not %s", keep->second.c_str());
+            }
+            /* and whether it is hidden while the car is in a Sport mode */
+            if (hide_sport != msg.end()) {
+                if (hide_sport->second == "0" || hide_sport->second == "1") {
+                    log_info("hud: map %s in a Sport mode", hide_sport->second == "1" ? "hidden" : "shown");
+                    feeds_->set_hud_hide_sport(hide_sport->second == "1");
+                } else {
+                    log_warn("hud: hud_hide_sport must be 0 or 1, not %s", hide_sport->second.c_str());
+                }
             }
         } else {
             log_warn("control: unknown or malformed command %s", cmd.c_str());
@@ -261,6 +280,7 @@ private:
     void show_maneuver() { feeds_->set_maneuver(choice_.shown()); }
 
     MapFeeds *feeds_;
+    bool sport_ = false;   /* the driving mode as last told, for the log */
     GuideSetting *guide_;
     bool id8_;
     TurnCardSetting *card_;
@@ -499,7 +519,7 @@ int serve(Config cfg)
         {"cluster", 0, 1},          {"hud", 0, 1},                   {"hud_fps", 1, 30},
         {"hud_width_pct", 0, 100},  {"hud_offset_x", -800, 800},     {"hud_offset_y", -800, 800},
         {"hud_scale_down", 0, 1},   {"hud_round_corners", 0, 1},     {"hud_black_background", 0, 1},
-        {"hud_keep_shown", 0, 1},
+        {"hud_keep_shown", 0, 1},   {"hud_hide_sport", 0, 1},
         {"freeze_ms", 0, 600000},   {"freeze_min_fps", 1, 60},       {"alt_screen_port", 0, 65535},
         {"idle_ms", 1000, 600000},  {"blank_ms", 1000, 600000},
         {"alt_screen_uid", 0, 4294967294L}, {"gpu_copy", 0, 1},   {"hosted_vpp_scale", 0, 1},
@@ -596,6 +616,7 @@ int serve(Config cfg)
         producer.set_layout(mid);
     }
     MapFeeds feed(fc, !id8 && cfg.num("cluster") == 1, cfg.num("hud") == 1, (unsigned)cfg.num("hud_fps"));
+    feed.set_hud_hide_sport(cfg.num("hud_hide_sport") == 1);
     TurnCardSetting card(cfg.str("turn_card"), cfg.str("turn_card_state_file"));
     if (!id8) {
         feed.set_turn_card_size(card.size_pct());

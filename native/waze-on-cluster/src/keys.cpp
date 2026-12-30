@@ -49,6 +49,7 @@ void define_keys(cld::Config *cfg)
     cfg->define("hud_offset_x", "0");
     cfg->define("hud_offset_y", "0");
     cfg->define("hud_keep_shown", "0");
+    cfg->define("hud_hide_sport", "0");
     cfg->define("hud_scale_down", "1");
     cfg->define("hud_round_corners", "1");
     cfg->define("hud_black_background", "1");

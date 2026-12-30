@@ -316,9 +316,11 @@ Standard, about 57 %; 45 % to 100 % and 85 % on iDrive 8), moved by **Position**
 night map's background made black, which the HUD shows as nothing. With
 both, the HUD gets up to half the upload budget, only what it uses. The
 HUD map steps aside while BMW's HUD lists and pop-ups show (never for route guidance),
-unless **Keep HUD map over BMW's pop-ups** is ticked. **Own settings for
-this driver** gives the driver profile in use its own copy of these
-settings.
+unless **Keep HUD map over BMW's pop-ups** is ticked. **Hide HUD map in
+Sport mode** takes it off the HUD, as with the HUD off, while the car is in
+a Sport driving mode; the app tells the render the mode, and one not told
+again for 90 s counts no longer. **Own settings for this driver** gives the
+driver profile in use its own copy of these settings.
 
 **The HUD on iDrive 8.** The service joins AVB stream 15 automatically
 and retries if the bus is unavailable. It rejoins after suspend. Joining

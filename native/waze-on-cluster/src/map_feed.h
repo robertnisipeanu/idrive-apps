@@ -173,13 +173,14 @@ struct FeedStatus {
     bool cluster = true;           /* the cluster setting (MapFeeds) */
     bool hud = false;              /* the HUD setting (MapFeeds) */
     bool bmw_route = false;        /* BMW's own route keeps the map away (MapFeeds::set_bmw_route) */
-    std::string hud_state = "off";   /* off, disabled, or the HUD feed's state */
+    std::string hud_state = "off";   /* off, disabled, sport (hidden in a Sport mode), or the HUD feed's state */
     unsigned hud_width_pct = 0;   /* the HUD map's size setting (0: the default) */
     unsigned hud_standard_pct = 0;   /* the default's width, % of the HUD's, on iDrive 8; else 0 (not said) */
     unsigned hud_max_pct = 0;        /* the widest size, % of the HUD's; 0 until the renderer is connected */
     int hud_offset_x = 0, hud_offset_y = 0;   /* and where it is moved to from the centre */
     int hud_room_x = -1, hud_room_y = -1;     /* how far it can move from there each way; -1: not known */
     bool hud_keep_shown = false;   /* the HUD map kept shown over the stock HMI's pop-ups */
+    bool hud_hide_sport = false;   /* the HUD map hidden while the car is in a Sport mode (MapFeeds) */
 };
 
 /* Whether a status is worth a log line: its state, reason or target differs

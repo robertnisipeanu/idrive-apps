@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+The HUD map can be hidden while the car is in a Sport driving mode, set from
+Maps on cluster. The map on the cluster stays. Off by default.
+
 ## 0.21.8
 
 On iDrive 8, install the Cluster renderer update too: the map returns to the
