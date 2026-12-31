@@ -177,11 +177,12 @@ Every client's layers on a target are drawn in that target's scene.
   `map_yield_slots =` (empty) in the local conf keeps it shown under the
   view.
 - **Guide hold** (iDrive 7, `guide_hold = 1`, the default). While `map` is
-  shown and the stock HMI's CarPlay turn box (content 0x01000310) is in its
+  shown and the stock HMI's CarPlay turn box (content 0x01000310, or its
+  small layout 0x01000314 during a warning) is in its
   slot (0x105 or 0x103, found by itself with `guide_slots = auto`), the
   service covers that slot with an empty scene, so the box is hidden while
-  the map shows. BMW's seat-belt warning takes priority. The hold resumes
-  when the warning clears and the box returns. A layer on `map` with
+  the map shows. The cluster draws its warnings, the seat belt's included,
+  outside that slot. A layer on `map` with
   `guide_hold` 0 keeps the box shown.
   A car that needs a fixed slot sets `guide_slots = 0x103` (or any slot) in
   `cluster-render.local.conf`.

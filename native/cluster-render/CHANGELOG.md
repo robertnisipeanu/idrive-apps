@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+On iDrive 7, Hide BMW's turn box also hides BMW's small turn card at the top of
+the map during a seat-belt warning. The warning itself shows as before.
+
 ## 0.11.8
 
 On iDrive 8, the map returns to the HUD, or to the middle of the cluster,
