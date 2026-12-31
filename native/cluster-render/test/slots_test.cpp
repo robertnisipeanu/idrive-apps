@@ -1806,9 +1806,9 @@ static bool requested_none(const std::string &calls) { return calls.find("reques
 
 static const uint64_t kGuideSlot = 0x105, kGuideScene = 0x010004f1;
 /* The HMI's maneuver panel; a second content a take-over may unmap (not the
- * HMI's: for the queue's order); the seat-belt-warning panel, never taken
- * over. */
-static const uint64_t kBox = 0x01000310, kBoxAlt = 0x01000315, kBelt = 0x01000314;
+ * HMI's: for the queue's order); the panel's small layout, which the KOMBI
+ * shows during a warning; other HMI content, never taken over. */
+static const uint64_t kBox = 0x01000310, kBoxAlt = 0x01000315, kSmall = 0x01000314, kOther = 0x01000330;
 
 /* The rig with a hold of kGuideSlot following the map (target 3); from_table:
  * its slot from the slot table instead (guide_slots = auto). */
@@ -1818,7 +1818,7 @@ struct GuideRig : Rig {
     {
         TargetSpec g;
         g.name = "guide"; g.slot = from_table ? 0 : kGuideSlot; g.scene_id = kGuideScene; g.width = g.height = 16;
-        g.linger_ms = 0; g.take_over_stock = true; g.follows = "map"; g.take_over_contents = {kBox, kBoxAlt};
+        g.linger_ms = 0; g.take_over_stock = true; g.follows = "map"; g.take_over_contents = {kBox, kBoxAlt, kSmall};
         if (from_table)
             g.table_slots = {0x105, 0x103};
         m.add(g);
@@ -2153,29 +2153,29 @@ static void guide_never_verified_out()
 }
 
 /* Slot 0x105 as the car reported it with a route (2026-11-03): the box
- * shown, the seat-belt variant 0x01000314 parked behind it at all times. */
+ * shown, its small layout 0x01000314 parked behind it at all times. */
 static void guide_live_route()
 {
     GuideRig r;
-    r.rows(kGuideSlot, 2, {{kBox, 1}, {kBelt, 3}});
+    r.rows(kGuideSlot, 2, {{kBox, 1}, {kSmall, 3}});
     r.show_map();
     joined();
     r.pass();
-    ok("the box shown, the seat-belt panel parked: the hold asked for", calls_are("publish guide; request guide"));
-    r.rows(kGuideSlot, 2, {{kBox, 1}, {kBelt, 3}, {kGuideScene, 3}});
+    ok("the box shown, the small box parked: the hold asked for", calls_are("publish guide; request guide"));
+    r.rows(kGuideSlot, 2, {{kBox, 1}, {kSmall, 3}, {kGuideScene, 3}});
     r.m.on_parked(kGuideScene, r.now);
     joined();
     logged();
     r.pass();
-    ok("parked behind both: the box taken over, the seat-belt panel left alone",
-       calls_are("take over guide 0x1000310; slots?") &&
-           logged().find("unmapping the stock HMI's 0x1000310 (class 0, map status 1) in slot 0x105 as the HMI; the "
-                         "next") != std::string::npos);
-    /* The KOMBI shows ours, not the parked seat-belt panel; the HMI maps the
-     * box again behind ours about 100 ms later, before our map status. */
-    r.rows(kGuideSlot, 2, {{kGuideScene, 1}, {kBelt, 3}});
+    ok("parked behind both: both taken over",
+       calls_are("take over guide 0x1000310; take over guide 0x1000314; slots?") &&
+           logged().find("unmapping the stock HMI's 0x1000310 (class 0, map status 1), 0x1000314 (class 0, map status "
+                         "3) in slot 0x105 as the HMI; the next") != std::string::npos);
+    /* The KOMBI shows ours; the HMI maps both again behind ours about 100 ms
+     * later, before our map status. */
+    r.rows(kGuideSlot, 2, {{kGuideScene, 1}});
     r.pass(100);
-    r.rows(kGuideSlot, 2, {{kGuideScene, 1}, {kBelt, 3}, {kBox, 3}});
+    r.rows(kGuideSlot, 2, {{kGuideScene, 1}, {kSmall, 3}, {kBox, 3}});
     r.pass(5000);
     ok("ours shown, the box mapped again behind it: no second take-over", joined().find("take over") ==
                                                                                std::string::npos);
@@ -2191,58 +2191,57 @@ static void guide_live_route()
 
 static void guide_yields()
 {
-    /* The take-over as on the car, but the KOMBI promotes the seat-belt
-     * panel instead of ours. */
+    /* The KOMBI promotes other content instead of ours. */
     GuideRig k;
-    k.rows(kGuideSlot, 2, {{kBox, 1}, {kBelt, 3}});
+    k.rows(kGuideSlot, 2, {{kBox, 1}, {kOther, 3}});
     k.show_map();
     k.pass();
-    k.rows(kGuideSlot, 2, {{kBox, 1}, {kBelt, 3}, {kGuideScene, 3}});
+    k.rows(kGuideSlot, 2, {{kBox, 1}, {kOther, 3}, {kGuideScene, 3}});
     k.m.on_parked(kGuideScene, k.now);
     k.pass();
     joined();
     logged();
-    k.rows(kGuideSlot, 2, {{kBelt, 1}, {kGuideScene, 3}});
-    k.rows(kGuideSlot, 2, {{kBelt, 1}, {kGuideScene, 3}, {kBox, 3}});
+    k.rows(kGuideSlot, 2, {{kOther, 1}, {kGuideScene, 3}});
+    k.rows(kGuideSlot, 2, {{kOther, 1}, {kGuideScene, 3}, {kBox, 3}});
     k.pass();
-    ok("the seat-belt panel promoted instead of ours: released in the same pass, never taken over",
+    ok("other content promoted instead of ours: released in the same pass, never taken over",
        calls_are("release guide") && k.state(GuideRig::kGuide) == TargetState::Idle &&
-           logged().find("target guide: hold yields to 0x1000314 (class 0, map status 1)") != std::string::npos);
-    k.rows(kGuideSlot, 2, {{kBelt, 1}, {kBox, 3}});
+           logged().find("target guide: hold yields to 0x1000330 (class 0, map status 1)") != std::string::npos);
+    k.rows(kGuideSlot, 2, {{kOther, 1}, {kBox, 3}});
     k.pass(10000);
     ok("not asked for while it is shown, the map shown", calls_are("") && k.state(0) == TargetState::Shown);
-    k.rows(kGuideSlot, 2, {{kBox, 1}, {kBelt, 3}});
+    k.rows(kGuideSlot, 2, {{kBox, 1}, {kOther, 3}});
     k.pass();
     ok("parked again: asked for again", calls_are("request guide") &&
-                                            logged().find("hold no longer yields: 0x1000314 is not shown") !=
+                                            logged().find("hold no longer yields: 0x1000330 is not shown") !=
                                                 std::string::npos);
 
-    /* A seat-belt warning while held: the KOMBI shows the panel over ours. */
+    /* Other content shown over ours while held. */
     GuideRig r;
-    r.rows(kGuideSlot, 2, {{kBox, 1}, {kBelt, 3}});
+    r.rows(kGuideSlot, 2, {{kBox, 1}, {kOther, 3}});
     r.show_map();
     r.pass();
-    r.rows(kGuideSlot, 2, {{kGuideScene, 1}, {kBelt, 3}, {kBox, 3}});
+    r.rows(kGuideSlot, 2, {{kGuideScene, 1}, {kOther, 3}, {kBox, 3}});
     r.m.on_shown(kGuideScene, r.now);
     joined();
-    r.rows(kGuideSlot, 2, {{kBelt, 1}, {kGuideScene, 3}, {kBox, 3}});
+    r.rows(kGuideSlot, 2, {{kOther, 1}, {kGuideScene, 3}, {kBox, 3}});
     r.m.on_parked(kGuideScene, r.now);
     r.pass();
-    ok("the seat-belt panel shown over the hold: released, never taken over",
+    ok("other content shown over the hold: released, never taken over",
        calls_are("slots?; release guide") && r.state(GuideRig::kGuide) == TargetState::Idle);
-    r.rows(kGuideSlot, 2, {{kBelt, 1}, {kBox, 3}});
+    r.rows(kGuideSlot, 2, {{kOther, 1}, {kBox, 3}});
     r.pass(10000);
     ok("not asked for while it is shown", calls_are(""));
-    r.rows(kGuideSlot, 2, {{kBelt, 0}, {kBox, 1}});
+    r.rows(kGuideSlot, 2, {{kOther, 0}, {kBox, 1}});
     r.pass();
     ok("unmapped: asked for again", calls_are("request guide"));
 
     GuideRig b;
-    b.rows(kGuideSlot, 2, {{kBelt, 1}});
+    b.rows(kGuideSlot, 2, {{kOther, 1}});
     b.show_map();
     joined();
     b.pass(5000);
-    ok("the seat-belt panel shown when the map is: never asked for, never taken over", calls_are(""));
+    ok("other content shown when the map is: never asked for, never taken over", calls_are(""));
 
     GuideRig o;
     o.rows(kGuideSlot, 2, {{kBox, 1}});
@@ -2287,47 +2286,47 @@ static void guide_not_mapped()
 }
 
 /* A door opened: the KOMBI locks 0x105 and unmaps everything in it, then
- * the HMI maps the box and the seat-belt panel again, as seen on the car
+ * the HMI maps the box and the small box again, as seen on the car
  * (2026-11-03) with `panel` there. The map staying shown is this test's. */
 static void guide_door_lock()
 {
     GuideRig h;
-    h.rows(kGuideSlot, 2, {{kBox, 1}, {kBelt, 3}});
+    h.rows(kGuideSlot, 2, {{kBox, 1}, {kSmall, 3}});
     h.show_map();
     h.pass();
-    h.rows(kGuideSlot, 2, {{kGuideScene, 1}, {kBelt, 3}, {kBox, 3}});
+    h.rows(kGuideSlot, 2, {{kGuideScene, 1}, {kSmall, 3}, {kBox, 3}});
     h.m.on_shown(kGuideScene, h.now);
     joined();
     logged();
     const int64_t door = h.now;
-    h.rows(kGuideSlot, 0, {{kGuideScene, 0}, {kBelt, 0}, {kBox, 0}});
+    h.rows(kGuideSlot, 0, {{kGuideScene, 0}, {kSmall, 0}, {kBox, 0}});
     h.m.on_lost(kGuideScene, "unmapped", h.now);
     h.pass(9000);
     const std::string locked = joined();
     ok("the lock, the box unmapped with it: the hold down, not asked for while it lasts",
        locked.find("release guide") == 0 && requested_none(locked) &&
            h.state(GuideRig::kGuide) == TargetState::Idle);
-    h.rows(kGuideSlot, 2, {{kBox, 1}, {kBelt, 3}});
+    h.rows(kGuideSlot, 2, {{kBox, 1}, {kSmall, 3}});
     h.pass();
     ok("the slot free, the box shown again: asked for at once", calls_are("request guide"));
-    h.rows(kGuideSlot, 2, {{kBox, 1}, {kBelt, 3}, {kGuideScene, 3}});
+    h.rows(kGuideSlot, 2, {{kBox, 1}, {kSmall, 3}, {kGuideScene, 3}});
     h.m.on_parked(kGuideScene, h.now);
     joined();
     h.pass();
     const std::string over = joined();
-    ok("parked: one take-over, of the box", over.find("take over guide 0x1000310") == 0 &&
-                                                over.rfind("take over") == 0);
-    h.rows(kGuideSlot, 2, {{kGuideScene, 1}, {kBelt, 3}, {kBox, 3}});
+    ok("parked: one take-over, of the box and its small layout",
+       over == "take over guide 0x1000310; take over guide 0x1000314; slots?");
+    h.rows(kGuideSlot, 2, {{kGuideScene, 1}, {kSmall, 3}, {kBox, 3}});
     h.m.on_shown(kGuideScene, h.now);
     h.pass(door + 15000 - h.now);
     ok("held again, not given up", calls_are("") && h.state(GuideRig::kGuide) == TargetState::Shown &&
                                        logged().find("given up") == std::string::npos);
     /* A second lock 15 s after the first, the slot back 1 s later. */
-    h.rows(kGuideSlot, 0, {{kGuideScene, 0}, {kBelt, 0}, {kBox, 0}});
+    h.rows(kGuideSlot, 0, {{kGuideScene, 0}, {kSmall, 0}, {kBox, 0}});
     h.m.on_lost(kGuideScene, "unmapped", h.now);
     h.pass(1000);
     joined();
-    h.rows(kGuideSlot, 2, {{kBox, 1}, {kBelt, 3}});
+    h.rows(kGuideSlot, 2, {{kBox, 1}, {kSmall, 3}});
     h.pass();
     ok("a second lock 15 s later: asked for at once when the slot is free, the ladder not climbed",
        calls_are("request guide"));
@@ -2335,16 +2334,16 @@ static void guide_door_lock()
     /* The map lost with it: its slot locked too, the map refused "fetch
      * removed" once when the slots come back and shown at the next try. */
     GuideRig r;
-    r.rows(kGuideSlot, 2, {{kBox, 1}, {kBelt, 3}});
+    r.rows(kGuideSlot, 2, {{kBox, 1}, {kSmall, 3}});
     r.show_map();
     r.pass();
-    r.rows(kGuideSlot, 2, {{kGuideScene, 1}, {kBelt, 3}, {kBox, 3}});
+    r.rows(kGuideSlot, 2, {{kGuideScene, 1}, {kSmall, 3}, {kBox, 3}});
     r.m.on_shown(kGuideScene, r.now);
     joined();
     logged();
     const int64_t lock = r.now;
     r.rows(kMapSlot, 0, {{kMapScene, 0}});
-    r.rows(kGuideSlot, 0, {{kGuideScene, 0}, {kBelt, 0}, {kBox, 0}});
+    r.rows(kGuideSlot, 0, {{kGuideScene, 0}, {kSmall, 0}, {kBox, 0}});
     r.m.on_lost(kMapScene, "unmapped", r.now);
     r.m.on_lost(kGuideScene, "unmapped", r.now);
     r.pass();
@@ -2355,7 +2354,7 @@ static void guide_door_lock()
     for (int64_t w = 0; w < 30000 && guide_request < 0; w += 10) {
         if (w == 2000) {
             r.slot(kMapSlot, 1, 0);
-            r.rows(kGuideSlot, 2, {{kBox, 1}, {kBelt, 3}});   /* the HMI maps its contents again */
+            r.rows(kGuideSlot, 2, {{kBox, 1}, {kSmall, 3}});   /* the HMI maps its contents again */
         }
         r.pass();
         const std::string c = joined();
@@ -2373,13 +2372,14 @@ static void guide_door_lock()
     ok("the slots free: the map refused once, then shown; the hold asked for only once the map is shown",
        map_requests == 2 && map_shown > lock && guide_request > map_shown &&
            all.find("request guide") == all.rfind("request guide"));
-    r.rows(kGuideSlot, 2, {{kBox, 1}, {kBelt, 3}, {kGuideScene, 3}});
+    r.rows(kGuideSlot, 2, {{kBox, 1}, {kSmall, 3}, {kGuideScene, 3}});
     r.m.on_parked(kGuideScene, r.now);
     joined();
     r.pass();
     const std::string again = joined();
-    ok("one take-over, of the box", again.find("take over guide 0x1000310") == 0 && again.rfind("take over") == 0);
-    r.rows(kGuideSlot, 2, {{kGuideScene, 1}, {kBelt, 3}, {kBox, 3}});
+    ok("one take-over, of the box and its small layout",
+       again == "take over guide 0x1000310; take over guide 0x1000314");
+    r.rows(kGuideSlot, 2, {{kGuideScene, 1}, {kSmall, 3}, {kBox, 3}});
     r.m.on_shown(kGuideScene, r.now);
     r.pass(10000);
     ok("the map lost too: held again once it is shown, not given up",
@@ -2391,25 +2391,25 @@ static void guide_door_lock()
 static void guide_take_over_settle()
 {
     GuideRig r;
-    r.rows(kGuideSlot, 2, {{kBox, 1}, {kBelt, 3}});
+    r.rows(kGuideSlot, 2, {{kBox, 1}, {kSmall, 3}});
     r.show_map();
     r.pass();
-    r.rows(kGuideSlot, 2, {{kBox, 1}, {kBelt, 3}, {kGuideScene, 3}});
+    r.rows(kGuideSlot, 2, {{kBox, 1}, {kSmall, 3}, {kGuideScene, 3}});
     r.m.on_parked(kGuideScene, r.now);
     r.pass();
-    r.rows(kGuideSlot, 2, {{kGuideScene, 1}, {kBelt, 3}, {kBox, 3}});
+    r.rows(kGuideSlot, 2, {{kGuideScene, 1}, {kSmall, 3}, {kBox, 3}});
     r.m.on_shown(kGuideScene, r.now);
     r.pass(5000);
     logged();
-    r.rows(kGuideSlot, 2, {{kBox, 1}, {kGuideScene, 3}, {kBelt, 3}});   /* the box over ours again */
+    r.rows(kGuideSlot, 2, {{kBox, 1}, {kGuideScene, 3}, {kSmall, 3}});   /* the box over ours again */
     r.m.on_parked(kGuideScene, r.now);
     r.pass();
     ok("parked again 5 s after shown: the count goes on",
        logged().find("take-over 2 (2 since start): unmapping the stock HMI's 0x1000310") != std::string::npos);
-    r.rows(kGuideSlot, 2, {{kGuideScene, 1}, {kBox, 3}, {kBelt, 3}});
+    r.rows(kGuideSlot, 2, {{kGuideScene, 1}, {kBox, 3}, {kSmall, 3}});
     r.m.on_shown(kGuideScene, r.now);
     r.pass(10000);
-    r.rows(kGuideSlot, 2, {{kBox, 1}, {kGuideScene, 3}, {kBelt, 3}});
+    r.rows(kGuideSlot, 2, {{kBox, 1}, {kGuideScene, 3}, {kSmall, 3}});
     r.m.on_parked(kGuideScene, r.now);
     r.pass();
     ok("parked again 10 s after shown: the count started over, the take-over at once",
@@ -2478,46 +2478,23 @@ static void guide_gives_up()
     ok("losses to a lock do not count", asked == 6);
 }
 
-/* The G20 in #281: our scene parks before the table names the warning.
- * On later requests the warning arrives while the hold is still acquiring. */
-static void guide_warning_cycles()
+/* The map shown while a warning is: the small layout in front, the box's
+ * class blocked. */
+static void guide_during_a_warning()
 {
     GuideRig r(true);
     const uint64_t slot = 0x103;
+    r.rows(slot, 2, {{kSmall, 1}, {kBox, 3}});
     r.show_map();
     joined();
-    logged();
-    for (int k = 0; k < 8; k++) {
-        r.rows(slot, 1, {{kBox, 3}, {kBelt, 0}});
-        r.pass();
-        ok("box mapped before the warning: hold requested", joined().find("request guide") != std::string::npos);
-        const bool shown = k == 0 || k >= 5;
-        if (shown) {
-            r.rows(slot, 2, {{kGuideScene, 1}, {kBox, 3}, {kBelt, 3}});
-            r.m.on_shown(kGuideScene, r.now);
-            r.m.on_parked(kGuideScene, r.now);
-            r.pass(60);
-            r.rows(slot, 1, {{kGuideScene, 3}, {kBox, 3}, {kBelt, 3}});
-            r.pass(80);
-            ok("no take-over before the slot shows its next content", joined().find("take over") == std::string::npos);
-        }
-        r.rows(slot, 2, {{kBelt, 1}, {kBox, 3}, {kGuideScene, shown ? 3u : 0u}});
-        r.pass();
-        ok("warning shown: released immediately",
-           calls_are("release guide") && r.state(GuideRig::kGuide) == TargetState::Idle);
-        r.pass(2000);
-        ok("warning still shown: no request or take-over", calls_are(""));
-        r.rows(slot, 1, {{kBox, 0}, {kBelt, 0}});
-        r.pass(3000);
-    }
-    r.rows(slot, 2, {{kBox, 1}, {kBelt, 3}});
     r.pass();
-    ok("centre box back after repeated warnings: requested again", calls_are("request guide"));
-    r.rows(slot, 2, {{kBox, 1}, {kBelt, 3}, {kGuideScene, 3}});
+    ok("the map shown during a warning: the hold asked for", calls_are("publish guide; request guide"));
+    r.rows(slot, 2, {{kSmall, 1}, {kBox, 3}, {kGuideScene, 3}});
     r.m.on_parked(kGuideScene, r.now);
+    joined();
     r.pass();
-    ok("only the centre box taken over",
-       calls_are("slots?; take over guide 0x1000310; slots?") && logged().find("hold given up") == std::string::npos);
+    ok("parked behind the small box: both taken over",
+       calls_are("take over guide 0x1000314; take over guide 0x1000310; slots?"));
 }
 
 static void guide_box_contention()
@@ -2527,22 +2504,14 @@ static void guide_box_contention()
     r.show_map();
     r.pass();
     logged();
-    for (int k = 0; k < 5; k++) {
+    for (int k = 0; k < 4; k++) {
         r.rows(kGuideSlot, 2, {{kGuideScene, 1}, {kBox, 3}});
         r.m.on_shown(kGuideScene, r.now);
         r.m.on_parked(kGuideScene, r.now);
         r.pass(150);
-        if (k == 3) {
-            r.rows(kGuideSlot, 2, {{kBelt, 1}, {kGuideScene, 3}, {kBox, 3}});
-            r.pass(2000);
-            r.rows(kGuideSlot, 2, {{kBox, 1}});
-            r.pass();
-            ok("a warning after three losses: held again", r.m.requested(GuideRig::kGuide));
-        } else {
-            r.rows(kGuideSlot, 2, {{kBox, 1}, {kGuideScene, 3}, {kBelt, 3}});
-            r.pass(2000);
-            ok("box displaces the hold: stop on the fourth loss", r.m.requested(GuideRig::kGuide) == (k < 3));
-        }
+        r.rows(kGuideSlot, 2, {{kBox, 1}, {kGuideScene, 3}, {kSmall, 3}});
+        r.pass(2000);
+        ok("box displaces the hold: stop on the fourth loss", r.m.requested(GuideRig::kGuide) == (k < 3));
     }
     ok("repeated contention with the box still counts", logged().find("hold given up") != std::string::npos);
 }
@@ -2903,7 +2872,7 @@ static void guide_drops()
     s.show_map();
     s.hold();
     s.pass(11000);
-    s.rows(kGuideSlot, 2, {{kBelt, 1}, {kGuideScene, 3}});
+    s.rows(kGuideSlot, 2, {{kSmall, 1}, {kGuideScene, 3}});
     s.m.on_parked(kGuideScene, s.now);
     s.rows(kGuideSlot, 2, {{kGuideScene, 1}});
     s.m.on_shown(kGuideScene, s.now);   /* parked and shown again by the display */
@@ -3017,11 +2986,11 @@ static void map_then_drop(GuideRig &r, uint64_t slot)
 static void guide_auto_slot()
 {
     /* A 2021 X5 G05 (US, 2026-11-04): 0x105 reported disabled and empty,
-     * the box shown in 0x103 with the seat-belt panel parked behind it. */
+     * the box shown in 0x103 with the small box parked behind it. */
     GuideRig r(true);
     logged();
     r.slot(kGuideSlot, 0, 0);
-    r.rows(kOtherGuideSlot, 2, {{kBelt, 3}, {kBox, 1}});
+    r.rows(kOtherGuideSlot, 2, {{kSmall, 3}, {kBox, 1}});
     ok("auto, the box in 0x103 and 0x105 disabled: the hold's slot is 0x103, logged with the rows",
        r.guide_slot() == kOtherGuideSlot &&
            logged().find("target guide: hold moves to slot 0x103, where the slot table reports 0x1000310 (class 0, "
@@ -3034,16 +3003,16 @@ static void guide_auto_slot()
     r.pass();
     ok("the map shown: the hold asked for, in 0x103", calls_are("publish guide; request guide") &&
                                                           r.state(GuideRig::kGuide) == TargetState::Acquiring);
-    r.rows(kOtherGuideSlot, 2, {{kBelt, 3}, {kBox, 1}, {kGuideScene, 3}});
+    r.rows(kOtherGuideSlot, 2, {{kSmall, 3}, {kBox, 1}, {kGuideScene, 3}});
     r.m.on_parked(kGuideScene, r.now);
     joined();
     logged();
     r.pass();
-    ok("parked in 0x103: the box taken over, the seat-belt panel left alone",
-       calls_are("take over guide 0x1000310; slots?") &&
-           logged().find("unmapping the stock HMI's 0x1000310 (class 0, map status 1) in slot 0x103 as the HMI; the "
-                         "next") != std::string::npos);
-    r.rows(kOtherGuideSlot, 2, {{kGuideScene, 1}, {kBelt, 3}, {kBox, 3}});
+    ok("parked in 0x103: both taken over",
+       calls_are("take over guide 0x1000310; take over guide 0x1000314; slots?") &&
+           logged().find("unmapping the stock HMI's 0x1000310 (class 0, map status 1), 0x1000314 (class 0, map status "
+                         "3) in slot 0x103 as the HMI; the next") != std::string::npos);
+    r.rows(kOtherGuideSlot, 2, {{kGuideScene, 1}, {kSmall, 3}, {kBox, 3}});
     r.m.on_shown(kGuideScene, r.now);
     r.slot(kGuideSlot, 0, 0);
     r.pass(60000);
@@ -3052,25 +3021,25 @@ static void guide_auto_slot()
     r.m.want(0, false, false);
     r.pass(30);
     ok("the map hidden: released", calls_are("release guide") && r.state(GuideRig::kGuide) == TargetState::Idle);
-    r.rows(kOtherGuideSlot, 1, {{kBelt, 3}, {kBox, 0}});   /* the route over: the box listed, unmapped */
+    r.rows(kOtherGuideSlot, 1, {{kSmall, 3}, {kBox, 0}});   /* the route over: the box listed, unmapped */
     r.pass(100);
     ok("the box unmapped: the hold keeps 0x103", r.guide_slot() == kOtherGuideSlot);
 
     /* The owner's car (2026-11-03): the box in 0x105, 0x103 disabled. */
     GuideRig f(true);
     f.slot(kOtherGuideSlot, 0, 0);
-    f.rows(kGuideSlot, 2, {{kBox, 1}, {kBelt, 3}});
+    f.rows(kGuideSlot, 2, {{kBox, 1}, {kSmall, 3}});
     f.show_map();
     joined();
     f.pass();
     ok("auto, the box in 0x105 and 0x103 disabled: asked for in 0x105",
        f.guide_slot() == kGuideSlot && calls_are("publish guide; request guide"));
-    f.rows(kGuideSlot, 2, {{kBox, 1}, {kBelt, 3}, {kGuideScene, 3}});
+    f.rows(kGuideSlot, 2, {{kBox, 1}, {kSmall, 3}, {kGuideScene, 3}});
     f.m.on_parked(kGuideScene, f.now);
     joined();
     f.pass();
-    ok("parked: the box taken over, the seat-belt panel left alone, as with guide_slots = 0x105",
-       calls_are("take over guide 0x1000310; slots?"));
+    ok("parked: both taken over, as with guide_slots = 0x105",
+       calls_are("take over guide 0x1000310; take over guide 0x1000314; slots?"));
 
     /* 0x105 and 0x103 disabled, the box nowhere the hold follows it. */
     GuideRig a(true);
@@ -3204,26 +3173,26 @@ static void guide_auto_slot()
         ok("then the box in 0x105 again: the hold asked for", joined().find("request guide") != std::string::npos);
     }
 
-    /* The seat-belt warning in the followed slot. */
+    /* Other content in the followed slot. */
     GuideRig b(true);
-    b.rows(kOtherGuideSlot, 2, {{kBox, 1}, {kBelt, 3}});
+    b.rows(kOtherGuideSlot, 2, {{kBox, 1}, {kOther, 3}});
     b.show_map();
     b.pass();
-    b.rows(kOtherGuideSlot, 2, {{kGuideScene, 1}, {kBelt, 3}, {kBox, 3}});
+    b.rows(kOtherGuideSlot, 2, {{kGuideScene, 1}, {kOther, 3}, {kBox, 3}});
     b.m.on_shown(kGuideScene, b.now);
     joined();
-    b.rows(kOtherGuideSlot, 2, {{kBelt, 1}, {kGuideScene, 3}, {kBox, 3}});
+    b.rows(kOtherGuideSlot, 2, {{kOther, 1}, {kGuideScene, 3}, {kBox, 3}});
     b.m.on_parked(kGuideScene, b.now);
     b.pass();
-    ok("auto, the seat-belt panel shown over the hold in 0x103: released at once, never taken over, not moved",
+    ok("auto, other content shown over the hold in 0x103: released at once, never taken over, not moved",
        calls_are("slots?; release guide") && b.state(GuideRig::kGuide) == TargetState::Idle &&
            b.guide_slot() == kOtherGuideSlot);
-    b.rows(kOtherGuideSlot, 2, {{kBelt, 1}, {kBox, 3}});
+    b.rows(kOtherGuideSlot, 2, {{kOther, 1}, {kBox, 3}});
     b.pass(10000);
     ok("not asked for while it is shown", calls_are(""));
-    b.rows(kOtherGuideSlot, 2, {{kBelt, 0}, {kBox, 1}});
+    b.rows(kOtherGuideSlot, 2, {{kOther, 0}, {kBox, 1}});
     b.pass();
-    ok("the warning over: asked for again in 0x103", calls_are("request guide"));
+    ok("gone: asked for again in 0x103", calls_are("request guide"));
 
     /* No box in either slot: no slot, never asked for, whatever the slots'
      * status; the box mapped in one: that one. */
@@ -3252,7 +3221,7 @@ static void guide_auto_slot()
     o.show_map();
     joined();
     logged();
-    o.rows(kGuideSlot, 2, {{kBox, 1}, {kBelt, 3}});
+    o.rows(kGuideSlot, 2, {{kBox, 1}, {kSmall, 3}});
     o.pass();
     ok("then the box shown in 0x105: the hold's slot, asked for there, not a loss",
        o.guide_slot() == kGuideSlot && calls_are("publish guide; request guide") &&
@@ -3289,7 +3258,7 @@ static void guide_box_comes_and_goes()
             GuideRig r(from_table);
             if (from_table)
                 r.slot(slot == kGuideSlot ? kOtherGuideSlot : kGuideSlot, 0, 0);
-            r.rows(slot, 2, {{kBelt, 3}});   /* the badge: the slot empty but for the parked seat-belt panel */
+            r.slot(slot, 1, 0);   /* the badge: the slot empty */
             r.show_map();
             joined();
             logged();
@@ -3297,27 +3266,27 @@ static void guide_box_comes_and_goes()
             ok((t + "the map shown, no box: never asked for, idle").c_str(),
                requested_none(joined()) && r.state(GuideRig::kGuide) == TargetState::Idle &&
                    r.m.requested(0) && logged().find("target guide") == std::string::npos);
-            r.rows(slot, 2, {{kBox, 1}, {kBelt, 3}});   /* a route */
+            r.rows(slot, 2, {{kBox, 1}, {kSmall, 3}});   /* a route */
             r.pass();
             ok((t + "the box shown: asked for in the same pass").c_str(),
                joined().find("request guide") != std::string::npos && r.guide_slot() == slot &&
                    logged().find("target guide: the box is mapped: held while the map is shown") != std::string::npos);
-            r.rows(slot, 2, {{kBox, 1}, {kBelt, 3}, {kGuideScene, 3}});
+            r.rows(slot, 2, {{kBox, 1}, {kSmall, 3}, {kGuideScene, 3}});
             r.m.on_parked(kGuideScene, r.now);
             joined();
             r.pass();
-            ok((t + "parked behind it: taken over").c_str(), calls_are("take over guide 0x1000310; slots?"));
+            ok((t + "parked behind it: taken over").c_str(), calls_are("take over guide 0x1000310; take over guide 0x1000314; slots?"));
             /* The KOMBI shows ours; the HMI maps the box again behind ours
              * about 100 ms later, in a report of its own. */
-            r.rows(slot, 2, {{kGuideScene, 1}, {kBelt, 3}, {kBox, 0}});
+            r.rows(slot, 2, {{kGuideScene, 1}, {kSmall, 0}, {kBox, 0}});
             r.m.on_shown(kGuideScene, r.now);
             r.pass(100);
-            r.rows(slot, 2, {{kGuideScene, 1}, {kBelt, 3}, {kBox, 3}});
+            r.rows(slot, 2, {{kGuideScene, 1}, {kSmall, 3}, {kBox, 3}});
             r.pass(60000);
             ok((t + "the box unmapped by the take-over, then mapped again behind ours: held a minute, no traffic").c_str(),
                calls_are("") && r.state(GuideRig::kGuide) == TargetState::Shown &&
                    logged().find("no box mapped") == std::string::npos);
-            r.rows(slot, 2, {{kGuideScene, 1}, {kBelt, 3}});   /* the route over: the box unfetched */
+            r.rows(slot, 2, {{kGuideScene, 1}});   /* the route over: the box unfetched */
             r.pass(2900);
             ok((t + "the box gone: held under 3 s").c_str(), calls_are("") &&
                                                                r.state(GuideRig::kGuide) == TargetState::Shown);
@@ -3325,12 +3294,12 @@ static void guide_box_comes_and_goes()
             ok((t + "the box gone 3 s: released, logged").c_str(),
                calls_are("release guide") && r.state(GuideRig::kGuide) == TargetState::Idle &&
                    logged().find("target guide: no box mapped: not held") != std::string::npos);
-            r.rows(slot, 2, {{kBelt, 3}});
+            r.slot(slot, 1, 0);
             r.pass(30000);
             ok((t + "then no box, the map still shown: never asked for again, not given up").c_str(),
                requested_none(joined()) && r.state(GuideRig::kGuide) == TargetState::Idle &&
                    r.guide_slot() == slot && logged().find("given up") == std::string::npos);
-            r.rows(slot, 2, {{kBox, 1}, {kBelt, 3}});
+            r.rows(slot, 2, {{kBox, 1}, {kSmall, 3}});
             r.pass();
             ok((t + "the next route: asked for again").c_str(), joined().find("request guide") != std::string::npos);
         }
@@ -3362,24 +3331,6 @@ static void guide_box_comes_and_goes()
     p.pass(3100);
     ok("parked, the box gone before the take-over: released 3 s later, no take-over",
        calls_are("release guide") && p.state(GuideRig::kGuide) == TargetState::Idle);
-
-    /* The seat-belt warning while held, the route over during it: not asked
-     * for again when the warning goes. */
-    GuideRig b;
-    b.rows(kGuideSlot, 2, {{kBox, 1}, {kBelt, 3}});
-    b.show_map();
-    b.hold();
-    joined();
-    b.rows(kGuideSlot, 2, {{kBelt, 1}, {kGuideScene, 3}, {kBox, 3}});
-    b.m.on_parked(kGuideScene, b.now);
-    b.pass();
-    ok("the seat-belt panel shown over the hold: released at once", calls_are("slots?; release guide") &&
-                                                                       b.state(GuideRig::kGuide) == TargetState::Idle);
-    b.rows(kGuideSlot, 2, {{kBelt, 1}});
-    b.pass(5000);
-    b.rows(kGuideSlot, 2, {{kBelt, 3}});
-    b.pass(10000);
-    ok("the route over during the warning, the warning gone: not asked for again", requested_none(joined()));
 
     /* The box shown on_ms and gone off_ms, over and over for 60 s, the map
      * shown; the KOMBI parks the hold behind the box, a take-over shows it
@@ -3991,15 +3942,15 @@ static void keep_guide()
 {
     GuideRig r;
     r.port.keeps = true;
-    r.rows(kGuideSlot, 2, {{kBox, 1}, {kBelt, 3}});
+    r.rows(kGuideSlot, 2, {{kBox, 1}, {kSmall, 3}});
     r.show_map();
     r.pass();
-    r.rows(kGuideSlot, 2, {{kGuideScene, 1}, {kBelt, 3}, {kBox, 3}});
+    r.rows(kGuideSlot, 2, {{kGuideScene, 1}, {kSmall, 3}, {kBox, 3}});
     r.m.on_shown(kGuideScene, r.now);
     r.pass(1000);
     joined();
     r.rows(kMapSlot, 0, {{kMapScene, 1}});
-    r.rows(kGuideSlot, 0, {{kGuideScene, 1}, {kBelt, 0}, {kBox, 0}});
+    r.rows(kGuideSlot, 0, {{kGuideScene, 1}, {kSmall, 0}, {kBox, 0}});
     r.pass();
     r.m.on_lost(kMapScene, "unmapped", r.now);
     r.pass();
@@ -4009,13 +3960,13 @@ static void keep_guide()
     ok("guide: the map and the hold kept through an 8.2 s lock, nothing else",
        has(during, "keep map") && has(during, "keep guide") && !has(during, "release") && !has(during, "request") &&
            !has(during, "remap") && r.m.kept(GuideRig::kGuide));
-    r.rows(kGuideSlot, 1, {{kGuideScene, 0}, {kBelt, 0}, {kBox, 0}});
+    r.rows(kGuideSlot, 1, {{kGuideScene, 0}, {kSmall, 0}, {kBox, 0}});
     ok("guide: its slot back: re-mapped", calls_are("remap guide"));
     r.rows(kMapSlot, 1, {{kMapScene, 0}});
     ok("guide: and the map", calls_are("remap map"));
     r.m.on_shown(kGuideScene, r.now);
     r.m.on_shown(kMapScene, r.now);
-    r.rows(kGuideSlot, 2, {{kGuideScene, 1}, {kBox, 3}, {kBelt, 3}});   /* the HMI maps the box again behind ours */
+    r.rows(kGuideSlot, 2, {{kGuideScene, 1}, {kBox, 3}, {kSmall, 3}});   /* the HMI maps the box again behind ours */
     r.pass(10000);
     ok("guide: held again, not given up, no take-over needed",
        calls_are("") && r.state(GuideRig::kGuide) == TargetState::Shown &&
@@ -4102,21 +4053,21 @@ static void keep_guide()
        has(joined(), "release guide") && o.m.kept(0) && !o.m.kept(GuideRig::kGuide) &&
            !o.m.requested(GuideRig::kGuide));
 
-    GuideRig s;   /* the hold yields to the seat-belt panel shown after the unlock */
+    GuideRig s;   /* the hold yields to other content shown after the unlock */
     s.port.keeps = true;
-    s.rows(kGuideSlot, 2, {{kBox, 1}, {kBelt, 3}});
+    s.rows(kGuideSlot, 2, {{kBox, 1}, {kSmall, 3}});
     s.show_map();
     s.pass();
-    s.rows(kGuideSlot, 2, {{kGuideScene, 1}, {kBelt, 3}, {kBox, 3}});
+    s.rows(kGuideSlot, 2, {{kGuideScene, 1}, {kSmall, 3}, {kBox, 3}});
     s.m.on_shown(kGuideScene, s.now);
     s.pass(1000);
     s.rows(kMapSlot, 0, {{kMapScene, 1}});
-    s.rows(kGuideSlot, 0, {{kGuideScene, 1}, {kBelt, 0}, {kBox, 0}});
+    s.rows(kGuideSlot, 0, {{kGuideScene, 1}, {kSmall, 0}, {kBox, 0}});
     s.m.on_lost(kMapScene, "unmapped", s.now);
     s.m.on_lost(kGuideScene, "unmapped", s.now);
     s.pass(500);
     joined();
-    s.rows(kGuideSlot, 2, {{kBelt, 1}, {kBox, 3}});   /* the belt panel back first, before our report is handled */
+    s.rows(kGuideSlot, 2, {{kOther, 1}, {kBox, 3}});   /* first, before our report is handled */
     s.pass();
     ok("guide: other content shown in its slot: the kept hold released, not re-mapped",
        has(joined(), "release guide") && !s.m.kept(GuideRig::kGuide));
@@ -5234,7 +5185,7 @@ int main()
     guide_door_lock();
     guide_take_over_settle();
     guide_gives_up();
-    guide_warning_cycles();
+    guide_during_a_warning();
     guide_box_contention();
     guide_slot_disabled();
     guide_drops();

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+With the Cluster renderer update, Hide BMW's turn box also hides BMW's small turn
+card during a seat-belt warning on iDrive 7.
+
 ## 0.21.8
 
 On iDrive 8, install the Cluster renderer update too: the map returns to the

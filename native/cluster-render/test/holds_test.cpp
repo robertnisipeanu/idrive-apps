@@ -183,8 +183,10 @@ int main()
                                        shipped("guide_content_class"), shipped("guide_take_over")},
                           allowed, &s, &err) &&
                s.size() == 2 && s[1].table_slots == std::vector<uint64_t>{0x105, 0x103} && s[1].slot == 0 &&
-               s[1].scene_id == 0x010004f1 &&
-               err.empty());
+               s[1].scene_id == 0x010004f1 && err.empty());
+        ok("shipped: a class the KOMBI blocks in neither layout, and both of the HMI's panels taken over",
+           s.size() == 2 && s[1].content_class == 256 &&
+               s[1].take_over_contents == std::vector<uint64_t>{0x01000310, 0x01000314});
     }
     ok("off with 0: no hold", load({"guide_hold=0"}, &t, &err) && t.size() == 1 && err.empty());
 
@@ -226,8 +228,6 @@ int main()
        refused({"guide_hold=1", "guide_take_over=0x1000310x"}, "\"0x1000310x\" is not a hex content id") &&
            refused({"guide_hold=1", "guide_take_over=16777744"}, "is not a hex content id") &&
            refused({"guide_hold=1", "guide_take_over= "}, "guide_take_over names no content"));
-    ok("the seat-belt-warning panel in guide_take_over: refused",
-       refused({"guide_hold=1", "guide_take_over=0x01000310,0x01000314"}, "0x1000314 is the seat-belt-warning panel"));
     ok("two slots, by comma or space: the next scene id each",
        load({"guide_hold=1", "guide_slots=0x105, 0x103"}, &t, &err) && t.size() == 3 && t[2].slot == 0x103 &&
            t[2].scene_id == 0x010004f2 && load({"guide_hold=1", "guide_slots=0x105 0x103"}, &t, &err) &&

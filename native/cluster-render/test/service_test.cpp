@@ -349,7 +349,7 @@ static void hold_rig(Rig &r)
     r.sc.targets[0].linger_ms = 0;
     TargetSpec g;
     g.name = "guide_0x105"; g.slot = 0x105; g.scene_id = kGuide; g.width = g.height = 16; g.linger_ms = 0;
-    g.take_over_stock = true; g.follows = "map"; g.take_over_contents = {kBox};
+    g.take_over_stock = true; g.follows = "map"; g.take_over_contents = {kBox, 0x01000314};
     r.sc.targets.push_back(g);
     r.start();
     r.port.stock_map(0x100, kHmiMap);
@@ -433,7 +433,7 @@ static void layer_remember()
 /* A hold of the guidance slot following the map. */
 static void guide_hold()
 {
-    const uint64_t kBelt = 0x01000314;
+    const uint64_t kSmall = 0x01000314;
     Rig r;
     hold_rig(r);
     cr::Client a("waze", r.path);
@@ -478,10 +478,10 @@ static void guide_hold()
     r.pump(4000);
     ours = r.port.row(0x105, kGuide);
     ok("the map back: held again", ea.target["map"] == "shown" && ours && ours->map_status == 1);
-    r.port.stock_map(0x105, kBelt);   /* the seat-belt panel parked behind ours, as the HMI keeps it */
+    r.port.stock_map(0x105, kSmall);   /* the small box parked behind ours, as the HMI keeps it */
     r.pump(20);
     ours = r.port.row(0x105, kGuide);
-    ok("the seat-belt panel parked there: still held, the panel never taken over",
+    ok("the small box parked behind ours: still held, no take-over",
        ea.target["map"] == "shown" && ours && ours->map_status == 1 &&
            r.port.taken_over == std::vector<uint64_t>{kHmiMap, kBox, kHmiMap, kBox});
     r.svc->shutdown(r.now);
