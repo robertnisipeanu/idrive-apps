@@ -13,13 +13,15 @@
  *   Render control socket (RENDER_PATH)
  *     app  -> tool  {"cmd":"guide","hide":0|1}  BMW's turn box hidden while the map shows, or not
  *                   {"cmd":"turn_card","mode":"off"|"bottom"|"top"|"phone"}
- *                   {"cmd":"cluster"|"hud","on":"0"|"1"}, {"cmd":"hud","hud_width_pct"|"hud_x","hud_y"|"hud_keep_shown"}
+ *                   {"cmd":"cluster"|"hud","on":"0"|"1"}, {"cmd":"hud","hud_width_pct"|"hud_x","hud_y"|"hud_keep_shown"|"hud_hide_sport"}
  *                    the map's settings (patchd saves them)
+ *                   {"cmd":"drive","sport":"0"|"1"}  the car in a Sport mode or not (drive_mode.js)
  *     tool -> app   {"ev":"status","state":"idle"|"starting"|"showing"|"frozen"|"error"|"unsupported"|"native",
  *                    "target","page","reason","hide_bmw_guidance","guide_disabled","cluster","hud",
  *                    "hud_state","hud_width_pct","hud_standard_pct","hud_max_pct","hud_x","hud_y","hud_room_x","hud_room_y",
- *                    "hud_keep_shown"}
- *                   (hud_keep_shown 0|1, absent from a tool before it; hud_standard_pct:
+ *                    "hud_keep_shown","hud_hide_sport"}
+ *                   (hud_keep_shown and hud_hide_sport 0|1, each absent from a tool before it;
+ *                    hud_state "sport": the HUD map hidden while the car is in a Sport mode; hud_standard_pct:
  *                    the default size's width where it is not iDrive 7's, as on iDrive 8)
  *                   (unsupported: the head unit refuses the tool, which stays idle;
  *                    native: iDrive 8, whose cluster draws the map itself; cluster is
@@ -386,14 +388,18 @@ function shownOnOf(rs) {
 
 /* The render's commands for map settings as patchd keeps them: a display
  * turned on first, so a switch from one display to the other never passes
- * through neither, then the HUD's size, place and whether it stays shown
- * over BMW's pop-ups (from a patchd that has it). */
+ * through neither, then the HUD's size, place, whether it stays shown
+ * over BMW's pop-ups and whether it is hidden in a Sport mode (each from a
+ * patchd that has it). */
 function renderCommands(s) {
     const on = (v) => (v ? '1' : '0');
     const shows = ['cluster', 'hud'].sort((a, b) => s[b] - s[a]);
     const hud = { cmd: 'hud', hud_width_pct: String(s.hud_width_pct), hud_x: String(s.hud_offset_x), hud_y: String(s.hud_offset_y) };
     if (s.hud_keep_shown === 0 || s.hud_keep_shown === 1) {
         hud.hud_keep_shown = on(s.hud_keep_shown);
+    }
+    if (s.hud_hide_sport === 0 || s.hud_hide_sport === 1) {
+        hud.hud_hide_sport = on(s.hud_hide_sport);
     }
     return shows.map((d) => ({ cmd: d, on: on(s[d]) })).concat([hud]);
 }
@@ -402,7 +408,8 @@ function renderCommands(s) {
 function renderShows(rs, s) {
     return rs.cluster === s.cluster && rs.hud === s.hud && rs.hud_width_pct === s.hud_width_pct &&
         rs.hud_x === s.hud_offset_x && rs.hud_y === s.hud_offset_y &&
-        (!(s.hud_keep_shown === 0 || s.hud_keep_shown === 1) || rs.hud_keep_shown === undefined || rs.hud_keep_shown === s.hud_keep_shown);
+        (!(s.hud_keep_shown === 0 || s.hud_keep_shown === 1) || rs.hud_keep_shown === undefined || rs.hud_keep_shown === s.hud_keep_shown) &&
+        (!(s.hud_hide_sport === 0 || s.hud_hide_sport === 1) || rs.hud_hide_sport === undefined || rs.hud_hide_sport === s.hud_hide_sport);
 }
 
 /* After a zoom or turn-card value that waits for the next head-unit start. */
@@ -704,6 +711,8 @@ class WazeClusterControl extends EventEmitter {
             return t('Frozen');
         case 'off':
             return t('Off');
+        case 'sport':
+            return t('Hidden in Sport mode');
         default:
             return t('Waiting for the phone');
         }
@@ -842,6 +851,27 @@ class WazeClusterControl extends EventEmitter {
         if (this.canKeepHud()) {
             const keep = !this.hudKeepShown();
             this._write([[{ cmd: 'hud', hud_keep_shown: keep ? '1' : '0' }, { cmd: 'hud-keep-shown', on: keep ? 1 : 0 }]]);
+        }
+    }
+    /* ---- the HUD map in a Sport mode ---- */
+    /* True while the HUD map is hidden in a Sport mode, false while the
+     * mode changes nothing; null while the render has not said. */
+    hudHideSport() {
+        if (this._loading()) {
+            return null;
+        }
+        const v = this.renderStatus && this.renderStatus.hud_hide_sport;
+        return v === 0 || v === 1 ? v === 1 : null;
+    }
+    /* Changes as the size and place do: only with the map on the HUD. */
+    canHideHudInSport() {
+        return this.canChangeHudSize() && this.hudHideSport() !== null && !this.native();
+    }
+    /* Flips it: the render at once, patchd saves it; the render's next status shows it. */
+    toggleHudHideSport() {
+        if (this.canHideHudInSport()) {
+            const hide = !this.hudHideSport();
+            this._write([[{ cmd: 'hud', hud_hide_sport: hide ? '1' : '0' }, { cmd: 'hud-hide-sport', on: hide ? 1 : 0 }]]);
         }
     }
 
@@ -1613,7 +1643,7 @@ class WazeClusterControl extends EventEmitter {
             this._noteAaAsked(msg);
             this._wake();
             this.emit('change');
-        } else if (/^(cluster|hud|hud-size|hud-pos|hud-keep-shown)-reply$/.test(msg.ev)) {
+        } else if (/^(cluster|hud|hud-size|hud-pos|hud-keep-shown|hud-hide-sport)-reply$/.test(msg.ev)) {
             if (!msg.ok) {
                 this._log.info(`patchd did not save the setting: ${msg.reason || 'refused'}`);
             }

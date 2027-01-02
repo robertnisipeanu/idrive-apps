@@ -162,6 +162,8 @@
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "Perbarui Perender panel instrumen di Store. Peta di panel instrumen tetap dapat digunakan.",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "Pilih Terapkan patch di bagian Android Auto untuk mengatur zoom dan kartu belokan.",
     "These settings need a compatible Android Auto patch. Check the status above.": "Pengaturan ini memerlukan patch Android Auto yang sesuai. Periksa status di atas.",
-    "Shown by the cluster": "Ditampilkan oleh panel instrumen"
+    "Shown by the cluster": "Ditampilkan oleh panel instrumen",
+    "Hide HUD map in Sport mode": "Sembunyikan peta di HUD dalam mode Sport",
+    "Hidden in Sport mode": "Disembunyikan dalam mode Sport"
   }
 }

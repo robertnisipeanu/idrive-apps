@@ -79,6 +79,14 @@
         "currentUserOnChange"
       ]
     },
+    "de.bmw.infotainment.drivingexcitement.FES": {
+      "instances": [
+        "1"
+      ],
+      "attributes": {
+        "statusFESVehicleDynamicSwitchHMI": "rs"
+      }
+    },
     "de.bmw.infotainment.hmi.entrypoint2.EntryPoint2": "*",
     "de.bmw.infotainment.hmi.entrypoint2.EntryPointManager2": "*",
     "de.bmw.infotainment.hmi.remote2.RemoteHmi2": "*",

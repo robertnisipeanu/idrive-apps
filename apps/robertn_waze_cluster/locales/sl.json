@@ -162,6 +162,8 @@
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "V aplikaciji Store posodobite Izris na armaturi. Zemljevid na armaturi je še vedno na voljo.",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "V razdelku Android Auto izberite Uveljavi popravek, da nastavite povečavo in kartico zavoja.",
     "These settings need a compatible Android Auto patch. Check the status above.": "Te nastavitve zahtevajo združljiv popravek Android Auto. Zgoraj preverite stanje.",
-    "Shown by the cluster": "Prikazuje armaturna plošča"
+    "Shown by the cluster": "Prikazuje armaturna plošča",
+    "Hide HUD map in Sport mode": "Skrij zemljevid na HUD v načinu Sport",
+    "Hidden in Sport mode": "Skrito v načinu Sport"
   }
 }

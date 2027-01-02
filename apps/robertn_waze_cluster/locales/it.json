@@ -162,6 +162,8 @@
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "Aggiorna Renderer del quadro nello Store. La mappa nel quadro resta disponibile.",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "Seleziona Applica patch in Android Auto per regolare lo zoom e la scheda di svolta.",
     "These settings need a compatible Android Auto patch. Check the status above.": "Queste impostazioni richiedono una patch Android Auto compatibile. Controlla lo stato sopra.",
-    "Shown by the cluster": "Mostrata dal quadro strumenti"
+    "Shown by the cluster": "Mostrata dal quadro strumenti",
+    "Hide HUD map in Sport mode": "Nascondi la mappa sull'HUD in modalità Sport",
+    "Hidden in Sport mode": "Nascosta in modalità Sport"
   }
 }

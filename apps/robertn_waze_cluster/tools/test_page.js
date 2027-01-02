@@ -189,11 +189,26 @@ const hmiContexts = [];
 let displayLanguage = null;
 let sessionUser = '';
 const GUEST = 'de.bmw.infotainment.personalization.UserAccountManager.guest';
+/* the car's driving mode, as the head unit's FES gives and notifies it */
+let driveModeNow = 'COMFORT';
+let driveModeChanged = null;
+const driveModeField = () => ({ actualValueModeDrivingExperience: driveModeNow });
+function driveMode(mode) {
+    driveModeNow = mode;
+    if (driveModeChanged) driveModeChanged(driveModeField());
+}
 const someipBuilders = {
     buildTypedProxy: (iface, instance) => Promise.resolve(iface === 'de.bmw.infotainment.personalization.SessionManager' ? {
         init: () => Promise.resolve(),
         waitUntilAvailable: () => Promise.resolve(),
         currentUserAccountReference: { getValue: () => Promise.resolve(sessionUser) }
+    } : iface === 'de.bmw.infotainment.drivingexcitement.FES' ? {
+        init: () => Promise.resolve(),
+        waitUntilAvailable: () => Promise.resolve(),
+        statusFESVehicleDynamicSwitchHMI: {
+            subscribe: (cb) => { driveModeChanged = cb; return Promise.resolve(); },
+            getValue: () => Promise.resolve(driveModeField())
+        }
     } : {
         init: () => Promise.resolve(),
         waitUntilAvailable: () => Promise.resolve(),
@@ -233,8 +248,8 @@ function checkBindings() {
     const bound = Object.values(byName).filter((c) => ['button', 'checkBox'].includes(c.desc.type) && c.listenerCount('action') > 0)
         .map((c) => c.desc.name).sort();
     assert.deepStrictEqual(bound, ['wocAaCard', 'wocAaDisable', 'wocAaEnable', 'wocCapture', 'wocCpSameView', 'wocDisable', 'wocEnable',
-        'wocGuide', 'wocHudCentre', 'wocHudDown', 'wocHudKeep', 'wocHudLeft', 'wocHudRight', 'wocHudUp', 'wocLogs', 'wocLogsSave', 'wocProfile',
-        'wocRestart', 'wocTurnCardShow'],
+        'wocGuide', 'wocHudCentre', 'wocHudDown', 'wocHudKeep', 'wocHudLeft', 'wocHudRight'].concat(HMI === 'ID8' ? [] : ['wocHudSport'], ['wocHudUp', 'wocLogs', 'wocLogsSave', 'wocProfile',
+        'wocRestart', 'wocTurnCardShow']),
         'bound buttons and checkboxes');
 }
 
@@ -249,7 +264,7 @@ async function main() {
     assert.deepStrictEqual(main.map(([id, type, name, text]) => (type === 'title' ? name : `${name} ${text}`)), [
         'wocTitle',
         'wocHeadGeneral General', 'wocShowOn Show on: Cluster', 'wocProfile Own settings for this driver', 'wocProfileStatus ', 'wocMap Cluster map: Off', 'wocLayoutsPending ', "wocGuide Hide BMW's turn box", 'wocTurnCard Turn card: Off', 'wocTurnCardCp Turn card: Off', 'wocTurnCardSize Size: —', 'wocTurnCardShow Show an example', 'wocTurnCardHint ', 'wocLogs Logs',
-        'wocHeadHud Head-up display', 'wocHud HUD map: \u2014', "wocHudKeep Keep HUD map over BMW's pop-ups", 'wocHudSize Size: \u2014', 'wocHudPos Position: \u2014', 'wocHudLeft Move left',
+        'wocHeadHud Head-up display', 'wocHud HUD map: \u2014', "wocHudKeep Keep HUD map over BMW's pop-ups", 'wocHudSport Hide HUD map in Sport mode', 'wocHudSize Size: \u2014', 'wocHudPos Position: \u2014', 'wocHudLeft Move left',
         'wocHudRight Move right', 'wocHudUp Move up', 'wocHudDown Move down', 'wocHudCentre Centre',
         'wocHeadCarPlay CarPlay', 'wocStatus Status: Connecting…', 'wocEnable Patch', 'wocDisable Remove patch', 'wocCpColours Cluster map colours: Auto',
         'wocCpSameView Same Apple Maps view on both screens', 'wocCpSameViewOff ', 'wocWifi ', 'wocWifiHint ',
@@ -271,7 +286,7 @@ async function main() {
         .find((id) => components[id].name === n)].properties.Focusable.value]), Array(4).fill(['0', 0]), 'the section headers take no focus');
     assert.strictEqual(main.find(([, , name]) => focus[name] === '3')[2], 'wocShowOn', 'the first row the controller stops on: Show on');
     assert.deepStrictEqual([widgets.wocGuide, widgets.wocProfile], Array(2).fill('LT_CheckBox_2Row_1TextDyn'));
-    assert.deepStrictEqual([widgets.wocAaCard, widgets.wocHudKeep, widgets.wocCpSameView], Array(3).fill('LT_CheckBox_3Row_1TextDyn'),
+    assert.deepStrictEqual([widgets.wocAaCard, widgets.wocHudKeep, widgets.wocHudSport, widgets.wocCpSameView], Array(4).fill('LT_CheckBox_3Row_1TextDyn'),
         'room for long translations and pending changes');
     // A native value list can hide the state's preview unless it names the pane itself.
     for (const id of ['62', '40', '74', '95']) {
@@ -671,10 +686,10 @@ async function main() {
         /* ---- where the map shows, and the HUD ---- */
         const showOn = byName.wocShowOn;
         const size = byName.wocHudSize;
-        const hudRows = () => ['wocHudKeep', 'wocHudSize', 'wocHudLeft', 'wocHudRight', 'wocHudUp', 'wocHudDown'].map((n) => byName[n].enabled);
+        const hudRows = () => ['wocHudKeep', 'wocHudSport', 'wocHudSize', 'wocHudLeft', 'wocHudRight', 'wocHudUp', 'wocHudDown'].map((n) => byName[n].enabled);
         const own = byName.wocProfile;
         const sync = OnlineApp.instance._profiles;
-        const mapWrites = () => patch.received.filter((m) => ['cluster', 'hud', 'hud-size', 'hud-pos', 'hud-keep-shown'].includes(m.cmd));
+        const mapWrites = () => patch.received.filter((m) => ['cluster', 'hud', 'hud-size', 'hud-pos', 'hud-keep-shown', 'hud-hide-sport'].includes(m.cmd));
 
         const profileLine = byName.wocProfileStatus;
         /* no driver with own settings: the shared settings are the only
@@ -774,6 +789,42 @@ async function main() {
         render.hudKeep = 0;
         render.announce(render.state, render.reason);
         await until('enabled again', () => keep.enabled === true);
+        /* Hide HUD map in Sport mode: unticked by default; a press ticks it at the render, patchd saves it; in a Sport mode the
+         * HUD map goes and its row says so, back with the mode gone; greyed for a render without the setting */
+        const sport = byName.wocHudSport;
+        assert(sport.enabled === true && sport.selected === false && sport.text === 'Hide HUD map in Sport mode', 'shown in Sport by default');
+        driveMode('SPORT');
+        await sleep(100);
+        assert.strictEqual(byName.wocHud.text, 'HUD map: Showing', 'unticked: a Sport mode changes nothing');
+        render.received.length = 0;
+        await sleep(450);
+        sport.press();
+        await until('ticked in a Sport mode: the HUD map hidden, its row says so', () => render.hudHideSport === 1 && sport.selected === true &&
+            render.sport === 1 && byName.wocHud.text === 'HUD map: Hidden in Sport mode');
+        assert.deepStrictEqual(render.received, [{ cmd: 'hud', hud_hide_sport: '1' }, { cmd: 'drive', sport: '1' }], 'the setting, then the mode, to the render');
+        await until('saved', () => patch.received.some((m) => m.cmd === 'hud-hide-sport' && m.on === 1) && patch.map.hud_hide_sport === 1);
+        assert(sport.enabled === true && hudRows().every((e) => e === true), 'the HUD\'s rows act while the map is hidden for Sport');
+        driveMode('COMFORT');
+        await until('Comfort: the HUD map back', () => render.sport === 0 && byName.wocHud.text === 'HUD map: Showing');
+        driveMode('SPORT_PLUS');
+        await until('Sport+: hidden again', () => byName.wocHud.text === 'HUD map: Hidden in Sport mode');
+        await sleep(450);
+        sport.press();
+        await until('unticked in a Sport mode: the HUD map back', () => render.hudHideSport === 0 && sport.selected === false &&
+            patch.map.hud_hide_sport === 0 && byName.wocHud.text === 'HUD map: Showing');
+        driveMode('COMFORT');
+        render.hudHideSport = null;   /* a render without the setting */
+        render.announce(render.state, render.reason);
+        await until('a render without it: greyed, unticked', () => sport.enabled === false && sport.selected === false);
+        render.received.length = 0;
+        await sleep(450);
+        sport.press();
+        await until('a greyed checkbox pressed: unticked again', () => sport.selected === false);
+        await sleep(100);
+        assert.deepStrictEqual(render.received, [], 'nothing sent');
+        render.hudHideSport = 0;
+        render.announce(render.state, render.reason);
+        await until('enabled again', () => sport.enabled === true);
         await sleep(450);
         showOn.pick(2);
         await until('both', () => render.cluster === 1 && showOn.shown() === 'Show on: Cluster and HUD (experimental)' &&
@@ -841,6 +892,7 @@ async function main() {
         console.log('ok   where the map shows: a value list, Cluster by default, each choice through the render and patchd, the HUD on first, ' +
             'Off for neither, the HUD\'s rows and the turn box greyed then; the HUD: off by default with its size and position greyed; ' +
             'the size slider, Position and Keep HUD map over BMW\'s pop-ups change it, the checkbox greyed for a render without it; ' +
+            'Hide HUD map in Sport mode hides it in a Sport mode and says so, greyed with the HUD off and for a render without it; ' +
             'Disabled after errors greys them');
 
         /* ---- own settings per driver profile ---- */
@@ -1104,7 +1156,7 @@ async function main() {
         Object.values(components).filter((d) => !/^(wocRestart|wocWifi|wocProfileStatus|wocTurnCard|wocCpSameViewOff|wocLayoutsPending)/.test(d.name) && d.type !== 'title' && d.type !== 'preview')
             .forEach((d) => assert.strictEqual(byName[d.name].visible, true, `${d.name} stays on the page`));
         ['wocEnable', 'wocDisable', 'wocAaEnable', 'wocAaDisable', 'wocAaZoom', 'wocAaCard', 'wocGuide', 'wocTurnCard', 'wocShowOn', 'wocProfile', 'wocHudSize',
-            'wocHudLeft', 'wocHudCentre', 'wocHudKeep', 'wocCpColours', 'wocCpSameView']
+            'wocHudLeft', 'wocHudCentre', 'wocHudKeep', 'wocHudSport', 'wocCpColours', 'wocCpSameView']
             .forEach((n) => assert.deepStrictEqual([...byName[n].enabledSeen].sort(), [false, true], `${n} greyed and enabled in place`));
         const valueRow = /^[A-Z][A-Za-z ]+: [A-Z0-9\u2014]/;
         ['wocStatus', 'wocAaStatus', 'wocAaZoom', 'wocMap', 'wocHud', 'wocHudSize', 'wocHudPos', 'wocRestartStatus']

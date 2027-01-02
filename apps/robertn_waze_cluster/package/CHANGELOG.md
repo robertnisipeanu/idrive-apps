@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+Hide HUD map in Sport mode, a checkbox in HUD. Ticked, the HUD map is
+hidden while the car is in a Sport driving mode (Sport, Sport+, Sport
+Individual or XtraBoost) and comes back in any other mode; the cluster's
+map stays. Unticked, the default, the driving mode changes nothing. It can
+be changed only while the map shows on the HUD. Kept for the next start,
+and per driver profile with Own settings for this driver.
+
 ## 0.11.7
 
 - Keep the turn box, head-up display settings and log capture controls in sync across reconnections and driver changes.

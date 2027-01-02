@@ -128,6 +128,12 @@ See the [iDrive 7 screenshots and controller recording](https://github.com/rober
   aside while BMW's pop-ups and lists show on the HUD (calls, Traffic
   Camera Information, the media source list). Ticked, it
   stays. Not on iDrive 8.
+- **Hide HUD map in Sport mode:** ticked, the HUD map is hidden while the
+  car is in a Sport driving mode (Sport, Sport+, Sport Individual or
+  XtraBoost) and comes back in any other mode. The cluster's map stays.
+  Unticked (the default), the driving mode changes nothing. You can change
+  it only while **Show on** has the HUD, and not on a head unit where the
+  app finds no driving mode to read. Not on iDrive 8.
 - **Size** adjusts the map width in steps of 5%: from 30% to 85% of the HUD on
   iDrive 7, from 45% to 100% on iDrive 8.
 - **Move left**, **Move right**, **Move up** and **Move down** shift the
@@ -181,6 +187,7 @@ want first, then restart once.
 | `Cluster map: Frozen` or `Stream lost` | Reconnect your phone: unplug it, or turn its Wi-Fi off and on. This can happen after you change the cluster's Central display area. |
 | The map never shows on the cluster | Set **Instrument cluster > Central display area** to **Map view**. With Route preview or Assisted Driving View the cluster's own content takes the centre. |
 | `Cluster map: Error` or `Unavailable` | [Report it](#logs-and-reporting-a-problem). |
+| `HUD map: Hidden in Sport mode` | **Hide HUD map in Sport mode** is ticked and the car is in a Sport driving mode. Leave the Sport mode, or untick it. |
 | `HUD map: Disabled after errors` | Update **Cluster renderer** in the Store. The cluster map keeps working. |
 | CarPlay audio cuts out and `CarPlay Wi-Fi: 2.4 GHz` | On your iPhone, turn Wi-Fi off and on. |
 
@@ -285,6 +292,7 @@ node tools/test_control.js           # the socket client against fake sockets
 node tools/test_page.js              # the page against a fake SDK and HMI
 WOC_PAGE_HMI=ID8 node tools/test_page.js   # the same with iDrive 8's page
 node tools/test_profiles.js          # the driver profiles against fake sockets and SessionManager
+node tools/test_drive_mode.js        # the driving mode against a fake FES and the fake render
 node tools/test_i18n.js              # every language: its words, placeholders, RHMI text files
 node tools/build.js                  # robertn_waze_cluster@<version>.src.tgz
 node tools/build.js --sdk <donor>    # also robertn_waze_cluster@<version>.tgz
@@ -308,6 +316,7 @@ Enter starts or stops a fake CarPlay stream.
 | `src/waze_cluster_control.js` | the render and patch socket clients and the status logic |
 | `src/logs_control.js` | the logs socket client |
 | `src/profile_sync.js` | the driver profile in use and its own map settings |
+| `src/drive_mode.js` | the car's driving mode, for Hide HUD map in Sport mode |
 | `src/qr.js`, `src/qrcodegen.js` | the QR code PNG; Project Nayuki's generator (MIT, `LICENSE-qrcodegen.txt`) |
 | `src/previews.js` | illustrations and captions for settings, choices and Logs |
 | `tools/` | build, fakes, tests, artwork and text measurement |

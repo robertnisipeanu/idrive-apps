@@ -76,6 +76,7 @@ make -C native/cluster-render test test-x86 target    # host tests; the unit's t
 make -C native/waze-on-cluster test test-x86 target
 node apps/robertn_waze_cluster/tools/test_control.js
 node apps/robertn_waze_cluster/tools/test_page.js
+node apps/robertn_waze_cluster/tools/test_drive_mode.js
 node apps/robertn_waze_cluster/tools/test_i18n.js
 make -C native/video-in-motion test target
 node apps/robertn_video_in_motion/tools/test_page.js

@@ -13,6 +13,7 @@ const { WazeClusterControl, SHOWN_ON, SHOWN_ON_ID8, MAP_COLOURS, TURN_CARD_MODES
 const { LogsControl, ROWS: LOGS_ROWS } = require('./logs_control.js');
 const { MAIN, LOGS, HINTS } = require('./previews.js');
 const { ProfileSync, sessionReader } = require('./profile_sync.js');
+const { DriveModeSync, driveModeReader } = require('./drive_mode.js');
 
 const logger = logging.getSDKLogger();
 
@@ -44,6 +45,7 @@ const HEAD_GENERAL_NAME = 'wocHeadGeneral';
 const HEAD_HUD_NAME = 'wocHeadHud';
 const HUD_NAME = 'wocHud';
 const HUD_KEEP_NAME = 'wocHudKeep';
+const HUD_SPORT_NAME = 'wocHudSport';
 const SHOW_ON_NAME = 'wocShowOn';
 const PROFILE_NAME = 'wocProfile';
 const PROFILE_STATUS_NAME = 'wocProfileStatus';
@@ -107,7 +109,15 @@ class WazeClusterApp extends OnlineApp {
         this._logs.on('change', () => this._renderLogs());
         /* the map settings per driver profile, page shown or not */
         this._profiles = new ProfileSync({ control: this._control, log: logger, readProfile: sessionReader(someipBuilders, logger) });
-        this._profiles.on('change', () => this._render());
+        /* the car's driving mode, for Hide HUD map in Sport mode, page shown or not */
+        this._drive = new DriveModeSync({ control: this._control, log: logger, reader: driveModeReader(someipBuilders, logger),
+            changed: () => this._render() });
+        this._control.on('change', () => this._drive.follow());
+        this._profiles.on('change', () => {
+            this._render();
+            /* another profile's settings may be in effect */
+            this._drive.recheck();
+        });
         this._control.setWriteTarget(() => this._profiles.writeTarget(), (w) => this._profiles.confirmWrite(w),
             () => this._profiles.loading());
         this._control.on('refused', () => this._profiles.load());
@@ -142,6 +152,8 @@ class WazeClusterApp extends OnlineApp {
         const pkg = this._packageJson || this.packageJson || {};
         logger.info(`robertn_waze_cluster ${this.getAppId()} v${pkg.version} starting`);
         this._profiles.start();
+        /* iDrive 8's page has no Hide HUD map in Sport mode */
+        if (!this._id8()) this._drive.start();
         if (!this.rhmiApplication) {
             logger.info('no RhmiApplication for this start reason; initializing without a screen');
             return this.initialized();
@@ -190,7 +202,7 @@ class WazeClusterApp extends OnlineApp {
             HEAD_GENERAL_NAME, HEAD_HUD_NAME, SHOW_ON_NAME, PROFILE_NAME, PROFILE_STATUS_NAME, HUD_NAME, HUD_KEEP_NAME, HUD_SIZE_NAME, HUD_POS_NAME]
             .concat(Object.values(HUD_MOVE_NAMES), [HUD_CENTRE_NAME, CAPTURE_NAME, CAPTURE_STATUS,
                 LOGS_NAME, LOGS_SAVE, LOGS_STATUS, LOGS_PREVIEW, LOGS_URL], LOGS_ROW_NAMES);
-        if (!this._id8()) names.push(PREVIEW_NAME, CP_TURN_CARD_NAME, TURN_CARD_SIZE_NAME);
+        if (!this._id8()) names.push(PREVIEW_NAME, HUD_SPORT_NAME, CP_TURN_CARD_NAME, TURN_CARD_SIZE_NAME);
         names.forEach((name) => { this._components[name] = rhmi.getByName(name); });
         const missing = names.filter((name) => !this._components[name]);
         if (missing.length) {
@@ -224,6 +236,14 @@ class WazeClusterApp extends OnlineApp {
             this._control.toggleHudKeep();
             this._render();
         });
+        if (!this._id8()) {
+            this._bind(HUD_SPORT_NAME, () => {
+                /* as for the turn box: the render's answer decides the tick */
+                delete this._written[`cell:${HUD_SPORT_NAME}:0:eParam_RowSelected`];
+                this._control.toggleHudHideSport();
+                this._render();
+            });
+        }
         this._bind(PROFILE_NAME, () => {
             /* as for the turn box: patchd's answer decides the tick */
             delete this._written[`cell:${PROFILE_NAME}:0:eParam_RowSelected`];
@@ -672,6 +692,12 @@ class WazeClusterApp extends OnlineApp {
         this._write(HUD_KEEP_NAME, t("Keep HUD map over BMW's pop-ups"));
         this._setSelected(HUD_KEEP_NAME, c.hudKeepShown() === true);
         this._setEnabled(HUD_KEEP_NAME, c.canKeepHud());
+        if (!this._id8()) {
+            this._write(HUD_SPORT_NAME, t('Hide HUD map in Sport mode'));
+            this._setSelected(HUD_SPORT_NAME, c.hudHideSport() === true);
+            /* greyed too on a head unit that has no driving mode to read */
+            this._setEnabled(HUD_SPORT_NAME, c.canHideHudInSport() && this._drive.available());
+        }
         /* the size slider and the place buttons: greyed while the HUD is off
          * or disabled (the HMI greys no label) */
         const adjust = c.canChangeHudSize();
@@ -856,6 +882,7 @@ class WazeClusterApp extends OnlineApp {
         this._control.close();
         this._logs.close();
         this._profiles.stop();
+        this._drive.stop();
         this._shutdownPromise = this._qr.chain
             .then(() => this._qr.file && this._retireQr(this.rhmiApplication.getResourceBundle(), this._qr.file))
             .then(() => this.destroyBundles().catch((err) =>

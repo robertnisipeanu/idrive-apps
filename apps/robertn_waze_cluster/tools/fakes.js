@@ -14,6 +14,9 @@
  * stays when the connection closes. With `statusDelayMs` set, its status
  * after a cluster or hud command comes that much later. guide -> the status with the new
  * hide_bmw_guidance (none with `hide` null, as a tool before the switch).
+ * drive -> `sport`, the car in a Sport mode or not: while `hudHideSport` is
+ * 1 the HUD's state is then "sport" (none with `hudHideSport` null, as a
+ * tool before the setting).
  *
  * FakePatch speaks the patch daemon protocol: on connect the log backlog and
  * the current state; apply -> busy, then patched with the asked panel;
@@ -62,6 +65,7 @@ class LineServer extends EventEmitter {
         this.path = path;
         this.received = [];
         this.backlog = [];
+        this.connections = 0;   /* every connection made so far */
         this._clients = new Set();
         this._server = net.createServer((socket) => this._onClient(socket));
     }
@@ -116,6 +120,7 @@ class LineServer extends EventEmitter {
     }
 
     _onClient(socket) {
+        this.connections++;
         this._clients.add(socket);
         let buf = '';
         socket.setEncoding('utf8');
@@ -159,6 +164,9 @@ class FakeRender extends LineServer {
         this.turnCard = 'top';   /* as shipped; null: a tool without the turn card */
         this.carplayCard = undefined;   /* 0 or 1 where the phone can draw the card */
         this.turnCardBlocked = null;   /* the cluster setting that keeps the card empty: 'off' or 'assisted_driving_view' */
+        /* the HUD map hidden in a Sport mode (null: a tool without the field), and the mode as told */
+        this.hudHideSport = 0;
+        this.sport = 0;
         this._showTimer = null;
     }
 
@@ -192,13 +200,15 @@ class FakeRender extends LineServer {
         const s = { ev: 'status', state: this.state, target: this.target, page: this.page, reason: this.reason };
         /* hud null: a tool without the HUD's fields (one refused by its head unit) */
         if (this.hud !== null) {
+            const hidden = this.hudHideSport === 1 && this.sport === 1;
             const hudState = this.hudState || (this.native ? 'showing' : this.state);
-            Object.assign(s, { cluster: this.native ? 1 : this.cluster, hud: this.hud, hud_state: this.hud ? hudState : 'off',
+            Object.assign(s, { cluster: this.native ? 1 : this.cluster, hud: this.hud, hud_state: !this.hud ? 'off' : hidden ? 'sport' : hudState,
                 hud_width_pct: this.hudWidth || 0, hud_x: this.hudX || 0, hud_y: this.hudY || 0 });
             if (this.hudStandard) s.hud_standard_pct = this.hudStandard;
             if (this.hudMax) s.hud_max_pct = this.hudMax;
             if (this.hudRoom) Object.assign(s, { hud_room_x: this.hudRoom[0], hud_room_y: this.hudRoom[1] });
             if (this.hudKeep !== null) s.hud_keep_shown = this.hudKeep;
+            if (this.hudHideSport !== null) s.hud_hide_sport = this.hudHideSport;
         }
         /* turnCard null: a tool without the turn card */
         if (this.turnCard !== null && this.turnCard !== undefined) s.turn_card = this.carplayCard ? 'off' : this.turnCard;
@@ -269,7 +279,12 @@ class FakeRender extends LineServer {
             if (msg.hud_x !== undefined) this.hudX = lim(Number(msg.hud_x));
             if (msg.hud_y !== undefined) this.hudY = Number(msg.hud_y);
             if (msg.hud_keep_shown !== undefined && this.hudKeep !== null) this.hudKeep = Number(msg.hud_keep_shown);
+            if (msg.hud_hide_sport !== undefined && this.hudHideSport !== null) this.hudHideSport = Number(msg.hud_hide_sport);
             if (!this.statusDelayMs) this._broadcast(this._status());
+        }
+        if (msg.cmd === 'drive' && (msg.sport === '0' || msg.sport === '1')) {
+            this.sport = Number(msg.sport);
+            this._broadcast(this._status());
         }
     }
 }
@@ -298,7 +313,7 @@ class FakePatch extends LineServer {
         this.holdAa = false;       /* an Android Auto change stays busy until releaseAa(failure) */
         this.aaRefuse = null;      /* a Zoom or card change refused with this reason */
         this.releaseAa = null;
-        this.map = { cluster: 1, hud: 0, hud_width_pct: 0, hud_offset_x: 0, hud_offset_y: 0, hud_keep_shown: 0 };
+        this.map = { cluster: 1, hud: 0, hud_width_pct: 0, hud_offset_x: 0, hud_offset_y: 0, hud_keep_shown: 0, hud_hide_sport: 0 };
         this.shared = null;
         this.own = {};
         this.active = null;
@@ -454,7 +469,7 @@ class FakePatch extends LineServer {
             return;
         }
         const MAP = { cluster: ['cluster'], hud: ['hud'], 'hud-size': ['hud_width_pct'], 'hud-pos': ['hud_offset_x', 'hud_offset_y'],
-            'hud-keep-shown': ['hud_keep_shown'] };
+            'hud-keep-shown': ['hud_keep_shown'], 'hud-hide-sport': ['hud_hide_sport'] };
         if (MAP[msg.cmd]) {
             if (!('profile' in msg) ? this._ownSettings() : this.current === undefined || msg.profile !== this.current ||
                     (msg.own === 1) !== !!(msg.profile && this.own[msg.profile])) {

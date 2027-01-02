@@ -269,7 +269,7 @@ async function main() {
         await until('B in effect', () => sync.profile === 'driverB' && sync.own === false);
         await until('render moved', () => render.received.length === 3);
         assert.deepStrictEqual(render.received, [{ cmd: 'cluster', on: '1' }, { cmd: 'hud', on: '0' },
-            { cmd: 'hud', hud_width_pct: '0', hud_x: '0', hud_y: '0', hud_keep_shown: '0' }]);
+            { cmd: 'hud', hud_width_pct: '0', hud_x: '0', hud_y: '0', hud_keep_shown: '0', hud_hide_sport: '0' }]);
         await until('short connection closed', () => render._clients.size === 0);
     });
     render.received.length = 0;
@@ -408,6 +408,12 @@ async function main() {
     });
     await check('a patchd before hud_keep_shown: the render not told it', async () => {
         assert.deepStrictEqual(renderCommands(settings(1, 0, 0, 0, 0))[2], { cmd: 'hud', hud_width_pct: '0', hud_x: '0', hud_y: '0' });
+    });
+    await check('the HUD map hidden in Sport mode goes to the render with a profile\'s settings; a patchd before it: the render not told it', async () => {
+        const sent = { cmd: 'hud', hud_width_pct: '0', hud_x: '0', hud_y: '0', hud_keep_shown: '0' };
+        const old = settings(1, 1, 0, 0, 0, 0);
+        assert.deepStrictEqual(renderCommands(Object.assign({}, old, { hud_hide_sport: 1 }))[2], Object.assign({}, sent, { hud_hide_sport: '1' }));
+        assert.deepStrictEqual(renderCommands(old)[2], sent);
     });
     sync2.stop();
     c.close();

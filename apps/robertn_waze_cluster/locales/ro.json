@@ -162,6 +162,8 @@
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "Actualizați „Randare bord” în Store. Puteți folosi în continuare harta de pe bord.",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "Alegeți „Aplicare patch” în secțiunea Android Auto pentru a regla zoomul și cardul de viraj.",
     "These settings need a compatible Android Auto patch. Check the status above.": "Aceste setări necesită un patch Android Auto compatibil. Verificați starea de mai sus.",
-    "Shown by the cluster": "Afișat de bordul de instrumente"
+    "Shown by the cluster": "Afișat de bordul de instrumente",
+    "Hide HUD map in Sport mode": "Ascundere hartă pe HUD în modul Sport",
+    "Hidden in Sport mode": "Ascunsă în modul Sport"
   }
 }

@@ -162,6 +162,8 @@
     "Update Cluster renderer in the Store. You can still use the map on the cluster.": "Mettez à jour « Rendu du combiné » dans le Store. La carte du combiné reste disponible.",
     "Choose Patch under Android Auto first. You can then adjust zoom and the turn card.": "Dans Android Auto, choisissez « Appliquer le correctif » pour régler le zoom et la carte de manœuvre.",
     "These settings need a compatible Android Auto patch. Check the status above.": "Ces réglages exigent un correctif Android Auto compatible. Vérifiez l’état ci-dessus.",
-    "Shown by the cluster": "Affiché par le tableau de bord"
+    "Shown by the cluster": "Affiché par le tableau de bord",
+    "Hide HUD map in Sport mode": "Masquer la carte sur le HUD en mode Sport",
+    "Hidden in Sport mode": "Masquée en mode Sport"
   }
 }

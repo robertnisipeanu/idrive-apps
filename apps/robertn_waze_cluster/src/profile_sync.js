@@ -662,4 +662,4 @@ class ProfileSync extends EventEmitter {
     }
 }
 
-module.exports = { ProfileSync, sessionReader, IFACE, INSTANCE, FIELD };
+module.exports = { ProfileSync, sessionReader, within, IFACE, INSTANCE, FIELD };

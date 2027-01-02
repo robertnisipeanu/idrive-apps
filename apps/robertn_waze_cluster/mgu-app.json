@@ -12,7 +12,8 @@
     "src/qr.js",
     "src/qrcodegen.js",
     "src/profile_sync.js",
-    "src/previews.js"
+    "src/previews.js",
+    "src/drive_mode.js"
   ],
   "onDemand": [
     "src/qrcodegen.js"
